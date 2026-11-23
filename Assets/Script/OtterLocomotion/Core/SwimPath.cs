@@ -5,7 +5,8 @@ namespace OtterLocomotion
 {
     /// <summary>
     /// A point along the swim path: where it is, which way the body faces there and which way its belly is (frame:
-    /// +Z ahead along the path, +Y the back), and how fast that frame turns along the path.
+    /// +Z ahead along the path, +Y the back), how fast that frame turns along the path, and how far the body lies
+    /// along the path there.
     /// </summary>
     public struct PathPoint
     {
@@ -16,6 +17,8 @@ namespace OtterLocomotion
         public Quaternion frame;
         /// <summary>How fast the frame turns along the path (rad/m), a rotation vector in the world.</summary>
         public Vector3 turn;
+        /// <summary>How far the body passing here lies along the path rather than as it would off it (0..1).</summary>
+        public float weight;
 
         public Vector3 Ahead => frame * Vector3.forward;
         public Vector3 Belly => frame * Vector3.down;
@@ -27,7 +30,7 @@ namespace OtterLocomotion
         public float BellyUp => Belly.y;
 
         /// <summary>The same point carried straight on (or back) along the way it faces, no longer turning.</summary>
-        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame };
+        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame, weight = weight };
 
         /// <summary>Between two points, t of the way from a to b: the position along a curve leaving and reaching
         /// each the way it faces there, so the path stays smooth between its samples.</summary>
@@ -41,6 +44,7 @@ namespace OtterLocomotion
                     + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
                 frame = Quaternion.Slerp(a.frame, b.frame, t),
                 turn = Vector3.Lerp(a.turn, b.turn, t),
+                weight = Mathf.Lerp(a.weight, b.weight, t),
             };
         }
 
@@ -94,21 +98,29 @@ namespace OtterLocomotion
         /// <summary>How far ahead the future is planned (m).</summary>
         public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
 
-        /// <summary>Starts afresh at a point and frame, having come straight along the way it faces.</summary>
-        public void Reset(Vector3 position, Quaternion frame)
+        /// <summary>Starts afresh at a point and frame, having come straight along the way it faces, the body lying
+        /// along it by weight.</summary>
+        public void Reset(Vector3 position, Quaternion frame, float weight = 0f)
         {
             past.Clear();
             future.Clear();
             onGrid = 0f;
-            present = new PathPoint { s = 0f, position = position, frame = frame };
+            present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight };
             for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
         }
 
-        /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m).</summary>
+        /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m), the body
+        /// lying along it as it does at the present.</summary>
         public void Plan(Screw screw, float length)
         {
             future.Clear();
             screw.Fill(future, Spacing - onGrid, Spacing, length);
+            for (int i = 0; i < future.Count; i++)
+            {
+                PathPoint p = future[i];
+                p.weight = present.weight;
+                future[i] = p;
+            }
         }
 
         /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
@@ -145,6 +157,7 @@ namespace OtterLocomotion
             {
                 present.position = next.position;
                 present.frame = next.frame;
+                present.weight = next.weight;
                 return;
             }
             next.s = distance;

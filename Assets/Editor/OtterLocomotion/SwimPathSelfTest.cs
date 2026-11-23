@@ -214,6 +214,21 @@ namespace OtterLocomotion.EditorTools
                     $"off the circle by at most {off:E1} m, spacing off by at most {gap:E1} m, {past.Count} points kept");
             }
 
+            // the body's weight on the path kept where it was swum: off it for 10 cm, then on it, swum on to 30 cm;
+            // eased between the points either side, held past the oldest, carried on by a plan
+            {
+                var path = new SwimPath(0.5f);
+                Quaternion ahead = Frame(0f, 0f, false);
+                path.Reset(Vector3.zero, ahead);
+                for (int k = 1; k <= 30; k++)
+                    path.MoveTo(new PathPoint { position = Vector3.forward * (0.01f * k), frame = ahead, weight = k <= 10 ? 0f : 1f });
+                float off = path.Sample(-0.25f).weight, on = path.Sample(-0.1f).weight, between = path.Sample(-0.195f).weight, oldest = path.Sample(-1f).weight;
+                path.Plan(Screw.Solve(path.Present, Frame(30f, 0f, false), Length, Entry, Vector3.zero, 1), 0.3f);
+                float planned = path.Future[path.Future.Count - 1].weight;
+                Check("路径权重：记在游过的地方、之间插值、计划沿用", off == 0f && on == 1f && between > 0.4f && between < 0.6f && oldest == 0f && planned == 1f,
+                    $"off {off}, on {on}, halfway between {between:F3}, past the oldest {oldest}, planned {planned}");
+            }
+
             // facing straight down from level on the belly: the belly carried round to face back, and smoothly so
             {
                 Quaternion down = PathPoint.Facing(Vector3.down, false, Frame(0f, 0f, false));
