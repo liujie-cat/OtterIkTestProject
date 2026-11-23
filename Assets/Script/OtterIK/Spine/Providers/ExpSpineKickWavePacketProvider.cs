@@ -6,7 +6,7 @@ namespace OtterIK.Neo.Experiment
     /// Kick-driven traveling wave packet along the spine (single clean wave, not endless oscillation).
     /// Uses a gaussian envelope (+ optional sine carrier), then filters angles with a 2nd-order (half-life) dynamic.
     ///
-    /// Compatible with ExpShadowSpineHarmonizer + ExpSpinePoseProviderBase.
+    /// Compatible with OtterLocomotion.SpineComposer + ExpSpinePoseProviderBase.
     /// Assumes shadow local axes match rootReference world axes, spine forward +Z, up +Y.
     /// </summary>
     public class ExpSpineKickWavePacketProvider : ExpSpinePoseProviderBase
@@ -53,7 +53,7 @@ namespace OtterIK.Neo.Experiment
         [Tooltip("Boost target angle after envelope/carrier. Typical 2~4 when motion is being diluted by blending.")]
         public float amplitudeBoost = 2.0f; // 2~4
 
-        [Tooltip("Boost weight contribution (then Clamp01). Typical 1~3 when harmonizer averaging/filters dilute the wave.")]
+        [Tooltip("Boost weight contribution (then Clamp01). Typical 1~3 when the composer's averaging/filters dilute the wave.")]
         public float weightBoost = 1.0f; // 1~3
 
         [Header("Weight")]

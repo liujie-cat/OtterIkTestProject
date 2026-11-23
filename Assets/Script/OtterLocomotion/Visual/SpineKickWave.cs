@@ -7,7 +7,7 @@ namespace OtterLocomotion
 {
     /// <summary>
     /// Puts the hind legs' strokes on the spine, so the body moves with the legs. Kicking, each push the rhythm starts
-    /// sends a wave packet along the spine (the harmonizer's ExpSpineKickWavePacketProvider), sized by the push and
+    /// sends a wave packet along the spine (the SpineComposer's ExpSpineKickWavePacketProvider), sized by the push and
     /// lasting until the next one, so the body undulates in time with the feet. On the back the packets fade out: lying
     /// on its back the otter paddles with its feet and keeps its trunk straight, and as a packet bends the spine one way
     /// only, pushes in quick succession would hold it bent into a bow; nor do they bend it standing up in the water
@@ -25,7 +25,7 @@ namespace OtterLocomotion
         [Tooltip("Found on this object when empty.")]
         public LimbStrokeAnimator animator;
         [Tooltip("Found in the scene when empty.")]
-        public ExpShadowSpineHarmonizer harmonizer;
+        public SpineComposer composer;
         [Header("Kicking: a wave packet with each push")]
         public bool pulseKicks = true;
         [Tooltip("Packet strength (share of the packet provider's full amplitude) at the lightest push and at full drive.")]
@@ -54,14 +54,14 @@ namespace OtterLocomotion
         private void Awake()
         {
             if (animator == null) animator = GetComponent<LimbStrokeAnimator>();
-            if (harmonizer == null)
-                harmonizer = FindObjectsByType<ExpShadowSpineHarmonizer>(FindObjectsSortMode.None).FirstOrDefault(h => h.isActiveAndEnabled);
+            if (composer == null)
+                composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
         }
 
         private void Start()
         {
-            if (harmonizer == null) return;
-            packet = harmonizer.providers.OfType<ExpSpineKickWavePacketProvider>().FirstOrDefault(p => p != null);
+            if (composer == null) return;
+            packet = composer.providers.OfType<ExpSpineKickWavePacketProvider>().FirstOrDefault(p => p != null);
             track = GetComponent<DolphinTrack>();
             periscope = GetComponent<Periscope>();
             started = true;

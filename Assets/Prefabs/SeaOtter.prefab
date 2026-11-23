@@ -10,7 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 3208348136714212967}
   - component: {fileID: 8460961531452565253}
-  - component: {fileID: 5934841012674952822}
+  - component: {fileID: 3467172103659240246}
   - component: {fileID: 6436014554740786307}
   - component: {fileID: 7794300006587998770}
   - component: {fileID: 1011965114022760502}
@@ -56,7 +56,7 @@ MonoBehaviour:
   - {fileID: 920642384726604301}
   customRuntimeParent: {fileID: 5838301548002426726}
   shadowNodes: []
---- !u!114 &5934841012674952822
+--- !u!114 &3467172103659240246
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -65,7 +65,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 232294934286503386}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 2edaa4b5274cb234f97d25d70a76997c, type: 3}
+  m_Script: {fileID: 11500000, guid: 5c3f06fe4fdd9b44f9bb778f6e40d921, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
   decoupler: {fileID: 8460961531452565253}
@@ -489,6 +489,26 @@ MonoBehaviour:
     attack: 40
     pitchTime: 0.02
     width: 1.3
+  tread:
+    enabled: 1
+    down: 0.62
+    ahead: 0.15
+    outward: 0.2
+    depth: 0.36
+    width: 0.08
+    lean: 15
+    kneeAhead: 1
+    kneeOut: 0.3
+    turnover: 0.2
+    fullLift: 3
+    lightAmplitude: 0.5
+    lightRate: 0.6
+    fullRate: 0.9
+    sweep: 35
+    outerSwing: 30
+    innerSwing: 30
+    outerGrow: 0.3
+    innerShrink: 0.3
   flipper:
     enabled: 1
     turnOut: 15
@@ -582,7 +602,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   animator: {fileID: 1693708013196542713}
-  harmonizer: {fileID: 5934841012674952822}
+  composer: {fileID: 3467172103659240246}
   pulseKicks: 1
   lightPulse: 0.6
   fullPulse: 1
@@ -661,6 +681,9 @@ MonoBehaviour:
   kickSway: 6
   fullMoment: 0.05
   track: {fileID: 8058989683772421274}
+  periscope: {fileID: 0}
+  scull: 50
+  trail: 40
 --- !u!114 &298014134411937819
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -675,7 +698,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   globalWeight: 1
   brain: {fileID: 9168428576822680048}
-  harmonizer: {fileID: 5934841012674952822}
+  composer: {fileID: 3467172103659240246}
   sway: 24
   chestCounter: 0
   waveLag: 0.015
@@ -751,6 +774,7 @@ MonoBehaviour:
   brain: {fileID: 9168428576822680048}
   strokes: {fileID: 7012372989565043957}
   ringRadiusBL: 0.6
+  ringMargin: 0.15
   initialGear: 0
   gestures:
     holdTime: 0.3
@@ -768,6 +792,7 @@ MonoBehaviour:
     wideTurn: 60
     backInWave: 20
     diveSpeedBL: 1
+    standDelay: 0.3
     aimFade: 0.6
     headLead: 0.12
   dive:
@@ -865,7 +890,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   globalWeight: 1
   animator: {fileID: 1693708013196542713}
-  harmonizer: {fileID: 5934841012674952822}
+  composer: {fileID: 3467172103659240246}
   middle: -0.035
   rise: 0.05
   hipsCrest: 0.4
@@ -905,13 +930,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   globalWeight: 1
   controls: {fileID: 0}
-  harmonizer: {fileID: 0}
+  composer: {fileID: 3467172103659240246}
   pitch: 80
   standTime: 0.6
   lieTime: 0.5
   standHeight: 0.045
   holdFrequency: 1.5
   holdDamping: 1
+  bob: 0.008
   uprightDrag: 18
 --- !u!1 &2469300951309130709
 GameObject:

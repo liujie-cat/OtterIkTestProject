@@ -5,7 +5,7 @@ namespace OtterLocomotion
 {
     /// <summary>
     /// Turns the spine toward the target as ExpShadowAimProvider does, the chest the most and the hips the least, worked
-    /// out in the body's own frame (rootReference), which the harmonizer turns the shadows in. The base works it out in
+    /// out in the body's own frame (rootReference), which the SpineComposer turns the shadows in. The base works it out in
     /// the world, which matches only facing +Z: facing anywhere else its pitch toward the target comes out partly as a
     /// roll (all of it facing along X) or upside down, and the spine's bow from each kick (SpineKickWave) changes with
     /// where the otter faces.

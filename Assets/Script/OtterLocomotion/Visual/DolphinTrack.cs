@@ -13,14 +13,14 @@ namespace OtterLocomotion
     /// Each part of the body passes along the same track in turn. The chest is held on it, the body heaving to its
     /// height against the water's lift (Buoyancy); the spine's joints are pitched so each lies on it at its place along
     /// the body, and turned, seen from above, onto the way the body's centre came, so in a turn the track bends with
-    /// it and what is behind the centre follows round its curve. An additive provider on the spine harmonizer, whose
+    /// it and what is behind the centre follows round its curve. An additive provider on the SpineComposer, whose
     /// chain smoothing gives way while the wave is on, as do, well into it, the other providers' turns of the spine
     /// (the aim's and SpineKickSway's); both give way standing up in the water too (Periscope), the spine standing
     /// straight up as it is told and the legs carried round with it as WebThrust takes them; the head (NeckLook) and
     /// the tail (TailRudder) ride the track too. The hips go over a crest at a set point of the fluke's
     /// beat. Diving, the track runs along the controls' way through the depth (DivePath), the dolphin wave, if it is
     /// on, rising and falling about it: in the duck dive the hips and hind feet go up over its crest as the chest
-    /// plunges. Adds itself to the harmonizer's providers for this Play.
+    /// plunges. Adds itself to the composer's providers for this Play.
     /// </summary>
     [DefaultExecutionOrder(910)]
     [DisallowMultipleComponent]
@@ -30,7 +30,7 @@ namespace OtterLocomotion
         [Tooltip("Found on this object when empty.")]
         public LimbStrokeAnimator animator;
         [Tooltip("Found in the scene when empty.")]
-        public ExpShadowSpineHarmonizer harmonizer;
+        public SpineComposer composer;
         [Tooltip("The track's middle height above the water's surface along the spine (m): below it, so the back breaks the surface over the crests and goes under in the troughs; and how far it rises and falls about that (m).")]
         public float middle = -0.035f;
         public float rise = 0.05f;
@@ -39,7 +39,7 @@ namespace OtterLocomotion
         [Tooltip("How stiffly the body is held to the track's height: the frequency (Hz) and damping (share of critical) it settles onto it with.")]
         public float holdFrequency = 4f;
         public float holdDamping = 1f;
-        [Tooltip("The harmonizer's chain flexibility and damping half-life (s) while the wave is on: next to none, so each joint lies on the track rather than trailing the one ahead of it.")]
+        [Tooltip("The composer's chain flexibility and damping half-life (s) while the wave is on: next to none, so each joint lies on the track rather than trailing the one ahead of it.")]
         [Range(0f, 1f)] public float waveFlexibility = 0f;
         [Range(0.01f, 1f)] public float waveDamping = 0.01f;
 
@@ -50,7 +50,7 @@ namespace OtterLocomotion
         private Water water;
         private Periscope periscope;
         // the spine's shadows, hips (0) to chest; each one's segment from the joint ahead of it at rest, in the shadows'
-        // root space, as the harmonizer lays them; and how far behind the chest the hips are (m)
+        // root space, as the composer lays them; and how far behind the chest the hips are (m)
         private Transform[] shadows;
         private Vector3[] restSegment;
         private float hipsAlong;
@@ -122,8 +122,8 @@ namespace OtterLocomotion
         private void Awake()
         {
             if (animator == null) animator = GetComponent<LimbStrokeAnimator>();
-            if (harmonizer == null)
-                harmonizer = FindObjectsByType<ExpShadowSpineHarmonizer>(FindObjectsSortMode.None).FirstOrDefault(h => h.isActiveAndEnabled);
+            if (composer == null)
+                composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
             body = GetComponent<Rigidbody>();
             buoyancy = GetComponent<Buoyancy>();
             periscope = GetComponent<Periscope>();
@@ -135,17 +135,17 @@ namespace OtterLocomotion
             brain = animator != null ? animator.brain : null;
             dive = brain != null && brain.controls != null ? brain.controls.DivePath : null;
             water = FindFirstObjectByType<Water>();
-            var decoupler = harmonizer != null ? harmonizer.decoupler : null;
+            var decoupler = composer != null ? composer.decoupler : null;
             if (brain == null || water == null || decoupler == null || decoupler.shadowNodes.Count < 2)
             {
-                Debug.LogWarning($"[DolphinTrack] Needs a LimbStrokeAnimator and its brain on '{name}', a Water, and a spine harmonizer with its shadows; the dolphin wave stays off its track.", this);
+                Debug.LogWarning($"[DolphinTrack] Needs a LimbStrokeAnimator and its brain on '{name}', a Water, and a SpineComposer with its shadows; the dolphin wave stays off its track.", this);
                 enabled = false;
                 return;
             }
             shadows = decoupler.shadowNodes.ToArray();
             int n = shadows.Length;
             restSegment = new Vector3[n];
-            // the harmonizer sets each shadow off the one ahead by its segment turned with that one, which it may have done already
+            // the composer sets each shadow off the one ahead by its segment turned with that one, which it may have done already
             Vector3 hips = Vector3.zero;
             for (int i = n - 2; i >= 0; i--)
             {
@@ -155,14 +155,14 @@ namespace OtterLocomotion
             hipsAlong = Vector3.Dot(hips, shadows[0].parent.InverseTransformDirection(Heading));
             pitch = new float[n];
             turn = new float[n];
-            restFlexibility = harmonizer.flexibility;
-            restDamping = harmonizer.dampingHalfLife;
-            steering = harmonizer.providers.OfType<ExpShadowAimProvider>().Cast<ExpSpinePoseProviderBase>()
+            restFlexibility = composer.flexibility;
+            restDamping = composer.dampingHalfLife;
+            steering = composer.providers.OfType<ExpShadowAimProvider>().Cast<ExpSpinePoseProviderBase>()
                 .Append(GetComponent<SpineKickSway>()).Where(p => p != null).Distinct().ToArray();
             steeringWeight = steering.Select(p => p.globalWeight).ToArray();
-            if (!harmonizer.providers.Contains(this))
+            if (!composer.providers.Contains(this))
             {
-                harmonizer.providers.Add(this);
+                composer.providers.Add(this);
                 added = true;
             }
         }
@@ -170,8 +170,8 @@ namespace OtterLocomotion
         private void OnDisable()
         {
             if (shadows == null) return;
-            harmonizer.flexibility = restFlexibility;
-            harmonizer.dampingHalfLife = restDamping;
+            composer.flexibility = restFlexibility;
+            composer.dampingHalfLife = restDamping;
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s];
             Array.Clear(pitch, 0, pitch.Length);
@@ -181,16 +181,16 @@ namespace OtterLocomotion
 
         private void OnDestroy()
         {
-            if (added && harmonizer != null) harmonizer.providers.Remove(this);
+            if (added && composer != null) composer.providers.Remove(this);
         }
 
-        // the spine onto the track, before the harmonizer reads the providers in its LateUpdate
+        // the spine onto the track, before the composer reads the providers in its LateUpdate
         private void Update()
         {
             if (shadows == null) return;
             float w = Weight, standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
-            harmonizer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(w, standing));
-            harmonizer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(w, standing));
+            composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(w, standing));
+            composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(w, standing));
             float giveWay = Mathf.Max(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 1f, w)), standing);
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s] * (1f - giveWay);

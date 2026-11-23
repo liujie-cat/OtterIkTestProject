@@ -8,8 +8,8 @@ namespace OtterLocomotion
     /// Bends the spine side to side with the hind pushes (HindBend): each push bows the waist out toward the pushing
     /// foot, the hips swinging toward it and the chest a little the other way, hips first and chest after, so the body
     /// curls away from the push. Swimming straight the feet take turns; in a turn the outside foot's pushes curl the
-    /// body into it. An additive provider on the spine harmonizer, on top of its turn bend; adds itself to the
-    /// harmonizer's providers for this Play.
+    /// body into it. An additive provider on the SpineComposer, on top of its turn bend; adds itself to the
+    /// composer's providers for this Play.
     /// </summary>
     [DefaultExecutionOrder(315)]
     [DisallowMultipleComponent]
@@ -18,8 +18,8 @@ namespace OtterLocomotion
         [Tooltip("Found on this object when empty.")]
         public OtterLocomotionBrain brain;
         [Tooltip("Found in the scene when empty.")]
-        public ExpShadowSpineHarmonizer harmonizer;
-        [Tooltip("How far the hips swing toward the pushing foot at a full push (deg), before the harmonizer's chain softens it.")]
+        public SpineComposer composer;
+        [Tooltip("How far the hips swing toward the pushing foot at a full push (deg), before the composer's chain softens it.")]
         public float sway = 24f;
         [Tooltip("The chest's swing the other way, as a share of the hips' (0 = the chest and head hold steady and the bend stays in the waist).")]
         [Range(0f, 1f)] public float chestCounter = 0f;
@@ -27,7 +27,7 @@ namespace OtterLocomotion
         public float waveLag = 0.015f;
         [Tooltip("Yaw moment of a push (N·m) that bends the body most of the way.")]
         public float fullMoment = 0.05f;
-        [Tooltip("How far ahead of the strokes the bend is asked for (s), against the harmonizer's chain taking its time, so the waist bends through the push rather than after it.")]
+        [Tooltip("How far ahead of the strokes the bend is asked for (s), against the composer's chain taking its time, so the waist bends through the push rather than after it.")]
         public float lead = 0.06f;
 
         private float[] bend = new float[0];
@@ -41,29 +41,29 @@ namespace OtterLocomotion
         private void Awake()
         {
             if (brain == null) brain = GetComponent<OtterLocomotionBrain>();
-            if (harmonizer == null)
-                harmonizer = FindObjectsByType<ExpShadowSpineHarmonizer>(FindObjectsSortMode.None).FirstOrDefault(h => h.isActiveAndEnabled);
+            if (composer == null)
+                composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
         }
 
         private void Start()
         {
-            if (harmonizer == null) return;
-            if (!harmonizer.providers.Contains(this))
+            if (composer == null) return;
+            if (!composer.providers.Contains(this))
             {
-                harmonizer.providers.Add(this);
+                composer.providers.Add(this);
                 added = true;
             }
         }
 
         private void OnDestroy()
         {
-            if (added && harmonizer != null) harmonizer.providers.Remove(this);
+            if (added && composer != null) composer.providers.Remove(this);
         }
 
-        // before the harmonizer reads the providers in its LateUpdate
+        // before the composer reads the providers in its LateUpdate
         private void Update()
         {
-            int n = harmonizer != null && harmonizer.decoupler != null ? harmonizer.decoupler.shadowNodes.Count : 0;
+            int n = composer != null && composer.decoupler != null ? composer.decoupler.shadowNodes.Count : 0;
             if (bend.Length != n) bend = new float[n];
             Bend = HindBend.Now(brain, fullMoment, lead);
             float follow = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, waveLag));
@@ -76,7 +76,7 @@ namespace OtterLocomotion
             weight = 0f;
             int n = bend.Length;
             if (index < 0 || index >= n || n < 2) return false;
-            // hips (0) a full swing and then some, as the harmonizer's chain blends each joint toward the one ahead of it;
+            // hips (0) a full swing and then some, as the composer's chain blends each joint toward the one ahead of it;
             // the chest (n - 1) back the other way
             float gain = Mathf.Lerp(1.5f, -chestCounter, (float)index / (n - 1));
             // curled to the right, the hips point left of the body's line

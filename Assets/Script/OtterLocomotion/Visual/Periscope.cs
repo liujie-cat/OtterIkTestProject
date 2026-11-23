@@ -10,11 +10,11 @@ namespace OtterLocomotion
     /// and the hind feet's treading (HindTread) holds the chest up out of the water against the water's lift
     /// (Buoyancy), the head and chest out over the water, rising a little with each push. It turns there after the
     /// pointer and drifts on only a little, the water dragging hard on the trunk stood broadside to its way. An
-    /// additive provider on the spine harmonizer, every joint
+    /// additive provider on the SpineComposer, every joint
     /// pitched alike about the body's side so the spine stands straight, the chain's smoothing giving way meanwhile
-    /// (DolphinTrack); the harmonizer hangs the spine from the chest, so the chest stays where it is and the hips swing
+    /// (DolphinTrack); the composer hangs the spine from the chest, so the chest stays where it is and the hips swing
     /// down under it. The head looks out level (NeckLook) and the forepaws tuck in on the chest (LimbStrokeAnimator).
-    /// Adds itself to the harmonizer's providers for this Play.
+    /// Adds itself to the composer's providers for this Play.
     /// </summary>
     [DefaultExecutionOrder(905)]
     [DisallowMultipleComponent]
@@ -23,8 +23,8 @@ namespace OtterLocomotion
         [Tooltip("Found on this object when empty.")]
         public OtterControls controls;
         [Tooltip("Found in the scene when empty.")]
-        public ExpShadowSpineHarmonizer harmonizer;
-        [Tooltip("How far up from lying level the spine stands (deg): short of straight up, where the harmonizer's angles fold over.")]
+        public SpineComposer composer;
+        [Tooltip("How far up from lying level the spine stands (deg): short of straight up, where the composer's angles fold over.")]
         [Range(0f, 85f)] public float pitch = 80f;
         [Tooltip("How long standing up and lying back down take (s).")]
         public float standTime = 0.6f;
@@ -62,17 +62,17 @@ namespace OtterLocomotion
         private void Awake()
         {
             if (controls == null) controls = GetComponent<OtterControls>();
-            if (harmonizer == null)
-                harmonizer = FindObjectsByType<ExpShadowSpineHarmonizer>(FindObjectsSortMode.None).FirstOrDefault(h => h.isActiveAndEnabled);
+            if (composer == null)
+                composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
         }
 
         // after SpineDecouplerWithShadows has made the shadows in Awake, and the components added after this one have woken
         private void Start()
         {
-            var decoupler = harmonizer != null ? harmonizer.decoupler : null;
+            var decoupler = composer != null ? composer.decoupler : null;
             if (controls == null || decoupler == null || decoupler.shadowNodes.Count < 2)
             {
-                Debug.LogWarning($"[Periscope] Needs OtterControls on '{name}' and a spine harmonizer with its shadows; the otter does not stand up in the water.", this);
+                Debug.LogWarning($"[Periscope] Needs OtterControls on '{name}' and a SpineComposer with its shadows; the otter does not stand up in the water.", this);
                 enabled = false;
                 return;
             }
@@ -83,9 +83,9 @@ namespace OtterLocomotion
             water = FindFirstObjectByType<Water>();
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
             limbs = GetComponent<LimbStrokeAnimator>();
-            if (!harmonizer.providers.Contains(this))
+            if (!composer.providers.Contains(this))
             {
-                harmonizer.providers.Add(this);
+                composer.providers.Add(this);
                 added = true;
             }
         }
@@ -98,10 +98,10 @@ namespace OtterLocomotion
 
         private void OnDestroy()
         {
-            if (added && harmonizer != null) harmonizer.providers.Remove(this);
+            if (added && composer != null) composer.providers.Remove(this);
         }
 
-        // before the harmonizer reads the providers in its LateUpdate
+        // before the composer reads the providers in its LateUpdate
         private void Update()
         {
             if (!ready) return;
@@ -138,7 +138,7 @@ namespace OtterLocomotion
             body.AddForce(Vector3.up * (w * Mathf.Max(0f, hold + body.mass * riseAccel)), ForceMode.Force);
         }
 
-        // the shadows' root space has the spine along +Z and the body's side along +X, as the harmonizer rolls about +Z;
+        // the shadows' root space has the spine along +Z and the body's side along +X, as the composer rolls about +Z;
         // a turn about +X alone keeps the roll it reads off the angles at nothing
         public override bool Evaluate(int index, SpineChainDefinition spine, Transform jointOrShadow, Quaternion bindLocalRot, out Quaternion targetLocalRot, out float weight)
         {
