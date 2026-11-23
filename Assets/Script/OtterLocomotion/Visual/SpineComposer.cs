@@ -36,8 +36,7 @@ namespace OtterLocomotion
 
         private Quaternion[] turn = new Quaternion[0], turnTarget = new Quaternion[0];
         private float[] roll = new float[0], rollTarget = new float[0];
-        // each shadow's offset from the one ahead of it, taken in the world at the start and kept in that one's frame:
-        // the body starts square to the world
+        // each shadow's offset from the one ahead of it, in that one's frame
         private Vector3[] segment = new Vector3[0];
         private Quaternion[] basePose = new Quaternion[0];
         private bool[] based = new bool[0];
@@ -75,7 +74,7 @@ namespace OtterLocomotion
             for (int i = 0; i < n; i++)
             {
                 turn[i] = Quaternion.identity;
-                if (i < n - 1) segment[i] = shadows[i].position - shadows[i + 1].position;
+                if (i < n - 1) segment[i] = Quaternion.Inverse(shadows[i + 1].rotation) * (shadows[i].position - shadows[i + 1].position);
             }
         }
 
