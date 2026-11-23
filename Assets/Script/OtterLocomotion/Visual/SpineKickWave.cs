@@ -13,7 +13,7 @@ namespace OtterLocomotion
     /// only, pushes in quick succession would hold it bent into a bow; nor do they bend it standing up in the water
     /// (Periscope), the trunk held upright as the feet turn it. The fluke's beats in the dolphin wave send none,
     /// however far the hind legs have gone over to it (LimbStrokeAnimator): the body swims along the wave instead
-    /// (DolphinTrack), and a packet as long as a beat would fold the hips up out of the water; nor does a kick while
+    /// (PathRider), and a packet as long as a beat would fold the hips up out of the water; nor does a kick while
     /// the body is still well on the track, leaving the wave or under water, where it lies straight along its way.
     /// Going under from the surface, one packet arches the back as the way lunges up over its crest (DivePath), the
     /// hips and hind feet coming up out of the water, whether or not a push comes in time to send one.
@@ -36,7 +36,7 @@ namespace OtterLocomotion
         [Tooltip("Packet strength on the back, as a share of that on the belly.")]
         [Range(0f, 1f)] public float supinePulse = 0f;
         [Header("Fluke")]
-        [Tooltip("Leaving the dolphin wave or coming up, kicks send packets again once the body is this far off the track (DolphinTrack.Weight).")]
+        [Tooltip("Leaving the dolphin wave or coming up, kicks send packets again once the body is this far off the track (PathRider.Weight).")]
         [Range(0f, 1f)] public float pulsesOff = 0.5f;
         [Header("Duck dive")]
         [Tooltip("How long the packet that arches the back over the dive's crest lasts (s); it goes at full strength.")]
@@ -44,7 +44,7 @@ namespace OtterLocomotion
 
         private ExpSpineKickWavePacketProvider packet;
         private OtterLocomotionBrain brain;
-        private DolphinTrack track;
+        private PathRider track;
         private Periscope periscope;
         private bool started, wasUnder;
 
@@ -62,7 +62,7 @@ namespace OtterLocomotion
         {
             if (composer == null) return;
             packet = composer.providers.OfType<ExpSpineKickWavePacketProvider>().FirstOrDefault(p => p != null);
-            track = GetComponent<DolphinTrack>();
+            track = GetComponent<PathRider>();
             periscope = GetComponent<Periscope>();
             started = true;
             Listen(true);

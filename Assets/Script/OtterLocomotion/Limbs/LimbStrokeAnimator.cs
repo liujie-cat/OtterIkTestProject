@@ -212,7 +212,7 @@ namespace OtterLocomotion
     /// Sprinting prone the hind feet stop kicking: the legs stretch out behind along the hips, feet together under the
     /// tail and webs flat side by side, and heave up and down with the spine as one fluke, the feet running behind the
     /// hips like the end of a whip and the webs pitched into the water they meet; the tail keeps out of their way
-    /// (TailRudder). The wave keeps the hind rhythm's beat, and the body swims along it (DolphinTrack).
+    /// (TailRudder). The wave keeps the hind rhythm's beat, and the body swims along it (PathRider).
     /// </summary>
     [Serializable]
     public class FlukeStroke

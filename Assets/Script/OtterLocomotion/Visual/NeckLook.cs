@@ -12,7 +12,7 @@ namespace OtterLocomotion
     /// curl comes and goes with the roll. Stood up in the water (Periscope) it looks as from the chest lying level, so
     /// the head looks out level over the water, most of the bend forward off the upright chest at the head's own joint
     /// with the neck standing up under it, and it is not taken for on its back. In the dolphin wave the head rides the
-    /// track the body swims along (DolphinTrack) instead of holding level: the neck pitches to carry the head joint
+    /// track the body swims along (PathRider) instead of holding level: the neck pitches to carry the head joint
     /// onto it where it is along the body, and the head pitches to put the nose onto it further on, so the snout
     /// points along the track and bores in nose first as it dips. The neck is set on the chest every frame from the skin's rest shape, so it keeps its
     /// length whatever moved or regrouped the bones before.
@@ -44,7 +44,7 @@ namespace OtterLocomotion
 
         [Header("In the dolphin wave")]
         [Tooltip("Found on this object when empty. Without it, or without a Water, the head only looks where it goes.")]
-        public DolphinTrack track;
+        public PathRider track;
         [Tooltip("How far above the track the head joint and the nose ride (m): the track runs along the spine, and the head sits higher on the neck.")]
         public float rideHeight = 0.02f;
         [Tooltip("Most the neck pitches up or down to carry the head on the track, and the head from where it looks to put the nose on it, on top of where it looks (deg).")]
@@ -80,7 +80,7 @@ namespace OtterLocomotion
         private void Awake()
         {
             if (controls == null) controls = GetComponent<OtterControls>();
-            if (track == null) track = GetComponent<DolphinTrack>();
+            if (track == null) track = GetComponent<PathRider>();
             if (periscope == null) periscope = GetComponent<Periscope>();
         }
 

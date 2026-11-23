@@ -12,7 +12,7 @@ namespace OtterLocomotion
     /// pointer and drifts on only a little, the water dragging hard on the trunk stood broadside to its way. An
     /// additive provider on the SpineComposer, every joint
     /// pitched alike about the body's side so the spine stands straight, the chain's smoothing giving way meanwhile
-    /// (DolphinTrack); the composer hangs the spine from the chest, so the chest stays where it is and the hips swing
+    /// (PathRider); the composer hangs the spine from the chest, so the chest stays where it is and the hips swing
     /// down under it. The head looks out level (NeckLook) and the forepaws tuck in on the chest (LimbStrokeAnimator).
     /// Adds itself to the composer's providers for this Play.
     /// </summary>
@@ -54,7 +54,7 @@ namespace OtterLocomotion
         private bool ready, added;
         private Rigidbody body;
         private Buoyancy buoyancy;
-        private DolphinTrack track;
+        private PathRider track;
         private Water water;
         private Transform chest;
         private LimbStrokeAnimator limbs;
@@ -79,7 +79,7 @@ namespace OtterLocomotion
             ready = true;
             body = GetComponent<Rigidbody>();
             buoyancy = GetComponent<Buoyancy>();
-            track = GetComponent<DolphinTrack>();
+            track = GetComponent<PathRider>();
             water = FindFirstObjectByType<Water>();
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
             limbs = GetComponent<LimbStrokeAnimator>();
@@ -112,7 +112,7 @@ namespace OtterLocomotion
 
         // the trunk stood broadside to its way through the water; and the chest held up at standHeight in the water's
         // place, after Buoyancy has pushed for the step, the feet pushing it up, never down. Going under, the dive's
-        // track takes the body over from it (DolphinTrack)
+        // track takes the body over from it (PathRider)
         private void FixedUpdate()
         {
             Lift = 0f;

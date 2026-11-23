@@ -34,7 +34,7 @@ namespace OtterLocomotion
     /// coming up over the crest out of the water as they follow the chest under, both feet kicking as they do; it levels
     /// off at depth. Held deeper it slopes on down, levelling off where let go or above the floor; sent back up it
     /// slopes up and levels off at the surface, where the body goes back to floating. It bends no tighter than
-    /// bendRadius. Each part of the body passes along the same way in turn (DolphinTrack).
+    /// bendRadius. Each part of the body passes along the same way in turn (PathRider).
     /// </summary>
     public sealed class DivePath
     {

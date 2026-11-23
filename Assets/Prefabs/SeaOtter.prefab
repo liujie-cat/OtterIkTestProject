@@ -212,7 +212,7 @@ GameObject:
   - component: {fileID: 1724719940642993605}
   - component: {fileID: 8786495267454582301}
   - component: {fileID: 8771104796876299128}
-  - component: {fileID: 8058989683772421274}
+  - component: {fileID: 228881561339161709}
   - component: {fileID: 8469317021135849895}
   - component: {fileID: 3256952115992555538}
   m_Layer: 0
@@ -680,7 +680,7 @@ MonoBehaviour:
   rudderTime: 0.12
   kickSway: 6
   fullMoment: 0.05
-  track: {fileID: 8058989683772421274}
+  track: {fileID: 228881561339161709}
   periscope: {fileID: 0}
   scull: 50
   trail: 40
@@ -856,7 +856,7 @@ MonoBehaviour:
   maxDown: 35
   bellyCurl: 125
   glance: 0.35
-  track: {fileID: 8058989683772421274}
+  track: {fileID: 228881561339161709}
   rideHeight: 0.02
   maxBob: 40
   maxTilt: 30
@@ -876,7 +876,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   density: 0.6
   heaveDamping: 0.6
---- !u!114 &8058989683772421274
+--- !u!114 &228881561339161709
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -885,10 +885,9 @@ MonoBehaviour:
   m_GameObject: {fileID: 2260765732289317540}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 5ba1f01f54a9fa140b1b34cfc6e79b40, type: 3}
+  m_Script: {fileID: 11500000, guid: 3562bea00ecf84a4794c6d8f1b181736, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  globalWeight: 1
   animator: {fileID: 1693708013196542713}
   composer: {fileID: 3467172103659240246}
   middle: -0.035
@@ -898,6 +897,7 @@ MonoBehaviour:
   holdDamping: 1
   waveFlexibility: 0
   waveDamping: 0.01
+  pastBL: 1.5
 --- !u!114 &8469317021135849895
 MonoBehaviour:
   m_ObjectHideFlags: 0

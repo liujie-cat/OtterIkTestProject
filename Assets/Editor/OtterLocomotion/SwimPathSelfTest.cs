@@ -189,6 +189,31 @@ namespace OtterLocomotion.EditorTools
                     $"locked as planned {locked}, spacing off by at most {worstGap:E1} m, kept {path.PastLength} m back {kept}, across the present {worstJump:E1} m over 0.2 mm");
             }
 
+            // moved on point to point round a circle, as where the chest really is each frame: the points it passes lie
+            // on the circle, a centimetre apart
+            {
+                const float r = 0.3f;
+                var path = new SwimPath(0.5f);
+                Vector3 OnCircle(float a) => new Vector3(r - r * Mathf.Cos(a), 0f, r * Mathf.Sin(a));
+                Quaternion Along(float a) => PathPoint.Facing(new Vector3(Mathf.Sin(a), 0f, Mathf.Cos(a)), false, Quaternion.identity);
+                path.Reset(Vector3.zero, Along(0f));
+                float angle = 0f, off = 0f, gap = 0f;
+                for (int k = 0; k < 80; k++)
+                {
+                    angle += (0.004f + 0.021f * Mathf.Repeat(k * 0.618f, 1f)) / r;
+                    path.MoveTo(new PathPoint { position = OnCircle(angle), frame = Along(angle) });
+                }
+                var past = path.Past;
+                for (int i = 0; i < past.Count; i++)
+                {
+                    if (past[i].s < -angle * r) continue;
+                    off = Mathf.Max(off, Mathf.Abs((past[i].position - new Vector3(r, 0f, 0f)).magnitude - r));
+                    if (i > 0 && past[i - 1].s >= -angle * r) gap = Mathf.Max(gap, Mathf.Abs((past[i].position - past[i - 1].position).magnitude - SwimPath.Spacing));
+                }
+                Check("逐帧移到实际位置：经过的点在弧上、间距 1 cm", off < 2e-4f && gap < 2e-4f,
+                    $"off the circle by at most {off:E1} m, spacing off by at most {gap:E1} m, {past.Count} points kept");
+            }
+
             // facing straight down from level on the belly: the belly carried round to face back, and smoothly so
             {
                 Quaternion down = PathPoint.Facing(Vector3.down, false, Frame(0f, 0f, false));

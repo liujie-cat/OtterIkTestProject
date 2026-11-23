@@ -38,7 +38,7 @@ namespace OtterLocomotion
         public float kickPushTime = 0.065f;
         [Tooltip("Hind feet beating as one fluke in the dolphin wave: a slow, long beat the whole body swims along, once for each stride (dolphinStrideBL) at the speed it is asked for, within these rates, however hard it pushes.")]
         public RhythmProfile dolphin = new RhythmProfile(0.4f, 1.6f, 0.25f, 3f);
-        [Tooltip("How far the body swims for each beat of the dolphin wave (body lengths): the wave's length through the water, which the whole body follows (DolphinTrack).")]
+        [Tooltip("How far the body swims for each beat of the dolphin wave (body lengths): the wave's length through the water, which the whole body follows (PathRider).")]
         public float dolphinStrideBL = 2.5f;
         [Tooltip("Hind feet taking turns: swimming slowly on the back, and turning on the spot when parked.")]
         public RhythmProfile hindAlternate = new RhythmProfile(0.6f, 2f, 0.25f, 3f);

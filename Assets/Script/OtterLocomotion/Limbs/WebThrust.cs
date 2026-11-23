@@ -14,7 +14,7 @@ namespace OtterLocomotion
     /// pushes; out in the air it takes nothing. The push along the body's heading is kept, and the push up and down,
     /// scaled by heave, so the body heaves on the strokes as Buoyancy floats it; in the dolphin wave the push along is
     /// more, and there and under water the one up and down goes, the body held to the track it swims along
-    /// (DolphinTrack). Standing up in the water the treading's push is Periscope's, holding the chest up, and the
+    /// (PathRider). Standing up in the water the treading's push is Periscope's, holding the chest up, and the
     /// webs' own give way to it. OtterControls turns the body, and the physics body does not pitch or roll.
     /// </summary>
     [DefaultExecutionOrder(380)]
@@ -36,7 +36,7 @@ namespace OtterLocomotion
                  "follow its path through the bend; a web slanted to that sweep is pushed back and the otter stalls in every " +
                  "turn. Off, the webs move through the water with the body's travel and their own strokes.")]
         public bool sweptByTurn = false;
-        [Tooltip("How hard the webs' push up and down heaves the body (0 = not at all, 1 = as they push); none in the dolphin wave or under water, where the body rides the track it swims along (DolphinTrack).")]
+        [Tooltip("How hard the webs' push up and down heaves the body (0 = not at all, 1 = as they push); none in the dolphin wave or under water, where the body rides the track it swims along (PathRider).")]
         public float heave = 1f;
         [Tooltip("How hard the dolphin wave drives the body on top of the webs at full drive (N): the whole body's undulation pushing on the water, which the webs alone do not model and without which the wave's slow beat would not hold the sprint. It surges with each beat, by this share of its mean either way, most as the fluke sweeps down (cycles into the beat), so the body gathers way with every stroke.")]
         public float wavePush = 1f;
@@ -58,7 +58,7 @@ namespace OtterLocomotion
         private readonly Web[] webs = new Web[2];
         private Water water;
         private Rigidbody body;
-        private DolphinTrack track;
+        private PathRider track;
         private Periscope periscope;
         private OtterControls controls;
         private Transform chest;
@@ -124,7 +124,7 @@ namespace OtterLocomotion
         {
             body = GetComponent<Rigidbody>();
             water = FindObjectOfType<Water>();
-            track = GetComponent<DolphinTrack>();
+            track = GetComponent<PathRider>();
             periscope = GetComponent<Periscope>();
             controls = GetComponent<OtterControls>();
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);

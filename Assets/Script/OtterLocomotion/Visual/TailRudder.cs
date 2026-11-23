@@ -14,7 +14,7 @@ namespace OtterLocomotion
     /// (HindLegColliders): a leg pressed on it turns it aside about its joints, the turn easing in and back out, so a
     /// leg sweeping past nudges it rather than knocking it about. The springs hang the tail as if the legs were not
     /// there; the turn aside is laid over them. In the dolphin wave the joints lift it onto the track the body swims
-    /// along (DolphinTrack), so it follows the hips through the water as the rest of the body does. Standing up in the
+    /// along (PathRider), so it follows the hips through the water as the rest of the body does. Standing up in the
     /// water (Periscope) it hangs down under the hips, a little back behind the treading legs, and sculls instead,
     /// sweeping out to the side away from the turn with each treading stroke (HindTread); the joints bend it across its
     /// own length rather than about the vertical.
@@ -61,7 +61,7 @@ namespace OtterLocomotion
 
         [Header("Dolphin wave")]
         [Tooltip("Found on this object when empty; without it the tail only trails the wave.")]
-        public DolphinTrack track;
+        public PathRider track;
 
         [Header("Standing up")]
         [Tooltip("Found on this object when empty; without it the tail rudders standing up as lying.")]
@@ -109,7 +109,7 @@ namespace OtterLocomotion
         {
             if (brain == null) brain = GetComponent<OtterLocomotionBrain>();
             if (legs == null) legs = GetComponent<HindLegColliders>();
-            if (track == null) track = GetComponent<DolphinTrack>();
+            if (track == null) track = GetComponent<PathRider>();
             if (periscope == null) periscope = GetComponent<Periscope>();
             limbs = GetComponent<LimbStrokeAnimator>();
         }

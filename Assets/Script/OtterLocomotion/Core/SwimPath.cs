@@ -122,10 +122,9 @@ namespace OtterLocomotion
             int used = 0;
             for (float at = Spacing - onGrid; at < distance - Eps; at += Spacing)
             {
-                if (used < future.Count) past.Add(future[used++]);
-                else past.Add(Ahead(at));
+                while (used < future.Count && future[used].s < at - 1e-5f) used++;
+                past.Add(used < future.Count && future[used].s <= at + 1e-5f ? future[used++] : Ahead(at));
             }
-            future.RemoveRange(0, Mathf.Min(used, future.Count));
             while (future.Count > 0 && future[0].s <= distance + Eps) future.RemoveAt(0);
             onGrid = Mathf.Repeat(onGrid + distance, Spacing);
             if (onGrid > Spacing - Eps) onGrid = 0f;
@@ -134,6 +133,23 @@ namespace OtterLocomotion
             for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], -distance);
             present = Moved(next, -distance);
             while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
+        }
+
+        /// <summary>Moves the present on to a point, the path running there from where it was, locking what it passes;
+        /// the future goes.</summary>
+        public void MoveTo(PathPoint next)
+        {
+            float distance = Vector3.Distance(present.position, next.position);
+            future.Clear();
+            if (distance <= 1e-6f)
+            {
+                present.position = next.position;
+                present.frame = next.frame;
+                return;
+            }
+            next.s = distance;
+            future.Add(next);
+            Advance(distance);
         }
 
         /// <summary>Moves the whole path in the world, past, present and future alike.</summary>
