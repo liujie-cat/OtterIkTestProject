@@ -10,7 +10,9 @@ namespace OtterLocomotion
     /// rolls by the largest roll any of them asks for, so a flip is not watered down by the others' level spine. Then
     /// from the chest back each joint eases toward its own turn blended with the joint ahead's (flexibility), and its
     /// roll likewise, so the chest leads and the hips follow it round, the body twisting as it rolls over; each shadow
-    /// sits off the one ahead by its segment turned with that one, so the spine keeps its length.
+    /// sits off the one ahead by its segment turned with that one, so the spine keeps its length. A joint may be given a
+    /// base pose as well (SetBase), as the swim path lays it: the providers' turns, smoothed down the chain, go on top
+    /// of it, and the base itself is not held back by the chain.
     /// </summary>
     [DisallowMultipleComponent]
     public class SpineComposer : MonoBehaviour
@@ -37,6 +39,25 @@ namespace OtterLocomotion
         // each shadow's offset from the one ahead of it, taken in the world at the start and kept in that one's frame:
         // the body starts square to the world
         private Vector3[] segment = new Vector3[0];
+        private Quaternion[] basePose = new Quaternion[0];
+        private bool[] based = new bool[0];
+
+        /// <summary>How many joints it lays, hips (0) to chest; 0 until it has started.</summary>
+        public int Count => segment.Length;
+
+        /// <summary>Lays a joint turned to a rotation in the shadows' root space, the providers' turns on top, until
+        /// ClearBase.</summary>
+        public void SetBase(int index, Quaternion rotation)
+        {
+            if (index < 0 || index >= basePose.Length) return;
+            basePose[index] = rotation;
+            based[index] = true;
+        }
+
+        public void ClearBase()
+        {
+            for (int i = 0; i < based.Length; i++) based[i] = false;
+        }
 
         // after SpineDecouplerWithShadows has made the shadows in Awake
         private void Start()
@@ -49,6 +70,8 @@ namespace OtterLocomotion
             roll = new float[n];
             rollTarget = new float[n];
             segment = new Vector3[n];
+            basePose = new Quaternion[n];
+            based = new bool[n];
             for (int i = 0; i < n; i++)
             {
                 turn[i] = Quaternion.identity;
@@ -78,7 +101,8 @@ namespace OtterLocomotion
                 turn[i] = Quaternion.Slerp(turn[i], turnTo, turnAlpha);
                 roll[i] = Mathf.LerpAngle(roll[i], rollTo, rollAlpha);
 
-                shadows[i].localRotation = turn[i] * Quaternion.Euler(0f, 0f, roll[i]);
+                Quaternion asked = turn[i] * Quaternion.Euler(0f, 0f, roll[i]);
+                shadows[i].localRotation = based[i] ? basePose[i] * asked : asked;
                 if (i < n - 1) shadows[i].position = shadows[i + 1].position + shadows[i + 1].rotation * segment[i];
             }
         }
