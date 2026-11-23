@@ -1,0 +1,188 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace OtterLocomotion
+{
+    /// <summary>
+    /// A point along the swim path: where it is, which way the body faces there and which way its belly is (frame:
+    /// +Z ahead along the path, +Y the back), and how fast that frame turns along the path.
+    /// </summary>
+    public struct PathPoint
+    {
+        /// <summary>Distance along the path from the present (m): behind it negative, ahead positive.</summary>
+        public float s;
+        public Vector3 position;
+        /// <summary>LookRotation(ahead, -belly).</summary>
+        public Quaternion frame;
+        /// <summary>How fast the frame turns along the path (rad/m), a rotation vector in the world.</summary>
+        public Vector3 turn;
+
+        public Vector3 Ahead => frame * Vector3.forward;
+        public Vector3 Belly => frame * Vector3.down;
+        /// <summary>How sharply the path bends here (1/m).</summary>
+        public float Curvature => Vector3.Cross(turn, Ahead).magnitude;
+        /// <summary>How fast the body rolls about the way it goes (rad/m).</summary>
+        public float Twist => Vector3.Dot(turn, Ahead);
+        /// <summary>-1 lying on the belly .. 1 on the back.</summary>
+        public float BellyUp => Belly.y;
+
+        /// <summary>The same point carried straight on (or back) along the way it faces, no longer turning.</summary>
+        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame };
+
+        /// <summary>Between two points, t of the way from a to b: the position along a curve leaving and reaching
+        /// each the way it faces there, so the path stays smooth between its samples.</summary>
+        public static PathPoint Lerp(PathPoint a, PathPoint b, float t)
+        {
+            float h = b.s - a.s, t2 = t * t, t3 = t2 * t;
+            return new PathPoint
+            {
+                s = a.s + h * t,
+                position = (2f * t3 - 3f * t2 + 1f) * a.position + (t3 - 2f * t2 + t) * h * a.Ahead
+                    + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
+                frame = Quaternion.Slerp(a.frame, b.frame, t),
+                turn = Vector3.Lerp(a.turn, b.turn, t),
+            };
+        }
+
+        /// <summary>
+        /// The frame facing a way with the belly down (or up on the back) as near as it can be across it. Facing nearly
+        /// straight up or down, where that is all but undefined, the belly goes over instead to where it was in the frame
+        /// before (previous), turned the least that faces the new way.
+        /// </summary>
+        public static Quaternion Facing(Vector3 ahead, bool supine, Quaternion previous)
+        {
+            Vector3 t = ahead.normalized;
+            Vector3 carried = Quaternion.FromToRotation(previous * Vector3.forward, t) * (previous * Vector3.down);
+            Vector3 belly = carried;
+            float steep = Mathf.InverseLerp(0.8f, 0.95f, Mathf.Abs(t.y));
+            if (steep < 1f)
+            {
+                Vector3 level = Vector3.ProjectOnPlane(supine ? Vector3.up : Vector3.down, t).normalized;
+                belly = steep > 0f ? Vector3.Slerp(level, Vector3.ProjectOnPlane(carried, t).normalized, steep) : level;
+            }
+            return Quaternion.LookRotation(t, -Vector3.ProjectOnPlane(belly, t));
+        }
+    }
+
+    /// <summary>
+    /// The way the body's chest goes through the water: where it has been, held as it was (the past), where it is (the
+    /// present), and where it is about to go, planned afresh as the controls change (the future). The past keeps a
+    /// point every Spacing, as far back as pastLength, so what is behind the chest follows the way the chest really
+    /// came; each step on the present moves along the future, and what it passes is locked into the past, so
+    /// re-planning never moves what is behind. Distances along it (s) count from the present.
+    /// </summary>
+    public sealed class SwimPath
+    {
+        /// <summary>How far apart its points are (m).</summary>
+        public const float Spacing = 0.01f;
+
+        private readonly List<PathPoint> past = new List<PathPoint>();
+        private readonly List<PathPoint> future = new List<PathPoint>();
+        private PathPoint present;
+        // how far the present is on from the last point the past keeps a point at (m, 0 .. Spacing)
+        private float onGrid;
+
+        public SwimPath(float pastLength) => PastLength = Mathf.Max(Spacing, pastLength);
+
+        /// <summary>How far back the past is kept (m).</summary>
+        public float PastLength { get; }
+        public PathPoint Present => present;
+        /// <summary>Oldest first, each behind the present (s &lt; 0).</summary>
+        public IReadOnlyList<PathPoint> Past => past;
+        /// <summary>Nearest first, each ahead of the present (s &gt; 0).</summary>
+        public IReadOnlyList<PathPoint> Future => future;
+        /// <summary>How far ahead the future is planned (m).</summary>
+        public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
+
+        /// <summary>Starts afresh at a point and frame, having come straight along the way it faces.</summary>
+        public void Reset(Vector3 position, Quaternion frame)
+        {
+            past.Clear();
+            future.Clear();
+            onGrid = 0f;
+            present = new PathPoint { s = 0f, position = position, frame = frame };
+            for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
+        }
+
+        /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m).</summary>
+        public void Plan(Screw screw, float length)
+        {
+            future.Clear();
+            screw.Fill(future, Spacing - onGrid, Spacing, length);
+        }
+
+        /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
+        /// into the past.</summary>
+        public void Advance(float distance)
+        {
+            if (distance <= 0f) return;
+            const float Eps = 1e-6f;
+            if (onGrid < Eps) past.Add(present);
+            PathPoint next = Ahead(distance);
+            int used = 0;
+            for (float at = Spacing - onGrid; at < distance - Eps; at += Spacing)
+            {
+                if (used < future.Count) past.Add(future[used++]);
+                else past.Add(Ahead(at));
+            }
+            future.RemoveRange(0, Mathf.Min(used, future.Count));
+            while (future.Count > 0 && future[0].s <= distance + Eps) future.RemoveAt(0);
+            onGrid = Mathf.Repeat(onGrid + distance, Spacing);
+            if (onGrid > Spacing - Eps) onGrid = 0f;
+
+            for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], -distance);
+            for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], -distance);
+            present = Moved(next, -distance);
+            while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
+        }
+
+        /// <summary>Moves the whole path in the world, past, present and future alike.</summary>
+        public void Shift(Vector3 offset)
+        {
+            present.position += offset;
+            for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], 0f, offset);
+            for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], 0f, offset);
+        }
+
+        /// <summary>The path a distance from the present (m; behind it negative), straight on past either end.</summary>
+        public PathPoint Sample(float s) => s >= 0f ? Ahead(s) : Behind(s);
+
+        private PathPoint Ahead(float s)
+        {
+            if (future.Count == 0 || s <= 0f) return s <= 0f ? present : present.Straight(s);
+            if (s >= future[future.Count - 1].s) return future[future.Count - 1].Straight(s - future[future.Count - 1].s);
+            int hi = Find(future, s);
+            PathPoint a = hi == 0 ? present : future[hi - 1], b = future[hi];
+            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
+        }
+
+        private PathPoint Behind(float s)
+        {
+            if (past.Count == 0) return present.Straight(s);
+            if (s <= past[0].s) return past[0].Straight(s - past[0].s);
+            int hi = Find(past, s);
+            PathPoint a = past[hi - 1], b = hi < past.Count ? past[hi] : present;
+            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
+        }
+
+        // the first point at or past s (the count if none)
+        private static int Find(List<PathPoint> points, float s)
+        {
+            int lo = 0, hi = points.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (points[mid].s < s) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+
+        private static PathPoint Moved(PathPoint p, float ds, Vector3 offset = default)
+        {
+            p.s += ds;
+            p.position += offset;
+            return p;
+        }
+    }
+}

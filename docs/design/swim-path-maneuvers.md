@@ -79,10 +79,10 @@
 
 **进入时已有曲率**（下潜卡一下的根源）：胸口当前的角速度（每米）\(\boldsymbol\omega_0\) 分成两部分：
 
-- 沿 \(\hat{\mathbf a}\) 的分量由 \(\theta'(0)\) 接住（\(g\) 换成带初始斜率的五次多项式）。
-- 垂直于 \(\hat{\mathbf a}\) 的分量在 \(\ell\)（约 0.15 个身长）内按五次曲线衰减到 0，叠加在前面。
+- 沿 \(\hat{\mathbf a}\) 的分量 \(k\) 由 \(\theta'(0)\) 接住：\(\theta(u)=\varphi\,g(u)+kL\,c(u)\)，\(c(u)=u-6u^3+8u^4-3u^5\)（\(c(0)=0,\ c'(0)=1\)，在 1 处值、一阶、二阶导数都为 0）。
+- 垂直于 \(\hat{\mathbf a}\) 的分量 \(\boldsymbol\omega_\perp\) 在 \(\ell\)（约 0.15 个身长）内按 \(1-g\) 衰减到 0，净转动 \(E_\ell=\mathrm{Rot}(\boldsymbol\omega_\perp\,\ell/2)\)。
 
-求轴时用衰减段末端的预测标架作 \(R_0\)，保证终点仍是目标。
+标架 \(R(s)=A(s)\,E_1(s)\,E_2(s)\,R_0\)，\(A\) 是螺旋本身。求轴时用 \(E_\ell R_0\) 作起点，所以终点永远精确是目标。\(\boldsymbol\omega_\perp\) 依赖轴、轴又依赖 \(E_\ell\)，迭代三次让两者靠拢；剩下的差 \(\mathbf r=\boldsymbol\omega_0-k\hat{\mathbf a}-\boldsymbol\omega_\perp\) 由 \(E_2=\mathrm{Rot}(\mathbf r\,\ell\,c(s/\ell))\) 接住（起始速率为 \(\mathbf r\)、净转动为 0）。这样起点曲率连续、终点精确，都不依赖迭代是否收敛（单纯迭代在剩余转角很小而进入曲率较大时会振荡）。
 
 ### 3.4 风格层（不改变终点）
 
