@@ -230,8 +230,30 @@ namespace OtterLocomotion.Testing
             new Segment("upright: back, let go, it lies on its back", 2.5f, Action.Back),
         };
 
+        /// <summary>
+        /// Rolling over, each way going straight and each way in a turn to the right after a stretch turning, each after
+        /// a stretch on its back or belly to set it against: onto the belly with the go key, onto the back with the back
+        /// key, and the brake at the end.
+        /// </summary>
+        public static List<Segment> FlipScript() => new List<Segment>
+        {
+            new Segment("parked: idle", 1.0f, Action.Idle),
+            new Segment("parked: pick it up, go, slow", 2.0f, Action.Go, 0f),
+            new Segment("slow: straight on the back", 2.0f, Action.Idle),
+            new Segment("slow: go, cruise, onto the belly", 2.5f, Action.Go, 0f),
+            new Segment("cruise: straight on the belly", 2.0f, Action.Idle),
+            new Segment("cruise: back, slow, onto the back", 2.5f, Action.Back),
+            new Segment("slow: steer round to the right", 3.0f, Action.Steer, 20f, 0f, 60f),
+            new Segment("slow: go, cruise in the turn, onto the belly", 2.5f, Action.Go, 200f, 0f, 60f),
+            new Segment("cruise: steer round to the right", 2.5f, Action.Steer, 350f, 0f, 60f),
+            new Segment("cruise: back, slow in the turn, onto the back", 2.5f, Action.Back),
+            new Segment("slow: hold back, brake and let go of it", 2.0f, Action.BackHold),
+            new Segment("parked: rest", 1.0f, Action.Idle),
+        };
+
         public static List<Segment> Script(string name) => name switch
         {
+            "flips" => FlipScript(),
             "turns" => TurnScript(),
             "speeds" => SpeedScript(),
             "circles" => CircleScript(),
