@@ -22,7 +22,8 @@ namespace OtterLocomotion.EditorTools
     {
         const int Layer = 31;
         const float Dt = 1f / 60f;
-        const string ScenePath = "Assets/Scenes/PathLab.unity";
+        internal const string ScenePath = "Assets/Scenes/PathLab.unity";
+        internal static readonly string LogPath = Path.Combine("Logs", "PathLab.txt"), PicturesPath = Path.Combine("Logs", "PathLab");
         static readonly Color Sky = new Color(0.62f, 0.70f, 0.64f);
 
         // a stretch of the script: what is pressed as it starts, and where the pointer is put then and held, turned
@@ -49,9 +50,9 @@ namespace OtterLocomotion.EditorTools
         };
 
         [MenuItem("Tools/Otter Locomotion/Run Path Lab")]
-        static void Run()
+        internal static void Run()
         {
-            string dir = Path.Combine("Logs", "PathLab");
+            string dir = PicturesPath;
             Directory.CreateDirectory(dir);
             foreach (var old in Directory.GetFiles(dir, "*.png")) File.Delete(old);
             var lines = new List<string>();
@@ -155,7 +156,7 @@ namespace OtterLocomotion.EditorTools
                 EditorSceneManager.CloseScene(scene, true);
             }
             lines.Insert(0, $"# path lab {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}: {checks - failed}/{checks} pass");
-            File.WriteAllLines(Path.Combine("Logs", "PathLab.txt"), lines);
+            File.WriteAllLines(LogPath, lines);
             Debug.Log($"[PathLab] {checks - failed}/{checks} pass, see Logs/PathLab.txt");
         }
 
@@ -205,7 +206,7 @@ namespace OtterLocomotion.EditorTools
         }
 
         [MenuItem("Tools/Otter Locomotion/Make Path Lab Scene")]
-        static void MakeScene()
+        internal static void MakeScene()
         {
             if (File.Exists(ScenePath))
             {

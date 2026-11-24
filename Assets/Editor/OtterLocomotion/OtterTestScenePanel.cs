@@ -4,10 +4,12 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace OtterLocomotion.EditorTools
 {
-    /// <summary>One place to bring the test scene up to date, see what is off, and run the scripted playbacks.</summary>
+    /// <summary>One place to bring the test scene up to date, see what is off, and run the scripted playbacks; and to
+    /// open the path bench's scene (PathLab), swim it, and run its scripted check.</summary>
     public class OtterTestScenePanel : EditorWindow
     {
         const string ResetSettingsPref = "OtterLocomotion.TestScene.ResetSettings";
@@ -113,6 +115,31 @@ namespace OtterLocomotion.EditorTools
                             if (GUILayout.Button("打开", GUILayout.Width(44))) EditorUtility.OpenWithDefaultApp(Path.GetFullPath(path));
                     }
                 }
+
+                EditorGUILayout.Space();
+                EditorGUILayout.LabelField("缎带测试（不带海獭，绿色方块走规划出的缎带，只测姿态曲线）", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Play 后：鼠标指水面引导方向，W 趴着  S 仰着  空格 下潜/上浮  E 海豚波  1/2/3 慢/巡航/冲刺  P 暂停  R 重来  滚轮 缩放", detailStyle);
+                bool inLab = SceneManager.GetActiveScene().path == PathLabRun.ScenePath;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button(inLab ? "缎带测试场景（已打开）" : "打开缎带测试场景", GUILayout.Height(26))) { OpenScene(PathLabRun.ScenePath); GUIUtility.ExitGUI(); }
+                    if (GUILayout.Button("打开并 Play", GUILayout.Width(90), GUILayout.Height(26)))
+                    {
+                        if (OpenScene(PathLabRun.ScenePath)) EditorApplication.EnterPlaymode();
+                        GUIUtility.ExitGUI();
+                    }
+                    using (new EditorGUI.DisabledScope(!inLab))
+                        if (GUILayout.Button("回到海獭场景", GUILayout.Width(90), GUILayout.Height(26))) { OpenScene(OtterTestSceneSetup.ScenePath); GUIUtility.ExitGUI(); }
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("脚本检查", GUILayout.Width(90))) { PathLabRun.Run(); MarkStale(); GUIUtility.ExitGUI(); }
+                    EditorGUILayout.LabelField(PathLabResult(), detailStyle);
+                    using (new EditorGUI.DisabledScope(!File.Exists(PathLabRun.LogPath)))
+                        if (GUILayout.Button("打开", GUILayout.Width(44))) EditorUtility.OpenWithDefaultApp(Path.GetFullPath(PathLabRun.LogPath));
+                    using (new EditorGUI.DisabledScope(!Directory.Exists(PathLabRun.PicturesPath)))
+                        if (GUILayout.Button("图片", GUILayout.Width(44))) EditorUtility.OpenWithDefaultApp(Path.GetFullPath(PathLabRun.PicturesPath));
+                }
             }
 
             if (lastLog.Length > 0)
@@ -135,6 +162,24 @@ namespace OtterLocomotion.EditorTools
                 GUILayout.Label(c.title, EditorStyles.boldLabel, GUILayout.Width(80));
                 GUILayout.Label(c.detail, detailStyle);
             }
+        }
+
+        // the scene at a path, the open one's unsaved changes left to the user to save or drop first; false if they cancel
+        static bool OpenScene(string path)
+        {
+            if (SceneManager.GetActiveScene().path == path) return true;
+            if (path == PathLabRun.ScenePath && !File.Exists(path)) PathLabRun.MakeScene();
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return false;
+            EditorSceneManager.OpenScene(path);
+            return true;
+        }
+
+        static string PathLabResult()
+        {
+            if (!File.Exists(PathLabRun.LogPath)) return "还没跑过";
+            string head = File.ReadLines(PathLabRun.LogPath).FirstOrDefault() ?? "";
+            int at = head.LastIndexOf(": ");
+            return $"{File.GetLastWriteTime(PathLabRun.LogPath):MM-dd HH:mm}  {(at >= 0 ? head.Substring(at + 2) : "")}";
         }
 
         static string SummaryPath(string label) => Path.Combine("Logs", $"Locomotion_{label}_summary.txt");
