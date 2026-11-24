@@ -17,6 +17,8 @@ namespace OtterLocomotion
         public Quaternion frame;
         /// <summary>How fast the frame turns along the path (rad/m), a rotation vector in the world.</summary>
         public Vector3 turn;
+        /// <summary>How fast that turn changes along the path (rad/m², in the world).</summary>
+        public Vector3 turnChange;
         /// <summary>How far the body passing here lies along the path rather than as it would off it (0..1).</summary>
         public float weight;
         /// <summary>How far the frame is rolled over about the way on from lying on its belly (deg, the positive way
@@ -49,6 +51,7 @@ namespace OtterLocomotion
                     + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
                 frame = Quaternion.Slerp(a.frame, b.frame, t),
                 turn = Vector3.Lerp(a.turn, b.turn, t),
+                turnChange = Vector3.Lerp(a.turnChange, b.turnChange, t),
                 weight = Mathf.Lerp(a.weight, b.weight, t),
                 roll = Mathf.LerpAngle(a.roll, b.roll, t),
             };
@@ -103,6 +106,9 @@ namespace OtterLocomotion
         public IReadOnlyList<PathPoint> Future => future;
         /// <summary>How far ahead the future is planned (m).</summary>
         public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
+        /// <summary>How far the present has come along the path since it started afresh (m): a point s along the path
+        /// is Travelled + s from its start, which re-planning never changes behind the present.</summary>
+        public float Travelled { get; private set; }
 
         /// <summary>Starts afresh at a point and frame, rolled over by roll (deg), having come straight along the way it
         /// faces, the body lying along it by weight.</summary>
@@ -111,6 +117,7 @@ namespace OtterLocomotion
             past.Clear();
             future.Clear();
             onGrid = 0f;
+            Travelled = 0f;
             present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
             for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
         }
@@ -156,6 +163,7 @@ namespace OtterLocomotion
             for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], -distance);
             for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], -distance);
             present = Moved(next, -distance);
+            Travelled += distance;
             while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
         }
 
