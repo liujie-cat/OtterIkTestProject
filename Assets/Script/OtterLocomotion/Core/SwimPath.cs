@@ -19,8 +19,13 @@ namespace OtterLocomotion
         public Vector3 turn;
         /// <summary>How far the body passing here lies along the path rather than as it would off it (0..1).</summary>
         public float weight;
+        /// <summary>How far the frame is rolled over about the way on from lying on its belly (deg, the positive way
+        /// about Ahead; ±180 on the back), told apart from the belly carried round a steep way.</summary>
+        public float roll;
 
         public Vector3 Ahead => frame * Vector3.forward;
+        /// <summary>The frame lying on its belly, its roll taken out.</summary>
+        public Quaternion Level => frame * Quaternion.Euler(0f, 0f, -roll);
         public Vector3 Belly => frame * Vector3.down;
         /// <summary>How sharply the path bends here (1/m).</summary>
         public float Curvature => Vector3.Cross(turn, Ahead).magnitude;
@@ -30,7 +35,7 @@ namespace OtterLocomotion
         public float BellyUp => Belly.y;
 
         /// <summary>The same point carried straight on (or back) along the way it faces, no longer turning.</summary>
-        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame, weight = weight };
+        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame, weight = weight, roll = roll };
 
         /// <summary>Between two points, t of the way from a to b: the position along a curve leaving and reaching
         /// each the way it faces there, so the path stays smooth between its samples.</summary>
@@ -45,6 +50,7 @@ namespace OtterLocomotion
                 frame = Quaternion.Slerp(a.frame, b.frame, t),
                 turn = Vector3.Lerp(a.turn, b.turn, t),
                 weight = Mathf.Lerp(a.weight, b.weight, t),
+                roll = Mathf.LerpAngle(a.roll, b.roll, t),
             };
         }
 
@@ -98,28 +104,33 @@ namespace OtterLocomotion
         /// <summary>How far ahead the future is planned (m).</summary>
         public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
 
-        /// <summary>Starts afresh at a point and frame, having come straight along the way it faces, the body lying
-        /// along it by weight.</summary>
-        public void Reset(Vector3 position, Quaternion frame, float weight = 0f)
+        /// <summary>Starts afresh at a point and frame, rolled over by roll (deg), having come straight along the way it
+        /// faces, the body lying along it by weight.</summary>
+        public void Reset(Vector3 position, Quaternion frame, float weight = 0f, float roll = 0f)
         {
             past.Clear();
             future.Clear();
             onGrid = 0f;
-            present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight };
+            present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
             for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
         }
 
         /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m) along the
         /// screw, swung out toward the belly by as much as swing (m; Screw.Fill), the body lying along it as it does
-        /// at the present.</summary>
+        /// at the present. Each point's roll is its frame's from the present's frame on its belly carried along.</summary>
         public void Plan(Screw screw, float length, float swing = 0f)
         {
             future.Clear();
             screw.Fill(future, Spacing - onGrid, Spacing, length, swing);
+            float roll = present.roll;
+            Quaternion level = present.Level;
             for (int i = 0; i < future.Count; i++)
             {
                 PathPoint p = future[i];
                 p.weight = present.weight;
+                level = PathPoint.Facing(p.Ahead, false, level);
+                roll += Mathf.DeltaAngle(roll, Vector3.SignedAngle(level * Vector3.up, p.frame * Vector3.up, p.Ahead));
+                p.roll = roll;
                 future[i] = p;
             }
         }
@@ -159,6 +170,7 @@ namespace OtterLocomotion
                 present.position = next.position;
                 present.frame = next.frame;
                 present.weight = next.weight;
+                present.roll = next.roll;
                 return;
             }
             next.s = distance;

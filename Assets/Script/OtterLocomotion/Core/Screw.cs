@@ -142,12 +142,15 @@ namespace OtterLocomotion
             }
         }
 
-        // a bell from 0 up to 1 halfway and back, flat at both ends to the second derivative; and its slope
-        private static float Bell(float u) => 64f * u * u * u * (1f - u) * (1f - u) * (1f - u);
+        /// <summary>The swing's share at a share of the way (0..1): a bell from 0 up to 1 halfway and back, flat at both
+        /// ends to the second derivative.</summary>
+        public static float Bell(float u) => 64f * u * u * u * (1f - u) * (1f - u) * (1f - u);
+        // and its slope
         private static float BellSlope(float u) => 192f * u * u * (1f - u) * (1f - u) * (1f - 2f * u);
 
-        // smootherstep and its slope: 0 to 1, flat at both ends
-        private static float Ease(float u) => u * u * u * (u * (6f * u - 15f) + 10f);
+        /// <summary>How far through its turn the frame is at a share of the way (0..1): smootherstep, flat at both ends.</summary>
+        public static float Ease(float u) => u * u * u * (u * (6f * u - 15f) + 10f);
+        // and its slope
         private static float EaseSlope(float u) => 30f * u * u * (1f - u) * (1f - u);
         // 1 - smootherstep summed from 0 to u: 0 to 1/2
         private static float Fade(float u) => u - u * u * u * u * (u * (u - 3f) + 2.5f);

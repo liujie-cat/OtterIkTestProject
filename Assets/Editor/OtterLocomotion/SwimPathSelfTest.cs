@@ -159,6 +159,30 @@ namespace OtterLocomotion.EditorTools
                     $"halfway out {outward:F4} m toward the belly ({aside:E1} aside), belly up {swung[0].BellyUp:F3} -> {swung[mid].BellyUp:F3} -> {swung[end].BellyUp:F3}, end off the way {back:E1} m, frame error {faces:E1}, ahead against the chord at most {chord:F2}° (half the turn over the longest step {half:F2}°), sharpest bend {bend:F2}/m against {most:F2} halfway");
             }
 
+            // rolled over onto the back along a plan: each point's roll goes on without a jump from the present's to a
+            // half turn over the side asked, and taking it out leaves the frame lying on its belly
+            {
+                const float length = 0.8f;
+                var path = new SwimPath(0.9f);
+                path.Reset(Vector3.zero, Frame(0f, 0f, false));
+                path.Plan(Screw.Solve(path.Present, Frame(0f, 0f, true), length, Entry, Vector3.zero, -1), length, 0.1f);
+                var future = path.Future;
+                float leap = 0f, unlevel = 0f;
+                PathPoint before = path.Present;
+                for (int i = 0; i < future.Count; i++)
+                {
+                    PathPoint p = future[i];
+                    // the roll can change no more than the frame and the frame lying level turn between them
+                    float step = Mathf.Abs(p.roll - before.roll), turned = Quaternion.Angle(before.frame, p.frame) + Quaternion.Angle(before.Level, p.Level);
+                    leap = Mathf.Max(leap, step - turned);
+                    unlevel = Mathf.Max(unlevel, Vector3.Angle(p.Level * Vector3.up, Vector3.ProjectOnPlane(Vector3.up, p.Ahead)));
+                    before = p;
+                }
+                float end = future[future.Count - 1].roll;
+                Check("翻身计划：横滚逐点连续、去掉横滚即趴着", Mathf.Abs(end + 180f) < 0.01f && leap < 1e-2f && unlevel < 0.01f,
+                    $"roll 0 -> {end:F2}°, beyond the frames' own turn by at most {leap:E1}°, lying level off by at most {unlevel:F4}°");
+            }
+
             // the position summed every centimetre against summing every tenth of a millimetre
             {
                 var pts = Fill(oblique, Length);
