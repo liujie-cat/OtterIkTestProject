@@ -111,6 +111,41 @@ namespace OtterLocomotion
             }
         }
 
+        /// <summary>
+        /// As Fill, the path swung out toward the belly by as much as swing (m) and back onto the screw's own way by
+        /// its end, a bell across its length flat at both ends to the bend; the belly turning as the screw turns it, so
+        /// the body goes round with its back to the middle rather than turning where it is. Distances along it (s) are
+        /// along the path as swung.
+        /// </summary>
+        public void Fill(List<PathPoint> into, float first, float spacing, float until, float swing)
+        {
+            int from = into.Count;
+            Fill(into, first, spacing, until);
+            if (Mathf.Abs(swing) < 1e-6f) return;
+            Vector3 last = start;
+            Quaternion before = startFrame;
+            float along = 0f, was = 0f;
+            for (int i = from; i < into.Count; i++)
+            {
+                PathPoint p = into[i];
+                float u = Mathf.Clamp01(p.s / length), r = swing * Bell(u), slope = swing * BellSlope(u) / length;
+                Vector3 belly = p.frame * Vector3.down;
+                Vector3 ahead = p.frame * Vector3.forward + slope * belly + r * Vector3.Cross(p.turn, belly);
+                Vector3 at = p.position + r * belly;
+                along += Vector3.Distance(at, last);
+                Quaternion frame = Quaternion.LookRotation(ahead, -belly);
+                AxisAngle(frame * Quaternion.Inverse(before), Vector3.up, out Vector3 axisNow, out float turned);
+                into[i] = new PathPoint { s = along, position = at, frame = frame, turn = axisNow * (turned / Mathf.Max(1e-6f, along - was)), weight = p.weight };
+                last = at;
+                before = frame;
+                was = along;
+            }
+        }
+
+        // a bell from 0 up to 1 halfway and back, flat at both ends to the second derivative; and its slope
+        private static float Bell(float u) => 64f * u * u * u * (1f - u) * (1f - u) * (1f - u);
+        private static float BellSlope(float u) => 192f * u * u * (1f - u) * (1f - u) * (1f - 2f * u);
+
         // smootherstep and its slope: 0 to 1, flat at both ends
         private static float Ease(float u) => u * u * u * (u * (6f * u - 15f) + 10f);
         private static float EaseSlope(float u) => 30f * u * u * (1f - u) * (1f - u);

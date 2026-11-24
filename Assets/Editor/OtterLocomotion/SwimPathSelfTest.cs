@@ -126,6 +126,39 @@ namespace OtterLocomotion.EditorTools
                     $"shortest {shortest:F3} m for {radius} m, sharpest bend {most:F3}/m (radius {1f / most:F4} m)");
             }
 
+            // rolling over going straight, swung out toward the belly: round the way it goes with the back to the
+            // middle, out by the swing halfway with the belly to the side, back on the way by the end facing the target
+            {
+                const float length = 0.8f, swing = 0.1f;
+                PathPoint from = At(Vector3.zero, Frame(0f, 0f, true));
+                Quaternion to = Frame(0f, 0f, false);
+                Screw s = Screw.Solve(from, to, length, Entry, Vector3.zero, 1);
+                var way = Fill(s, length + 0.1f);
+                var swung = new List<PathPoint>();
+                s.Fill(swung, SwimPath.Spacing, SwimPath.Spacing, length + 0.1f, swing);
+                int mid = Mathf.RoundToInt(0.5f * length / SwimPath.Spacing) - 1, end = Mathf.RoundToInt(length / SwimPath.Spacing) - 1;
+                Vector3 off = swung[mid].position - way[mid].position;
+                float outward = Vector3.Dot(off, way[mid].Belly), aside = (off - outward * way[mid].Belly).magnitude;
+                float back = (swung[end].position - way[end].position).magnitude, faces = FrameError(swung[end].frame, to);
+                float chord = 0f, bend = 0f, longest = 0f;
+                for (int k = 0; k + 1 < swung.Count; k++)
+                {
+                    Vector3 step = swung[k + 1].position - swung[k].position;
+                    chord = Mathf.Max(chord, Vector3.Angle(swung[k].Ahead, step));
+                    bend = Mathf.Max(bend, Vector3.Angle(swung[k].Ahead, swung[k + 1].Ahead) * Mathf.Deg2Rad / step.magnitude);
+                    longest = Mathf.Max(longest, step.magnitude);
+                }
+                // halfway, the bell's own bend (24 swing / length²) and the roll swinging the body round at the swing,
+                // over the way going on and round
+                float roll = Mathf.PI * 1.875f / length, round = swing * roll;
+                float most = (24f * swing / (length * length) + round * roll) / (1f + round * round);
+                // each point's way ahead halfway into the turn to the next
+                float half = 0.5f * bend * longest * Mathf.Rad2Deg;
+                Check("直线翻身外摆：肚子朝圈外、起止在原路上、平滑", Mathf.Abs(outward - swing) < 1e-4f && aside < 1e-4f && Mathf.Abs(swung[mid].BellyUp) < 0.02f
+                    && swung[0].BellyUp > 0.99f && back < 1e-4f && faces < 1e-4f && swung[end].BellyUp < -0.99f && chord < 1.1f * half && bend < 1.05f * most,
+                    $"halfway out {outward:F4} m toward the belly ({aside:E1} aside), belly up {swung[0].BellyUp:F3} -> {swung[mid].BellyUp:F3} -> {swung[end].BellyUp:F3}, end off the way {back:E1} m, frame error {faces:E1}, ahead against the chord at most {chord:F2}° (half the turn over the longest step {half:F2}°), sharpest bend {bend:F2}/m against {most:F2} halfway");
+            }
+
             // the position summed every centimetre against summing every tenth of a millimetre
             {
                 var pts = Fill(oblique, Length);

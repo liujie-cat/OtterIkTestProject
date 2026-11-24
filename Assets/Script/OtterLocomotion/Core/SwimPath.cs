@@ -109,12 +109,13 @@ namespace OtterLocomotion
             for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
         }
 
-        /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m), the body
-        /// lying along it as it does at the present.</summary>
-        public void Plan(Screw screw, float length)
+        /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m) along the
+        /// screw, swung out toward the belly by as much as swing (m; Screw.Fill), the body lying along it as it does
+        /// at the present.</summary>
+        public void Plan(Screw screw, float length, float swing = 0f)
         {
             future.Clear();
-            screw.Fill(future, Spacing - onGrid, Spacing, length);
+            screw.Fill(future, Spacing - onGrid, Spacing, length, swing);
             for (int i = 0; i < future.Count; i++)
             {
                 PathPoint p = future[i];
