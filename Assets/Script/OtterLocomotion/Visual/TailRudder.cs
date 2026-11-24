@@ -109,14 +109,14 @@ namespace OtterLocomotion
         {
             if (brain == null) brain = GetComponent<OtterLocomotionBrain>();
             if (legs == null) legs = GetComponent<HindLegColliders>();
-            if (track == null) track = GetComponent<PathRider>();
             if (periscope == null) periscope = GetComponent<Periscope>();
             limbs = GetComponent<LimbStrokeAnimator>();
         }
 
-        // after SpineDecouplerWithShadows has rebuilt the spine in Awake
+        // after SpineDecouplerWithShadows has rebuilt the spine in Awake, and the track may go on after this
         private void Start()
         {
+            if (track == null) track = GetComponent<PathRider>();
             bones = OtterRig.TailBones(transform);
             if (bones.Count < 2)
             {
