@@ -186,6 +186,41 @@ namespace OtterLocomotion
             for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], 0f, offset);
         }
 
+        /// <summary>Rolls the whole path over about its own way at every point by an angle (deg, the positive way about
+        /// Ahead), past, present and future alike: the body rolling over where it is.</summary>
+        public void Roll(float angle)
+        {
+            if (Mathf.Abs(angle) < 1e-6f) return;
+            Quaternion turn = Quaternion.Euler(0f, 0f, angle);
+            present = Rolled(present, turn, angle);
+            for (int i = 0; i < past.Count; i++) past[i] = Rolled(past[i], turn, angle);
+            for (int i = 0; i < future.Count; i++) future[i] = Rolled(future[i], turn, angle);
+        }
+
+        /// <summary>Rolls each point of the past over about its own way toward the present's roll, by no more than an
+        /// angle (deg): the rest of the body rolling over where it is after the chest.</summary>
+        public void Settle(float angle)
+        {
+            for (int i = 0; i < past.Count; i++)
+            {
+                float by = Mathf.Clamp(present.roll - past[i].roll, -angle, angle);
+                if (Mathf.Abs(by) > 1e-6f) past[i] = Rolled(past[i], Quaternion.Euler(0f, 0f, by), by);
+            }
+        }
+
+        /// <summary>Lowers the weight of each point of the past that lies above a floor by no more than an amount, to no
+        /// less than the floor: the body letting go of the way it came where it is.</summary>
+        public void Fade(float floor, float by)
+        {
+            for (int i = 0; i < past.Count; i++)
+            {
+                PathPoint p = past[i];
+                if (p.weight <= floor) continue;
+                p.weight = Mathf.Max(floor, p.weight - by);
+                past[i] = p;
+            }
+        }
+
         /// <summary>The path a distance from the present (m; behind it negative), straight on past either end.</summary>
         public PathPoint Sample(float s) => s >= 0f ? Ahead(s) : Behind(s);
 
@@ -224,6 +259,13 @@ namespace OtterLocomotion
         {
             p.s += ds;
             p.position += offset;
+            return p;
+        }
+
+        private static PathPoint Rolled(PathPoint p, Quaternion turn, float angle)
+        {
+            p.frame *= turn;
+            p.roll += angle;
             return p;
         }
     }

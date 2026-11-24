@@ -162,7 +162,7 @@ namespace OtterLocomotion
 
             float length = Parameters.bodyLength;
             string reason = Intent.posture != postureMachine.Current ? $"{Intent.gear} ({shiftReason})" : null;
-            postureMachine.Step(postureSettings, Intent.posture, reason, Demand.yawRateTarget, dt);
+            postureMachine.Step(Intent.posture, reason, Demand.yawRateTarget);
 
             float supine = postureMachine.SupineFraction;
             float riseRate = Mathf.Lerp(demandSettings.speedRiseRateBL, postureSettings.supineRiseRateBL, supine) * length;

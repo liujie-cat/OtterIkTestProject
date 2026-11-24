@@ -14,7 +14,8 @@ namespace OtterLocomotion
     /// pushes; out in the air it takes nothing. The push along the body's heading is kept, and the push up and down,
     /// scaled by heave, so the body heaves on the strokes as Buoyancy floats it; in the dolphin wave the push along is
     /// more, and there, rolling over and under water the one up and down goes, the body held to the track it swims
-    /// along (PathRider); nor is the roll carrying the legs round with the hips a stroke of theirs. Standing up in the water the treading's push is Periscope's, holding the chest up, and the
+    /// along (PathRider); nor is the roll carrying the legs round with the hips, about the body's length and round the
+    /// roll's circle, a stroke of theirs. Standing up in the water the treading's push is Periscope's, holding the chest up, and the
     /// webs' own give way to it. OtterControls turns the body, and the physics body does not pitch or roll.
     /// </summary>
     [DefaultExecutionOrder(380)]
@@ -167,16 +168,21 @@ namespace OtterLocomotion
             // where each web would be had the body only travelled since last frame, not swung round
             Quaternion swing = sweptByTurn || previousHeading == Vector3.zero ? Quaternion.identity : Quaternion.FromToRotation(previousHeading, facing);
             // diving, the body glides up and down its way through the depth, the webs trailing along it behind: that is
-            // no stroke of theirs through the water
+            // no stroke of theirs through the water; nor, rolling over, its way round the roll's circle, up and down and
+            // across its heading, as far as it lies along it
             float diving = controls != null && controls.isActiveAndEnabled ? controls.DivePath.Weight : 0f;
-            Vector3 glide = Vector3.up * (diving * (pivot.y - previousPivot.y));
+            float lying = track != null && track.isActiveAndEnabled ? track.Rolling : 0f;
+            Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
+            Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
             // up, carrying the legs round with them: no stroke of theirs either
             float raised = periscope != null && periscope.isActiveAndEnabled ? periscope.Raised : 0f;
             Quaternion stand = Quaternion.AngleAxis(previousRaised - raised, root.right);
             Vector3 hang = chest != null ? chest.position : pivot;
-            // rolling over, the hips turn round the body's length, carrying the legs round with them: none either
-            Quaternion roll = hips != null ? Twist(hips.rotation * Quaternion.Inverse(previousHips), heading) : Quaternion.identity;
+            // rolling over, the hips turn round the body's length, carrying the legs round with them, and as far as the
+            // body lies along the roll's way, round its circle too: none of it a stroke
+            Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
+            Quaternion roll = Quaternion.Slerp(Twist(turned, heading), turned, lying);
             Vector3 rollAbout = hips != null ? hips.position : pivot;
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Rolling) : wave));

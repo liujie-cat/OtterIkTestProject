@@ -138,10 +138,10 @@ namespace OtterLocomotion.EditorTools
             },
             "flips" => new[]
             {
-                new Shot(3, 0.05f, "03_onto_belly_body", 12, 0.06f, body: true),
-                new Shot(5, 0.05f, "05_onto_back_body", 12, 0.06f, body: true),
-                new Shot(7, 0.22f, "07_onto_belly_turn_a"), new Shot(7, 0.34f, "07_onto_belly_turn_b"), new Shot(7, 0.46f, "07_onto_belly_turn_c"),
-                new Shot(9, 0.22f, "09_onto_back_turn_a"), new Shot(9, 0.34f, "09_onto_back_turn_b"), new Shot(9, 0.46f, "09_onto_back_turn_c"),
+                new Shot(3, 0.1f, "03_onto_belly_body", 12, 0.13f, body: true),
+                new Shot(5, 0.1f, "05_onto_back_body", 12, 0.13f, body: true),
+                new Shot(7, 0.45f, "07_onto_belly_turn_a"), new Shot(7, 0.85f, "07_onto_belly_turn_b"), new Shot(7, 1.25f, "07_onto_belly_turn_c"),
+                new Shot(9, 0.45f, "09_onto_back_turn_a"), new Shot(9, 0.85f, "09_onto_back_turn_b"), new Shot(9, 1.25f, "09_onto_back_turn_c"),
             },
             "turns" => new[]
             {

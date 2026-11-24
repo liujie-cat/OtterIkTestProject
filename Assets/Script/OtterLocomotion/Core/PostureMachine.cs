@@ -8,34 +8,28 @@ namespace OtterLocomotion
     {
         [Tooltip("How fast the speed target may rise on the back (body lengths/s^2); on the belly the demand layer's own limit holds.")]
         public float supineRiseRateBL = 0.6f;
-        [Tooltip("Nominal roll-over time (s), used until the limbs drive the roll themselves.")]
-        public float flipDuration = 0.6f;
     }
 
     /// <summary>
     /// Prone/supine posture: the controls' gear asks for one (on the back parked and swimming slowly, on the belly
-    /// cruising and sprinting) and the body rolls over to it, over the side it is turning toward.
+    /// cruising and sprinting) and the body rolls over to it, over the side it is turning toward. How far over it is
+    /// comes from the body as it rolls (Roll, while Tracked); with nothing rolling it, a roll is over at once.
     /// </summary>
     public sealed class PostureMachine
     {
         /// <summary>The posture being held, or rolled toward while IsFlipping.</summary>
         public Posture Current { get; private set; }
-        /// <summary>0..1 through the current roll; 1 when settled.</summary>
+        /// <summary>0..1 how far over toward the current posture the body is; 1 when settled.</summary>
         public float FlipProgress { get; private set; } = 1f;
         /// <summary>Which way the body lies when on its back: +1 = rolled over the right side (roll +180).</summary>
         public int RollSide { get; private set; } = 1;
         public string LastReason { get; private set; } = "initial";
         public bool IsFlipping => FlipProgress < 1f;
+        /// <summary>Whether something sets how far over the body is (Roll) as it rolls.</summary>
+        public bool Tracked { get; set; }
 
         /// <summary>0 = fully prone, 1 = fully supine, smooth through a roll.</summary>
-        public float SupineFraction
-        {
-            get
-            {
-                float s = Mathf.SmoothStep(0f, 1f, FlipProgress);
-                return Current == Posture.Supine ? s : 1f - s;
-            }
-        }
+        public float SupineFraction => Current == Posture.Supine ? FlipProgress : 1f - FlipProgress;
 
         /// <summary>Nominal body roll (degrees, + = right side down): 0 prone, ±180 supine.</summary>
         public float RollDeg => RollSide * 180f * SupineFraction;
@@ -52,10 +46,18 @@ namespace OtterLocomotion
         }
 
         /// <param name="reason">Why it is asked for, for the log.</param>
-        public void Step(PostureSettings s, Posture wanted, string reason, float yawRateDemand, float dt)
+        public void Step(Posture wanted, string reason, float yawRateDemand)
         {
             if (wanted != Current) Begin(wanted, reason, yawRateDemand);
-            if (FlipProgress < 1f) FlipProgress = Mathf.Min(1f, FlipProgress + dt / Mathf.Max(0.05f, s.flipDuration));
+            if (!Tracked) FlipProgress = 1f;
+        }
+
+        /// <summary>Where the body is in its roll over (deg, as RollDeg: + = right side down, ±180 on the back).</summary>
+        public void Roll(float deg)
+        {
+            float supine = 0.5f * (1f - Mathf.Cos(deg * Mathf.Deg2Rad));
+            FlipProgress = Mathf.Clamp01(Current == Posture.Supine ? supine : 1f - supine);
+            RollSide = Mathf.DeltaAngle(0f, deg) < 0f ? -1 : 1;
         }
 
         private void Begin(Posture target, string reason, float yawRateDemand)
