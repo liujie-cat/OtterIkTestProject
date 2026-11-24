@@ -111,6 +111,9 @@ namespace OtterLocomotion
         /// <summary>How far the body has gone over to swimming along the track (0..1): the dolphin wave's or the dive's.</summary>
         public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled ? Mathf.Max(animator.Fluke, Diving) : 0f;
 
+        /// <summary>How far the body lies over into rolling along the track (0..1); none where it stands up.</summary>
+        public float Rolling => rollLying;
+
         /// <summary>The track's length from crest to crest (m).</summary>
         public float Stride => brain.rhythmSettings.dolphinStrideBL * BodyLength;
 
