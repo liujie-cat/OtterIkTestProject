@@ -28,11 +28,11 @@ namespace OtterLocomotion
     /// loopTurnRate) and rolling into the turn otherwise; the chest goes along it at the gear's speed, at least the
     /// gears' maneuver speed, the body held to it every way and round its bends, coming to lie along it over lieInBL
     /// swum and letting go over the last letGoDeg of its roll and pitch, the other providers giving way until the hips
-    /// have swum through; the way it is still to turn toward the heading then is the swim's own. Standing up or on its
-    /// way through the depth it rolls over where it is instead, in the time it takes to swim half round a circle
-    /// rollDiameterBL wide at cruising speed or faster and at rest the forepaws' slowest stroke, eased in and out, as
-    /// much of the roll laid on the chest's way on as the body swims near cruising and the rest turning the whole body
-    /// at once. Each joint rolls over where it lies
+    /// have swum through; the way it is still to turn toward the heading then is the swim's own. Standing up, sent
+    /// under (onto its belly for the dive) or on its way through the depth it rolls over where it is instead, in the
+    /// time it takes to swim half round a circle rollDiameterBL wide at cruising speed or faster and at rest the
+    /// forepaws' slowest stroke, eased in and out, as much of the roll laid on the chest's way on as the body swims near
+    /// cruising and the rest turning the whole body at once. Each joint rolls over where it lies
     /// (RollAt, through PostureFlipSync), so the roll goes down the body as it swims through it; rolling where it is,
     /// once the chest is over the rest of the body rolls the rest of the way where it is.
     /// </summary>
@@ -360,7 +360,8 @@ namespace OtterLocomotion
             wavePhase = w <= 1e-3f || fresh ? Mathf.Repeat(Phase(t), 1f) : Mathf.Repeat(wavePhase + travel + pull, 1f);
             waveSize = w <= 1e-3f || fresh ? animator.Fluke : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
             float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
-            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under);
+            bool sentUnder = brain.controls != null && brain.controls.Gears != null && brain.controls.Gears.Diving;
+            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under) || sentUnder;
             if (maneuvering && (fresh || inPlace)) Resume();
             if (!fresh && brain.Posture.Current != rolledTo)
             {

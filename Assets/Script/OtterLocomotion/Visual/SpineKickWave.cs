@@ -15,8 +15,11 @@ namespace OtterLocomotion
     /// however far the hind legs have gone over to it (LimbStrokeAnimator): the body swims along the wave instead
     /// (PathRider), and a packet as long as a beat would fold the hips up out of the water; nor does a kick while
     /// the body is still well on the track, leaving the wave or under water, where it lies straight along its way.
-    /// Going under from the surface, one packet arches the back as the way lunges up over its crest (DivePath), the
-    /// hips and hind feet coming up out of the water, whether or not a push comes in time to send one.
+    /// Sent under from the surface, the back lies straight as the way lunges up toward its crest (DivePath): the
+    /// packet of a push still going down the spine dies away, and the pushes send none, as it would lift the hips
+    /// out of the water before they come to the crest. Just one packet arches the back, sent as the chest comes over
+    /// the crest's top (DivePath.OverCrest) to reach the hips as they follow it over, whether or not a push comes in
+    /// time to send one.
     /// </summary>
     [DefaultExecutionOrder(310)]
     [DisallowMultipleComponent]
@@ -46,7 +49,7 @@ namespace OtterLocomotion
         private OtterLocomotionBrain brain;
         private PathRider track;
         private Periscope periscope;
-        private bool started, wasUnder;
+        private bool started, wasUnder, wasOver;
 
         /// <summary>A wave packet has been sent down the spine.</summary>
         public event Action Pulsed;
@@ -87,6 +90,7 @@ namespace OtterLocomotion
             if (!pulseKicks || packet == null || OtterRig.IsFore(limb) || st.parking || st.drive <= 0f) return;
             if (animator == null || !animator.isActiveAndEnabled || brain.Intent.gait == Gait.Dolphin) return;
             if ((track != null && track.isActiveAndEnabled ? track.Weight : animator.Fluke) >= pulsesOff) return;
+            if (brain.controls != null && brain.controls.DivePath.Under && !brain.controls.DivePath.OverCrest) return;
             float standing = periscope != null && periscope.isActiveAndEnabled ? (periscope.Up ? 1f : periscope.Weight) : 0f;
             float strength = Mathf.Lerp(lightPulse, fullPulse, st.drive) * Mathf.Lerp(1f, supinePulse, brain.Posture.SupineFraction) * (1f - standing);
             if (strength <= 1e-3f) return;
@@ -98,8 +102,10 @@ namespace OtterLocomotion
         private void Update()
         {
             var dive = brain != null && brain.controls != null ? brain.controls.DivePath : null;
-            bool under = dive != null && dive.Under;
-            if (under && !wasUnder && pulseKicks && packet != null)
+            bool under = dive != null && dive.Under, over = dive != null && dive.OverCrest;
+            if (under && !wasUnder && packet != null) packet.TriggerKick(0f, archLength);
+            wasUnder = under;
+            if (over && !wasOver && pulseKicks && packet != null)
             {
                 float strength = fullPulse * Mathf.Lerp(1f, supinePulse, brain.Posture.SupineFraction);
                 if (strength > 1e-3f)
@@ -108,7 +114,7 @@ namespace OtterLocomotion
                     Pulsed?.Invoke();
                 }
             }
-            wasUnder = under;
+            wasOver = over;
         }
 
         private void OnDisable() => Listen(false);

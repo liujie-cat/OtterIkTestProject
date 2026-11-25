@@ -15,8 +15,8 @@ namespace OtterLocomotion
     /// scaled by heave, so the body heaves on the strokes as Buoyancy floats it; in the dolphin wave the push along is
     /// more, and there, rolling over, through a maneuver and under water the one up and down goes, the body held to
     /// the track or the way it swims along (PathRider); nor is the body carrying the legs round with the hips, about
-    /// its length as it rolls over and every way round and wherever the hips go as it swims a maneuver's way, a stroke
-    /// of theirs. Through a maneuver the way it swims carries the body at its pace, and the webs push it no further.
+    /// its length as it rolls over and every way round and wherever the hips go as it swims a maneuver's way, or round
+    /// the bends of its way through the depth, a stroke of theirs. Through a maneuver the way it swims carries the body at its pace, and the webs push it no further.
     /// Standing up in the water the treading's push is Periscope's, holding the chest up, and the webs' own give way
     /// to it. OtterControls turns the body, and the physics body does not pitch or roll.
     /// </summary>
@@ -76,7 +76,7 @@ namespace OtterLocomotion
         private Transform chest, hips;
         private Vector3 impulse;
         private bool started;
-        private Vector3 previousPivot, previousHeading, previousHipsOff;
+        private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
         private float previousRaised;
         private Quaternion previousHips;
 
@@ -192,10 +192,19 @@ namespace OtterLocomotion
             Vector3 hang = chest != null ? chest.position : pivot;
             // rolling over, the hips turn round the body's length, carrying the legs round with them, and as far as the
             // body is held to the path, every way it turns them and wherever it takes them off the body's middle: none
-            // of it a stroke
-            Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero, carried = lying * (hipsOff - swing * previousHipsOff);
+            // of it a stroke; nor, as far as the body is on its way through the depth, the way's bends taking the hips
+            // round after the chest, over the crest, down the plunge and up the rise, pitching them with its slope
+            // where they are and drawing them in, up and down off the chest, which would whip the webs through the
+            // water the faster the faster the body swims on: the strokes, the wave and the turns are still their own
+            var dive = controls != null && controls.isActiveAndEnabled ? controls.DivePath : null;
+            float alongHips = dive != null && hips != null && chest != null ? Vector3.Dot(hips.position - chest.position, heading) : 0f;
+            Vector3 wayOff = dive != null ? alongHips * heading + Vector3.up * (dive.Height(alongHips) - dive.Height(0f)) : Vector3.zero;
+            Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips)).normalized : heading;
+            Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero;
+            Vector3 carried = Vector3.Lerp(diving * (wayOff - swing * previousWayOff), hipsOff - swing * previousHipsOff, lying);
+            Quaternion bent = previousHipsWay == Vector3.zero ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), diving);
             Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
-            Quaternion roll = Quaternion.Slerp(Twist(turned, heading), turned, lying);
+            Quaternion roll = bent * Quaternion.Slerp(Twist(turned, heading), turned, lying);
             Vector3 rollAbout = hips != null ? hips.position : pivot;
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave));
@@ -248,6 +257,8 @@ namespace OtterLocomotion
             previousHeading = facing;
             previousRaised = raised;
             previousHipsOff = hipsOff;
+            previousWayOff = wayOff;
+            previousHipsWay = hipsWay;
             if (hips != null) previousHips = hips.rotation;
             // through a maneuver the way it swims carries the body at its pace (PathRider.Steer), the strokes all spent
             // on it

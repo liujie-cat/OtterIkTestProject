@@ -46,6 +46,8 @@ namespace OtterLocomotion
         public bool Under => leg != Leg.Afloat;
         /// <summary>Going under, from rolling onto the belly to the bottom of the plunge, or coming back up.</summary>
         public bool DivingOrSurfacing => leg == Leg.Crest || leg == Leg.Plunge || leg == Leg.Rise || rolling;
+        /// <summary>Under, and the chest has come over the crest's top since going under.</summary>
+        public bool OverCrest => leg != Leg.Afloat && travelled >= crestTop;
         /// <summary>How deep the way runs where the chest is now (m below where the body floats).</summary>
         public float Depth => -height;
         /// <summary>How fast the way takes the chest up (m/s; down is negative), last step.</summary>

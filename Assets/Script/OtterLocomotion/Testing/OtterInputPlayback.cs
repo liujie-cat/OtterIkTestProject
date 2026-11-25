@@ -195,7 +195,7 @@ namespace OtterLocomotion.Testing
         {
             new Segment("parked: idle", 1.0f, Action.Idle),
             new Segment("parked: pick it up, go, slow", 1.5f, Action.Go, 0f),
-            new Segment("slow: go, cruise", 2.5f, Action.Go, 0f),
+            new Segment("slow: go, cruise", 5.0f, Action.Go, 0f),
             new Segment("cruise: dive, a duck dive", 3.0f, Action.Dive),
             new Segment("under: cruise on the belly", 2.5f, Action.Idle),
             new Segment("under: hold dive, deeper", 3.0f, Action.DiveHold),
@@ -204,7 +204,7 @@ namespace OtterLocomotion.Testing
             new Segment("under: let go, glide", 2.0f, Action.Idle),
             new Segment("under: dive, back up", 4.0f, Action.Dive),
             new Segment("cruise: on the belly at the surface", 2.0f, Action.Idle),
-            new Segment("cruise: back, slow on the back", 2.0f, Action.Back),
+            new Segment("cruise: back, slow on the back", 4.0f, Action.Back),
             new Segment("slow: dive from the back, rolled over it cruises", 3.0f, Action.Dive),
             new Segment("under: cruise on the belly", 2.0f, Action.Idle),
             new Segment("under: dive, back up", 4.0f, Action.Dive),
