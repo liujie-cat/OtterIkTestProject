@@ -24,6 +24,8 @@ namespace OtterLocomotion
         [Tooltip("Parked, guided round more than parkDriftAngle (deg) it drifts on at this speed, so it draws a small arc rather than spinning on the spot.")]
         public float parkDriftBL = 0.1f;
         public float parkDriftAngle = 20f;
+        [Tooltip("Speed it swims at least through a maneuver (rolling over, swum along the way planned for it: PathRider), so it swims the way round however slow its gear; not while braking.")]
+        public float maneuverSpeedBL = 0.5f;
 
         [Header("Sprint")]
         [Tooltip("The sprint goes over from kicking to the dolphin wave once the body is this share of the way from cruise to sprint speed, or has kicked toward it for dolphinAfter seconds.")]
@@ -84,6 +86,8 @@ namespace OtterLocomotion
         public bool underwater;
         /// <summary>Going under or coming back up, which it swims however slow its gear.</summary>
         public bool divingOrSurfacing;
+        /// <summary>Swimming a maneuver along the way planned for it, which it swims however slow its gear.</summary>
+        public bool maneuvering;
     }
 
     /// <summary>
@@ -302,6 +306,7 @@ namespace OtterLocomotion
                 _ => Accelerating ? s.sprintSpeedBL : s.cruiseSpeedBL,
             };
             if (b.divingOrSurfacing || Descending) SpeedBL = Mathf.Max(SpeedBL, s.diveSpeedBL);
+            if (b.maneuvering && !Braking) SpeedBL = Mathf.Max(SpeedBL, s.maneuverSpeedBL);
         }
 
         private void Dive(bool on, float time, List<ControlEvent> events)

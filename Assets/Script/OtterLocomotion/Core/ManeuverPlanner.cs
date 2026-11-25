@@ -18,7 +18,7 @@ namespace OtterLocomotion
         public float refitAngle = 10f;
         [Tooltip("Turning further than this toward the target at once (deg) is a maneuver, as rolling over is.")]
         public float bigTurn = 120f;
-        [Tooltip("How deep the loop a roll going straight on curls into under the water is (body lengths), at cruise and faster; slower, as much shallower as slower.")]
+        [Tooltip("How deep the loop a roll going straight on curls into under the water is (body lengths), at cruise and faster; slower, as much shallower as slower. A roll that does not curl into one runs at least half round its circle.")]
         public float loopDiameterBL = 1f;
         [Tooltip("Rolling over with the screw's axis no further off the way it goes than this (the sine between them), the path curls into a loop rather than rolling over where it is.")]
         [Range(0f, 1f)] public float loopBelow = 0.5f;
@@ -42,7 +42,8 @@ namespace OtterLocomotion
     /// off if the target turns refitAngle further, as far as what is left needs. Ending, its end is held still. A roll
     /// going straight on, which the screw alone does where it is, curls the path into a loop first, head down under
     /// the water, as deep as the pace allows; through it the screw is solved from wherever the present is in the loop,
-    /// so the way still comes out facing the target.
+    /// so the way still comes out facing the target. A roll that does not curl runs at least half round the loop's
+    /// circle.
     /// </summary>
     public sealed class ManeuverPlanner
     {
@@ -53,7 +54,8 @@ namespace OtterLocomotion
         private Screw.Loop loop;
         private Vector3 keepSide;
         private int tieBreak = 1;
-        private bool planned, supine, fitted;
+        // planned: a screw to carry on from; posed: told or shown which way up the body lies (supine)
+        private bool planned, posed, supine, fitted;
         // where along the path (Travelled) the maneuver's loop starts, the screw ends, and the screw was solved from (m)
         private float loopStart, endAt, solvedAt;
         // the target the screw's end was last fitted to
@@ -78,9 +80,10 @@ namespace OtterLocomotion
 
         /// <summary>
         /// Plans the path's future toward a target frame and a point it aims at, filled as far as ahead (m) past the
-        /// screw's end; pace (0..1) is how near cruise the body swims, which sizes a loop.
+        /// screw's end; pace (0..1) is how near cruise the body swims, which sizes a loop, and a roll beginning now
+        /// curls into one only if it may (mayLoop).
         /// </summary>
-        public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float pace, float ahead)
+        public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float pace, float ahead, bool mayLoop = true)
         {
             PathPoint from = path.Present;
             // carried on from the screw it is swimming, where that has brought it, rather than from the path's points a
@@ -92,11 +95,11 @@ namespace OtterLocomotion
                 from.turnChange = screw.TurnChangeAt(since);
             }
             bool up = (target * Vector3.down).y > 0f;
-            bool rolls = planned && up != supine;
-            planned = true;
+            bool rolls = posed && up != supine;
+            posed = true;
             supine = up;
             if (rolls || (!Maneuvering && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn))
-                Begin(path, target, bodyLength, pace, rolls);
+                Begin(path, target, bodyLength, pace, rolls, mayLoop);
             if (loop.On)
             {
                 loop.at = path.Travelled - loopStart;
@@ -139,6 +142,7 @@ namespace OtterLocomotion
                 fitted = true;
             }
             screw = Screw.Solve(from, target, length, entry, side, tieBreak, settings.sideFreedom, loop);
+            planned = true;
             solvedAt = path.Travelled;
             End = screw.End();
             path.Plan(screw, screw.Length + ahead);
@@ -147,7 +151,19 @@ namespace OtterLocomotion
             if (!loop.On && Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) Maneuvering = false;
         }
 
-        private void Begin(SwimPath path, Quaternion target, float bodyLength, float pace, bool rolls)
+        /// <summary>Lets the path go, to be moved some other way until it is planned again, which then starts afresh
+        /// from wherever its present has got to, the body lying on its back or not (supine) as it lies there: a target
+        /// the other way up is rolling over.</summary>
+        public void Release(bool supine)
+        {
+            planned = fitted = false;
+            Maneuvering = false;
+            loop = default;
+            posed = true;
+            this.supine = supine;
+        }
+
+        private void Begin(SwimPath path, Quaternion target, float bodyLength, float pace, bool rolls, bool mayLoop)
         {
             PathPoint from = path.Present;
             Maneuvering = true;
@@ -160,12 +176,13 @@ namespace OtterLocomotion
             Screw alone = Screw.Solve(from, target, least, settings.entryBL * bodyLength, Vector3.zero, tieBreak, settings.sideFreedom);
             float length = Size * Mathf.Max(least, Screw.ShortestLength(alone.Angle, alone.Axis, from.Ahead, settings.minRadiusBL * bodyLength));
             Vector3 across = Vector3.Cross(from.Ahead, Vector3.down);
-            if (rolls && Vector3.Cross(alone.Axis, from.Ahead).magnitude <= settings.loopBelow && across.sqrMagnitude > 1e-4f)
+            float deep = settings.loopDiameterBL * bodyLength * Size * Mathf.Clamp(pace, 0.2f, 1f);
+            if (rolls && mayLoop && Vector3.Cross(alone.Axis, from.Ahead).magnitude <= settings.loopBelow && across.sqrMagnitude > 1e-4f)
             {
-                float deep = settings.loopDiameterBL * bodyLength * Size * Mathf.Clamp(pace, 0.2f, 1f);
                 loop = new Screw.Loop { axis = across.normalized, turns = 1f, length = deep / LoopDepth() };
                 length = Mathf.Max(length, loop.length);
             }
+            else if (rolls) length = Mathf.Max(length, 0.5f * Mathf.PI * deep);
             endAt = path.Travelled + length;
             fittedTo = target;
             fitted = true;

@@ -21,15 +21,20 @@ namespace OtterLocomotion
     /// (the aim's and SpineKickSway's) give way, as does the chain's smoothing, and both give way standing up in the
     /// water too (Periscope); the turns, and the kick's wave packets, give way to a roll's way as well. The head
     /// (NeckLook) rides the track ahead and the tail (TailRudder) the path behind the hips. The hips go over a crest at
-    /// a set point of the fluke's beat. The path keeps the posture (PathPoint.roll): rolling over between the back and
-    /// the belly takes the time the body swims round its circle in cruising, sooner swimming faster, and at rest the
-    /// forepaws' slowest stroke, eased in and out. Laid on the chest's way on as far as the body swims at cruising speed, the way swings
-    /// out toward the belly and down round a circle as wide as the speed draws it (a body length cruising, bigger or
-    /// smaller at random), so the body goes round with its back to the middle, the whole circle under the water, the
-    /// chest held to it; slower, as much of the roll turns the whole body at once, all of it at rest. Each joint rolls
-    /// over where it lies (RollAt, through PostureFlipSync), so the roll goes down the body as it swims through it, and
-    /// once the chest is over the rest of the body rolls the rest of the way where it is; the body lies along the way
-    /// until it is over to the hips.
+    /// a set point of the fluke's beat. The path keeps the posture (PathPoint.roll). Rolling over between the back and
+    /// the belly swimming at the surface is a maneuver (ManeuverPlanner): the way ahead is planned afresh every physics
+    /// step toward the posture asked for and where the body is headed (GearMachine.BodyHeading), pitched back to the
+    /// height the chest floated at, curling into a loop under the water going straight on (turning slower than
+    /// loopTurnRate) and rolling into the turn otherwise; the chest goes along it at the gear's speed, at least the
+    /// gears' maneuver speed, the body held to it every way and round its bends, coming to lie along it over lieInBL
+    /// swum and letting go over the last letGoDeg of its roll and pitch, the other providers giving way until the hips
+    /// have swum through; the way it is still to turn toward the heading then is the swim's own. Standing up or on its
+    /// way through the depth it rolls over where it is instead, in the time it takes to swim half round a circle
+    /// rollDiameterBL wide at cruising speed or faster and at rest the forepaws' slowest stroke, eased in and out, as
+    /// much of the roll laid on the chest's way on as the body swims near cruising and the rest turning the whole body
+    /// at once. Each joint rolls over where it lies
+    /// (RollAt, through PostureFlipSync), so the roll goes down the body as it swims through it; rolling where it is,
+    /// once the chest is over the rest of the body rolls the rest of the way where it is.
     /// </summary>
     [DefaultExecutionOrder(910)]
     [DisallowMultipleComponent]
@@ -57,14 +62,24 @@ namespace OtterLocomotion
         public float waveCatchUp = 0.25f;
         [Tooltip("How far (strides) the chest swims while its wave comes on or dies away with the fluke.")]
         public float waveRamp = 0.5f;
-        [Header("Rolling over")]
-        [Tooltip("How wide the circle is that the body swims round as it rolls over between the back and the belly, at cruising speed and faster (body lengths): its way swung out toward the belly and down, so the whole circle is under the water. Slower it is smaller in proportion, and at rest the body rolls over where it is.")]
+        [Header("Maneuvers")]
+        [Tooltip("How the way is planned through a maneuver: rolling over between the back and the belly swimming at the surface.")]
+        public ManeuverSettings maneuver = new ManeuverSettings { doneWithin = 1f };
+        [Tooltip("How far the chest swims into a maneuver (body lengths) while the body comes to lie along its way, and over how much of the roll and pitch still to come at its end (deg) it lets go.")]
+        public float lieInBL = 0.3f;
+        public float letGoDeg = 20f;
+        [Tooltip("How steeply the way back to the height the chest floated at pitches at most (deg).")]
+        public float maneuverPitch = 45f;
+        [Tooltip("Asked to turn faster than this as a roll begins (deg/s), it rolls over into the turn rather than curling into a loop, which goes on the way it set off.")]
+        public float loopTurnRate = 20f;
+        [Header("Rolling over where it is")]
+        [Tooltip("Standing up or on its way through the depth the body rolls over where it is, in the time it takes to swim half round a circle this wide (body lengths) at cruising speed or faster.")]
         public float rollDiameterBL = 1f;
-        [Tooltip("How much bigger or smaller each roll's circle is at random, either way (share).")]
+        [Tooltip("How much longer or shorter each such roll takes at random, either way (share).")]
         [Range(0f, 0.3f)] public float rollVariance = 0.12f;
-        [Tooltip("The rolls' chance starts from this each time the body is enabled, so a playback runs alike every time.")]
+        [Tooltip("The rolls' and the maneuvers' chance starts from this each time the body is enabled, so a playback runs alike every time.")]
         public int seed = 1;
-        [Tooltip("How far into the roll the body has come to lie along its way, and how far before its end it starts to let go (shares of the roll).")]
+        [Tooltip("How far into such a roll the body has come to lie along its way, and how far before its end it starts to let go (shares of the roll).")]
         [Range(0.05f, 0.5f)] public float rollEase = 0.2f;
         [Tooltip("How much of the forepaws' slowest stroke the body takes to roll over where it stands up: over before it is up.")]
         [Range(0.1f, 1f)] public float standingRollShare = 0.27f;
@@ -109,6 +124,14 @@ namespace OtterLocomotion
         // how far the body lies along the roll's way now, and how far it is twisted from the chest to the hips (deg)
         private float rollLying, twist;
         private System.Random chance;
+        // the way planned through a maneuver; whether the chest is on it, and whether the other providers still give way
+        // until the hips have swum through it; where along the path (Travelled) it started, the height above the water
+        // the chest floated at then (m), and how far the body lies along it (0..1); the frame it is planned toward
+        private ManeuverPlanner planner;
+        private bool maneuvering, trailing;
+        private float maneuverFrom, floatHeight, lying, maneuverPace;
+        private Quaternion target = Quaternion.identity;
+        private Vector3 loopHeading;
         private float restFlexibility, restDamping, restRollFlexibility, restRollDamping;
         // the other providers that turn the spine, and their weights; and the kick's wave packets
         private ExpSpinePoseProviderBase[] steering = new ExpSpinePoseProviderBase[0];
@@ -119,8 +142,12 @@ namespace OtterLocomotion
         /// <summary>How far the body has gone over to swimming along the track (0..1): the dolphin wave's or the dive's.</summary>
         public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled ? Mathf.Max(animator.Fluke, Diving) : 0f;
 
-        /// <summary>How far the body lies over into rolling along the track (0..1); none where it stands up.</summary>
-        public float Rolling => rollLying;
+        /// <summary>Swimming a maneuver along the way planned for it (ManeuverPlanner).</summary>
+        public bool Maneuvering => maneuvering;
+
+        /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
+        /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
+        public float Held => maneuvering ? 1f : rollLying;
 
         /// <summary>The track's length from crest to crest (m).</summary>
         public float Stride => brain.rhythmSettings.dolphinStrideBL * BodyLength;
@@ -259,12 +286,13 @@ namespace OtterLocomotion
         private void OnEnable()
         {
             chance = new System.Random(seed);
+            planner = new ManeuverPlanner(seed);
             if (brain != null && shadows != null) brain.Posture.Tracked = true;
         }
 
         private void OnDisable()
         {
-            recording = false;
+            recording = maneuvering = trailing = false;
             if (shadows == null) return;
             brain.Posture.Tracked = false;
             composer.flexibility = restFlexibility;
@@ -285,11 +313,15 @@ namespace OtterLocomotion
             composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(w, standing));
             composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(w, standing));
             Record(w);
-            // the kick's packets bend the spine one way only, which a roll would turn up out of the water
-            float giveWay = Mathf.Max(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 1f, w)), standing, rollLying);
+            // the kick's packets bend the spine one way only, which a roll would turn up out of the water; and through a
+            // maneuver the body lies along its way, as it does after it until the hips have swum through
+            float hipsLie = maneuvering || trailing ? Mathf.Max(0f, path.Sample(laidAt[0]).weight - w) : 0f;
+            if (!maneuvering && hipsLie <= 1e-3f) trailing = false;
+            float lies = Mathf.Max(rollLying, maneuvering ? lying : 0f, hipsLie);
+            float giveWay = Mathf.Max(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 1f, w)), standing, lies);
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s] * (1f - giveWay);
-            if (packets != null) packets.globalWeight = packetsWeight * (1f - rollLying);
+            if (packets != null) packets.globalWeight = packetsWeight * (1f - lies);
             laid = path.Present.weight;
             for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
             Lay(laid > 1e-3f);
@@ -298,7 +330,7 @@ namespace OtterLocomotion
             // the roll goes down the body as the path has it, not trailing down the chain or after it as well
             twist = 0f;
             for (int i = 0; i < rollAt.Length; i++) twist = Mathf.Max(twist, Mathf.Abs(Mathf.DeltaAngle(rollAt[i], rollAt[rollAt.Length - 1])));
-            bool twisting = rolling || twist > 0.5f;
+            bool twisting = rolling || maneuvering || twist > 0.5f;
             composer.rollFlexibility = twisting ? 0f : restRollFlexibility;
             composer.rollDampingHalfLife = twisting ? waveDamping : restRollDamping;
         }
@@ -310,7 +342,8 @@ namespace OtterLocomotion
         // as far ahead of that as the body is shown. Only sideways with the chest while it goes nowhere, and afresh
         // after a jump. The wave stands in the water, its phase on by a stride's cycle each stride swum, drawn onto the
         // beat's as long as the beat keeps up with the swim, by no more than a quarter of the way swum so the wave's
-        // length holds; and the beat's own while the body is off the track
+        // length holds; and the beat's own while the body is off the track. Through a maneuver the physics steps take
+        // the chest along its way instead (Steer), until it is over, or the body stands up or goes under
         private void Record(float w)
         {
             rollLying = 0f;
@@ -327,7 +360,14 @@ namespace OtterLocomotion
             wavePhase = w <= 1e-3f || fresh ? Mathf.Repeat(Phase(t), 1f) : Mathf.Repeat(wavePhase + travel + pull, 1f);
             waveSize = w <= 1e-3f || fresh ? animator.Fluke : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
             float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
-            if (!fresh && brain.Posture.Current != rolledTo) BeginRoll(speed);
+            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under);
+            if (maneuvering && (fresh || inPlace)) Resume();
+            if (!fresh && brain.Posture.Current != rolledTo)
+            {
+                if (inPlace) BeginRoll(speed);
+                else BeginManeuver(chest);
+            }
+            if (maneuvering) return;
             float roll = rolledOver;
             if (!fresh && rolling) roll = RollOn(step, w, dt);
             if (!fresh && step <= 1e-6f)
@@ -362,24 +402,22 @@ namespace OtterLocomotion
             PathPoint present = path.Present;
             float weight = Mathf.Max(w, rollLying);
             Vector3 next = centre + centreFrame * Vector3.up * size;
-            bool swinging = rolling;
-            if (rolling) next += Swing(roll);
             if ((next - present.position).sqrMagnitude > 1e-10f) going = (next - present.position).normalized;
             Quaternion frame = PathPoint.Facing(going, false, present.Level) * Quaternion.Euler(0f, 0f, roll);
             path.MoveTo(new PathPoint { position = next, frame = frame, weight = weight, roll = roll });
-            // rolling over, the path holds its place across the way and the chest follows its swing (FixedUpdate)
+            // rolling over, the path holds its place across the way and the chest is held to it (FixedUpdate)
             Vector3 offset = Flat(chest - next);
-            if (swinging) offset = Heading * Vector3.Dot(offset, Heading);
+            if (rolling) offset = Heading * Vector3.Dot(offset, Heading);
             path.Shift(offset);
             centre += offset;
             rollVelocity = (path.Present.position - present.position) / dt;
         }
 
-        // a roll over between the back and the belly, from the roll the path has now onto the posture asked for, or back
-        // from partway if the brain turns back: over the side the body is turning toward, or either at random going
-        // straight; its circle as wide as the speed the body goes at draws it, bigger or smaller at random. It goes round
-        // its whole circle in the time it takes cruising, however much slower the body swims, sooner as it swims faster;
-        // and from rest at the pace of the forepaws' slowest stroke (or its share standing up)
+        // a roll over where the body is (standing up, or on its way through the depth) between the back and the belly,
+        // from the roll the path has now onto the posture asked for, or back from partway if the brain turns back: over
+        // the side the body is turning toward, or either at random going straight. It takes the time it takes to swim
+        // half round its circle cruising (longer or shorter at random), however much slower the body swims, sooner as
+        // it swims faster; and from rest the pace of the forepaws' slowest stroke (or its share standing up)
         private void BeginRoll(float speed)
         {
             rolledTo = brain.Posture.Current;
@@ -427,15 +465,97 @@ namespace OtterLocomotion
             return roll;
         }
 
-        // the way swung out from the chest's way on toward the belly and down as far through the roll as it is (Screw.Bell):
-        // round the roll's circle, the body going round it with its back to the middle and the whole circle under the
-        // water. Standing up, or as far as it stands, it rolls over where it is; diving, the dive takes it under
-        private Vector3 Swing(float roll)
+        // a maneuver from where the chest is, up and down too rather than at the track's height the path keeps: the
+        // way planned toward the posture asked for from the next physics step on (Steer); asked to turn back meanwhile,
+        // the planner sees the target the other way up and starts afresh from where the way has brought the chest
+        private void BeginManeuver(Vector3 chest)
         {
-            float lying = (rollStanding ? 0f : 1f - Standing) * (1f - Diving);
-            float radius = 0.5f * rollDiameterBL * BodyLength * rollSize * rollReach;
-            Vector3 belly = centreFrame * Quaternion.Euler(0f, 0f, roll) * Vector3.down;
-            return lying * radius * Screw.Bell(rollThrough) * (belly - Vector3.up);
+            rolledTo = brain.Posture.Current;
+            rolling = false;
+            if (maneuvering) return;
+            maneuvering = true;
+            lying = 0f;
+            path.Shift(chest - path.Present.position);
+            maneuverFrom = path.Travelled;
+            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, Heading));
+            floatHeight = chest.y - water.SurfaceY;
+            target = path.Present.frame;
+            planner.Release(Mathf.Abs(Mathf.DeltaAngle(0f, WorldRoll(path.Present))) > 90f);
+        }
+
+        // a physics step through the maneuver: the body held to where the way has the chest now, going along it and
+        // round its bends at a pace from the speed it came in at onto the gear's (at least the gears' maneuver speed),
+        // there within a second from rest; then the chest on along the way as far as that takes it in the step, and
+        // the way planned afresh from there toward the posture asked for and where the body is headed (as it was
+        // headed as its loop set off, until the loop is through), pitched back to the height the chest floated at.
+        // The body comes to lie along it over lieInBL swum and lets go over the last letGoDeg of the roll and pitch
+        // still to come, all of it while a loop is under way; the maneuver is over once the chest is within doneWithin
+        // of the target's roll and pitch, its loop through, however far the heading has turned on meanwhile
+        private void Steer(float dt)
+        {
+            var controls = brain.controls;
+            float k = 2f * Mathf.PI * holdFrequency;
+            float swim = controls != null ? Mathf.Max(controls.gears.maneuverSpeedBL, controls.Gears.SpeedBL) * BodyLength : Cruise;
+            float pace = maneuverPace = Mathf.MoveTowards(maneuverPace, swim, swim * dt);
+            PathPoint present = path.Present;
+            Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
+            Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
+                + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - body.velocity);
+            body.AddForce(Flat(accel) * body.mass, ForceMode.Force);
+            if (buoyancy != null && buoyancy.isActiveAndEnabled)
+                body.AddForce(Vector3.up * (body.mass * (accel.y - Physics.gravity.y) - buoyancy.Push), ForceMode.Force);
+
+            path.Advance(pace * dt);
+            present = path.Present;
+            Vector3 heading = controls != null ? Flat(controls.Gears.BodyHeading) : Vector3.zero;
+            heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Heading;
+            if (planner.Loop.On) heading = loopHeading;
+            else loopHeading = heading;
+            float home = water.SurfaceY + floatHeight, half = 0.5f * planner.Screw.Length, steepest = maneuverPitch * Mathf.Deg2Rad;
+            float pitch = Mathf.Clamp(Mathf.Atan2(home - present.position.y - half * present.Ahead.y, BodyLength + half), -steepest, steepest);
+            bool supine = brain.Posture.Current == Posture.Supine;
+            target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
+            Vector3 aim = present.position + heading * (2f * BodyLength);
+            aim.y = home;
+            float off = Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(WorldRoll(present), supine ? 180f : 0f)),
+                Mathf.Abs(Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)) - pitch) * Mathf.Rad2Deg);
+            float into = Mathf.SmoothStep(0f, 1f, (path.Travelled - maneuverFrom) / Mathf.Max(1e-3f, lieInBL * BodyLength));
+            float left = planner.Loop.On ? 1f : Mathf.SmoothStep(0f, 1f, (off - maneuver.doneWithin) / Mathf.Max(1e-3f, letGoDeg));
+            lying = into * left;
+            path.Weigh(lying);
+            planner.settings = maneuver;
+            planner.Plan(path, target, aim, BodyLength, Mathf.Clamp01(swim / Cruise), BodyLength, Mathf.Abs(brain.Demand.yawRateTarget) <= loopTurnRate);
+            if (!planner.Maneuvering || (!planner.Loop.On && off < maneuver.doneWithin)) EndManeuver();
+        }
+
+        // the maneuver over: the roll put exactly onto the posture's (no more than doneWithin off it) and the chest
+        // followed again as it swims, the other providers giving way until the hips have swum through
+        private void EndManeuver()
+        {
+            path.Roll(Mathf.DeltaAngle(WorldRoll(path.Present), brain.Posture.Current == Posture.Supine ? 180f : 0f));
+            Resume();
+            trailing = true;
+        }
+
+        // back to following the chest from where the maneuver's way has brought it, rolled over as it lies there
+        private void Resume()
+        {
+            maneuvering = false;
+            lying = 0f;
+            PathPoint present = path.Present;
+            rolledOver = WorldRoll(present);
+            going = present.Ahead;
+            centre = present.position;
+            centreFrame = PathPoint.Facing(Heading, false, centreFrame);
+        }
+
+        // how far a point's frame is rolled over from lying on its belly in the world (deg, wound on from its own
+        // roll), which over the top of a loop is not its own roll (PathPoint.Level)
+        private static float WorldRoll(PathPoint p)
+        {
+            Vector3 level = Vector3.ProjectOnPlane(Vector3.up, p.Ahead);
+            if (level.sqrMagnitude < 1e-4f) return p.roll;
+            return p.roll + Mathf.DeltaAngle(p.roll, Vector3.SignedAngle(level, p.frame * Vector3.up, p.Ahead));
         }
 
         // from the chest back, each joint on the path a segment's length from the one ahead of it, as far off the path
@@ -449,9 +569,13 @@ namespace OtterLocomotion
             Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
             PathPoint present = path.Present;
             Vector3 chest = present.position, ahead = Vector3.zero;
-            Vector3 bodyUp = Vector3.ProjectOnPlane(fromRoot * (restBody * Vector3.up), present.Ahead);
-            Quaternion roll = bodyUp.sqrMagnitude > 1e-4f
-                ? Quaternion.Inverse(present.Level) * Quaternion.LookRotation(present.Ahead, bodyUp)
+            Vector3 up = fromRoot * (restBody * Vector3.up), bodyUp = Vector3.ProjectOnPlane(up, present.Ahead);
+            // over the top of a loop the frames lie belly up (PathPoint.Level); and the body's roll about a way all but
+            // straight up or down is no roll at all, as the frames' belly is not
+            if (Vector3.Dot(present.Level * Vector3.up, bodyUp) < 0f) bodyUp = -bodyUp;
+            float steep = Mathf.InverseLerp(0.8f, 0.95f, Mathf.Abs(Vector3.Dot(present.Ahead, up)));
+            Quaternion roll = bodyUp.sqrMagnitude > 1e-4f && steep < 1f
+                ? Quaternion.Slerp(Quaternion.Inverse(present.Level) * Quaternion.LookRotation(present.Ahead, bodyUp), Quaternion.identity, steep)
                 : Quaternion.identity;
             float aheadAt = 0f;
             for (int i = n - 2; i >= 0; i--)
@@ -494,10 +618,15 @@ namespace OtterLocomotion
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
 
         // the body held to the track's height at the chest, in the water's place, after Buoyancy has pushed for the step;
-        // rolling over, to where the path has the chest, from side to side and round the circle down under the water,
-        // as far as it lies along it and is not standing up
+        // rolling over where it is, to where the path has the chest, from side to side and up and down, as far as it
+        // lies along it and is not standing up; through a maneuver, along the way planned for it (Steer)
         private void FixedUpdate()
         {
+            if (maneuvering)
+            {
+                Steer(Time.fixedDeltaTime);
+                return;
+            }
             float k = 2f * Mathf.PI * holdFrequency, rolled = rollLying, rollAccel = 0f;
             if (rolled > 1e-3f)
             {

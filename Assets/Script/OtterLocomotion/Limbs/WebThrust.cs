@@ -13,10 +13,12 @@ namespace OtterLocomotion
     /// feathered edge-on or a foot left trailing, holds it back. Only the part of a web under the water's surface
     /// pushes; out in the air it takes nothing. The push along the body's heading is kept, and the push up and down,
     /// scaled by heave, so the body heaves on the strokes as Buoyancy floats it; in the dolphin wave the push along is
-    /// more, and there, rolling over and under water the one up and down goes, the body held to the track it swims
-    /// along (PathRider); nor is the roll carrying the legs round with the hips, about the body's length and round the
-    /// roll's circle, a stroke of theirs. Standing up in the water the treading's push is Periscope's, holding the chest up, and the
-    /// webs' own give way to it. OtterControls turns the body, and the physics body does not pitch or roll.
+    /// more, and there, rolling over, through a maneuver and under water the one up and down goes, the body held to
+    /// the track or the way it swims along (PathRider); nor is the body carrying the legs round with the hips, about
+    /// its length as it rolls over and every way round and wherever the hips go as it swims a maneuver's way, a stroke
+    /// of theirs. Through a maneuver the way it swims carries the body at its pace, and the webs push it no further.
+    /// Standing up in the water the treading's push is Periscope's, holding the chest up, and the webs' own give way
+    /// to it. OtterControls turns the body, and the physics body does not pitch or roll.
     /// </summary>
     [DefaultExecutionOrder(380)]
     [DisallowMultipleComponent]
@@ -37,7 +39,7 @@ namespace OtterLocomotion
                  "follow its path through the bend; a web slanted to that sweep is pushed back and the otter stalls in every " +
                  "turn. Off, the webs move through the water with the body's travel and their own strokes.")]
         public bool sweptByTurn = false;
-        [Tooltip("How hard the webs' push up and down heaves the body (0 = not at all, 1 = as they push); none in the dolphin wave, rolling over or under water, where the body rides the track it swims along (PathRider).")]
+        [Tooltip("How hard the webs' push up and down heaves the body (0 = not at all, 1 = as they push); none in the dolphin wave, rolling over, through a maneuver or under water, where the body rides the track or the way it swims along (PathRider).")]
         public float heave = 1f;
         [Tooltip("How hard the dolphin wave drives the body on top of the webs at full drive (N): the whole body's undulation pushing on the water, which the webs alone do not model and without which the wave's slow beat would not hold the sprint. It surges with each beat, by this share of its mean either way, most as the fluke sweeps down (cycles into the beat), so the body gathers way with every stroke.")]
         public float wavePush = 1f;
@@ -65,7 +67,7 @@ namespace OtterLocomotion
         private Transform chest, hips;
         private Vector3 impulse;
         private bool started;
-        private Vector3 previousPivot, previousHeading;
+        private Vector3 previousPivot, previousHeading, previousHipsOff;
         private float previousRaised;
         private Quaternion previousHips;
 
@@ -168,10 +170,10 @@ namespace OtterLocomotion
             // where each web would be had the body only travelled since last frame, not swung round
             Quaternion swing = sweptByTurn || previousHeading == Vector3.zero ? Quaternion.identity : Quaternion.FromToRotation(previousHeading, facing);
             // diving, the body glides up and down its way through the depth, the webs trailing along it behind: that is
-            // no stroke of theirs through the water; nor, rolling over, its way round the roll's circle, up and down and
-            // across its heading, as far as it lies along it
+            // no stroke of theirs through the water; nor, held to the path (PathRider.Held), the way it is carried up and
+            // down and across its heading, as far as it is held
             float diving = controls != null && controls.isActiveAndEnabled ? controls.DivePath.Weight : 0f;
-            float lying = track != null && track.isActiveAndEnabled ? track.Rolling : 0f;
+            float lying = track != null && track.isActiveAndEnabled ? track.Held : 0f;
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
@@ -180,12 +182,14 @@ namespace OtterLocomotion
             Quaternion stand = Quaternion.AngleAxis(previousRaised - raised, root.right);
             Vector3 hang = chest != null ? chest.position : pivot;
             // rolling over, the hips turn round the body's length, carrying the legs round with them, and as far as the
-            // body lies along the roll's way, round its circle too: none of it a stroke
+            // body is held to the path, every way it turns them and wherever it takes them off the body's middle: none
+            // of it a stroke
+            Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero, carried = lying * (hipsOff - swing * previousHipsOff);
             Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
             Quaternion roll = Quaternion.Slerp(Twist(turned, heading), turned, lying);
             Vector3 rollAbout = hips != null ? hips.position : pivot;
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
-            float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Rolling) : wave));
+            float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave));
             float standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
             Vector3 total = Vector3.zero;
             foreach (var w in webs)
@@ -194,7 +198,7 @@ namespace OtterLocomotion
                 w.wet = Wet(w);
                 Vector3 p = w.bone.TransformPoint(w.centerLocal);
                 Vector3 n = w.bone.TransformDirection(w.normalLocal).normalized;
-                Vector3 from = previousPivot + swing * (w.previous - previousPivot) + glide;
+                Vector3 from = previousPivot + swing * (w.previous - previousPivot) + glide + carried;
                 from = hang + stand * (from - hang);
                 from = rollAbout + roll * (from - rollAbout);
                 Vector3 v = w.hasPrevious ? Vector3.ClampMagnitude((p - from) / dt, maxWebSpeed) : Vector3.zero;
@@ -216,8 +220,11 @@ namespace OtterLocomotion
             previousPivot = pivot;
             previousHeading = facing;
             previousRaised = raised;
+            previousHipsOff = hipsOff;
             if (hips != null) previousHips = hips.rotation;
-            impulse += total * dt;
+            // through a maneuver the way it swims carries the body at its pace (PathRider.Steer), the strokes all spent
+            // on it
+            if (track == null || !track.isActiveAndEnabled || !track.Maneuvering) impulse += total * dt;
         }
 
         // the part of a turn about an axis (a unit vector)

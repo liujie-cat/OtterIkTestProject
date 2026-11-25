@@ -107,6 +107,7 @@ namespace OtterLocomotion
         private readonly List<ControlEvent> events = new List<ControlEvent>();
         private Rigidbody body;
         private Water water;
+        private PathRider rider;
         private Camera screenCamera;
         private Transform head, chest, hip;
         private float backHeight;
@@ -129,6 +130,7 @@ namespace OtterLocomotion
         {
             if (brain == null) brain = GetComponent<OtterLocomotionBrain>();
             if (strokes == null) strokes = GetComponent<StrokePropulsion>();
+            rider = GetComponent<PathRider>();
             water = FindFirstObjectByType<Water>();
             head = OtterRig.FindActiveBone(transform, OtterRig.Head);
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
@@ -213,6 +215,7 @@ namespace OtterLocomotion
             {
                 position = body.position, head = HeadPoint, forward = transform.forward, speedBL = v.magnitude / BodyLength,
                 underwater = divePath.Under, divingOrSurfacing = divePath.DivingOrSurfacing,
+                maneuvering = rider != null && rider.isActiveAndEnabled && rider.Maneuvering,
             };
         }
 

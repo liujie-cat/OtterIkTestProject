@@ -26,7 +26,8 @@ namespace OtterLocomotion
         public float roll;
 
         public Vector3 Ahead => frame * Vector3.forward;
-        /// <summary>The frame lying on its belly, its roll taken out.</summary>
+        /// <summary>The frame lying on its belly, its roll taken out: over the top of a loop, the way it came over,
+        /// belly up in the world.</summary>
         public Quaternion Level => frame * Quaternion.Euler(0f, 0f, -roll);
         public Vector3 Belly => frame * Vector3.down;
         /// <summary>How sharply the path bends here (1/m).</summary>
@@ -124,7 +125,9 @@ namespace OtterLocomotion
 
         /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m) along the
         /// screw, swung out toward the belly by as much as swing (m; Screw.Fill), the body lying along it as it does
-        /// at the present. Each point's roll is its frame's from the present's frame on its belly carried along.</summary>
+        /// at the present. Each point's roll is its frame's from the present's frame on its belly carried along, which
+        /// over the top of a loop lies the other way up in the world, as it came over, so the roll is only the screw's
+        /// own about the way.</summary>
         public void Plan(Screw screw, float length, float swing = 0f)
         {
             future.Clear();
@@ -135,7 +138,8 @@ namespace OtterLocomotion
             {
                 PathPoint p = future[i];
                 p.weight = present.weight;
-                level = PathPoint.Facing(p.Ahead, false, level);
+                Vector3 carried = Quaternion.FromToRotation(level * Vector3.forward, p.Ahead) * (level * Vector3.down);
+                level = PathPoint.Facing(p.Ahead, carried.y > 0f, level);
                 roll += Mathf.DeltaAngle(roll, Vector3.SignedAngle(level * Vector3.up, p.frame * Vector3.up, p.Ahead));
                 p.roll = roll;
                 future[i] = p;
@@ -168,7 +172,7 @@ namespace OtterLocomotion
         }
 
         /// <summary>Moves the present on to a point, the path running there from where it was, locking what it passes;
-        /// the future goes.</summary>
+        /// the future goes. The point turns as fast as its frame has turned from the present's over the way there.</summary>
         public void MoveTo(PathPoint next)
         {
             float distance = Vector3.Distance(present.position, next.position);
@@ -181,9 +185,24 @@ namespace OtterLocomotion
                 present.roll = next.roll;
                 return;
             }
+            (next.frame * Quaternion.Inverse(present.frame)).ToAngleAxis(out float angle, out Vector3 axis);
+            if (angle > 180f) angle -= 360f;
+            next.turn = Mathf.Abs(angle) > 1e-4f ? axis * (angle * Mathf.Deg2Rad / distance) : Vector3.zero;
             next.s = distance;
             future.Add(next);
             Advance(distance);
+        }
+
+        /// <summary>How far the body lies along the path from the present on (0..1), until planned or moved on afresh.</summary>
+        public void Weigh(float weight)
+        {
+            present.weight = weight;
+            for (int i = 0; i < future.Count; i++)
+            {
+                PathPoint p = future[i];
+                p.weight = weight;
+                future[i] = p;
+            }
         }
 
         /// <summary>Moves the whole path in the world, past, present and future alike.</summary>
