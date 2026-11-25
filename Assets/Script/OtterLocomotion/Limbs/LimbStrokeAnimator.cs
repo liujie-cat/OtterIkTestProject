@@ -326,7 +326,7 @@ namespace OtterLocomotion
         public float backTurnOut = 45f;
         [Header("Push: set square, then whipped back")]
         [Tooltip("How fast the ankle flexes the web on its own as the push begins (deg/s), while its sole still faces across the heading; the water pressing on the sole flexes it square.")]
-        public float catchSpeed = 800f;
+        public float catchSpeed = 1600f;
         [Tooltip("Last share of the push over which the ankle points the foot, whipping the web back.")]
         [Range(0f, 0.6f)] public float whip = 0.3f;
         [Header("Swing on the hinge")]
@@ -504,6 +504,8 @@ namespace OtterLocomotion
             public bool valid;
             public Transform target, girdle;
             public Vector3 restLocal, forwardLocal, upLocal, currentLocal;
+            /// <summary>The goals the written target and the web's angles were last easing toward (Ease).</summary>
+            public Vector3 goalLocal, ankleGoal;
             /// <summary>Forepaw: where the wrist lies on the chest on the back (ChestRest), in girdle space; its rest without a chest.</summary>
             public Vector3 chestLocal;
             /// <summary>Forepaw: the chain's end bone and its rest on the forearm; the normal of its inner face (toward the
@@ -560,6 +562,10 @@ namespace OtterLocomotion
             /// as the whip points the foot at its end, 0 through the relaxed draw.</summary>
             public float push;
             public float width;
+            /// <summary>Hind foot: whether it is kicking, and its stroke's phase this frame, how fast that runs (cycles/s)
+            /// and the power stroke's share of it, so its set for the push can be taken anywhere through the frame (PushBefore).</summary>
+            public bool kicks;
+            public float phase, rate, powerFraction;
             /// <summary>The web's swing on its ankle hinge (deg, FlipperPose), and how far it has taken up its kicking pose from rest (0..1).</summary>
             public float hinge, stand;
             /// <summary>The ankle in the world last frame, for its path through the water.</summary>
@@ -735,6 +741,7 @@ namespace OtterLocomotion
                     restLocal = rest,
                     chestLocal = rest,
                     currentLocal = rest,
+                    goalLocal = rest,
                     forwardLocal = girdle.InverseTransformDirection(transform.forward),
                     upLocal = girdle.InverseTransformDirection(transform.up),
                     jointLocal = girdle.InverseTransformPoint(a),
@@ -978,7 +985,6 @@ namespace OtterLocomotion
             if (brain == null || !brain.HasLimbGeometry) return;
             // the rhythm steps with physics; run its phase on to this frame
             float ahead = Time.time - Time.fixedTime;
-            float blend = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, targetSmoothing));
             float grow = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, sizeTime));
             var demand = brain.Demand;
             float turnGoal = Mathf.Clamp(demand.yawRateTarget / Mathf.Max(1f, hindTurn.fullTurnRate), -1f, 1f);
@@ -1002,7 +1008,8 @@ namespace OtterLocomotion
                 // rolling over, the roll takes the forepaws from any paddle: the leading one into its stroke, the other to its rest
                 if (fore && rolling > 0f)
                     goal = Vector3.Lerp(goal, l.rolling > 0f ? l.girdle.InverseTransformPoint(RollWrist(l, rollProgress, out _, out _)) : RestLocal(i, l), rolling);
-                l.currentLocal = Vector3.Lerp(l.currentLocal, goal, blend);
+                l.currentLocal = Ease(l.currentLocal, l.currentLocal, goal, l.goalLocal, targetSmoothing, Time.deltaTime);
+                l.goalLocal = goal;
                 l.target.position = l.girdle.TransformPoint(l.currentLocal);
                 if (fore)
                 {
@@ -1025,11 +1032,30 @@ namespace OtterLocomotion
                 }
                 if (l.end != null)
                 {
-                    l.push = st.active && l.size > 1e-4f ? Set(phase, st.powerFraction) : 0f;
-                    if (Tread > 0f) l.push = Mathf.Lerp(l.push, tread.Square(TreadPhase(i)), Tread);
+                    l.kicks = st.active && l.size > 1e-4f;
+                    l.phase = phase;
+                    l.rate = st.rate;
+                    l.powerFraction = st.powerFraction;
+                    l.push = PushBefore(i, l, 0f);
                 }
             }
         }
+
+        // A value easing toward its goal with a time constant over a step (dt), carried off it (to carried) and the goal
+        // moving on from where it was, both evenly through the step: the exact ease, so a stroke runs the same at any
+        // frame rate. Taking the whole frame's carry and move at its start instead, a time constant about a frame long
+        // keeps the value far closer to its goal at 60 frames a second than it would be, squaring a web to its sweep early
+        // and pushing the body harder.
+        private static float Ease(float value, float carried, float goal, float goalBefore, float time, float dt)
+        {
+            float held = Mathf.Exp(-dt / Mathf.Max(1e-3f, time));
+            float through = dt > 1e-6f ? Mathf.Max(1e-3f, time) * (1f - held) / dt : 1f;
+            return goal + (value - goalBefore) * held + (carried - value - (goal - goalBefore)) * through;
+        }
+
+        private static Vector3 Ease(Vector3 value, Vector3 carried, Vector3 goal, Vector3 goalBefore, float time, float dt) => new Vector3(
+            Ease(value.x, carried.x, goal.x, goalBefore.x, time, dt), Ease(value.y, carried.y, goal.y, goalBefore.y, time, dt),
+            Ease(value.z, carried.z, goal.z, goalBefore.z, time, dt));
 
         // how far a hind foot's ankle is set for the push at a phase of its stroke: all through the push until the whip
         // points the foot over its last share, none through the draw
@@ -1039,6 +1065,13 @@ namespace OtterLocomotion
             return phase >= powerFraction ? 0f
                 : phase <= whipFrom ? 1f
                 : 1f - Mathf.SmoothStep(0f, 1f, (phase - whipFrom) / Mathf.Max(1e-4f, powerFraction - whipFrom));
+        }
+
+        // how far a hind foot is set for the push a while (s) before this frame's pose, kicking or treading water
+        private float PushBefore(int i, in Limb l, float before)
+        {
+            float push = l.kicks ? Set(Mathf.Repeat(l.phase - l.rate * before, 1f), l.powerFraction) : 0f;
+            return Tread > 0f ? Mathf.Lerp(push, tread.Square(Mathf.Repeat(TreadPhase(i) - TreadRate * before, 1f)), Tread) : push;
         }
 
         // The chest's roll over, measured on the chest bone about its own length with its bank into the turn taken out,
@@ -1166,9 +1199,8 @@ namespace OtterLocomotion
         {
             if (!isActiveAndEnabled || brain == null || !brain.HasLimbGeometry) return;
             var f = flipper;
-            float follow = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, Mathf.Lerp(f.turnTime, fluke.pitchTime, Fluke)));
+            float followTime = Mathf.Lerp(f.turnTime, fluke.pitchTime, Fluke);
             float standing = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, f.standTime));
-            float swing = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, f.hingeTime));
             float turnOut = Mathf.Lerp(f.turnOut, f.backTurnOut, brain.Posture.SupineFraction) * Mathf.Deg2Rad;
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
@@ -1196,14 +1228,15 @@ namespace OtterLocomotion
                 Vector3 flow = l.hasLastAnkle ? (ankleAt - l.lastAnkle) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
                 l.lastAnkle = ankleAt;
                 l.hasLastAnkle = true;
-                Hinge(i, ref l, flow, turnOut, swing, out var sole, out var toes);
+                Hinge(i, ref l, flow, turnOut, out var sole, out var toes);
                 Vector3 goal = l.stand * Limit(Angles(rest, Quaternion.LookRotation(toes, sole), l.side), l.ankle);
                 Quaternion held = l.girdle.rotation * l.poseLocal;
                 if (Fluke > 1e-3f) goal = Vector3.Lerp(goal, FlukeAngles(ref l, rest, held * Vector3.up), Fluke);
                 else l.flukeFace = 0f;
                 // the web held where it was in the hip's space, as the shin now carries the ankle, comes round toward its
                 // goal: it keeps its line while the shin swings under it, and nearing the end of a joint's range is carried along
-                l.ankle = Vector3.Lerp(Cushion(Angles(rest, held, l.side), l.ankle), goal, follow);
+                l.ankle = Ease(l.ankle, Cushion(Angles(rest, held, l.side), l.ankle), goal, l.ankleGoal, followTime, Time.deltaTime);
+                l.ankleGoal = goal;
                 Quaternion pose = Pose(rest, l.ankle, l.side);
                 l.poseLocal = Quaternion.Inverse(l.girdle.rotation) * pose;
                 l.turned = Vector3.Angle(rest * Vector3.up, pose * Vector3.up);
@@ -1212,8 +1245,16 @@ namespace OtterLocomotion
                 if (ankle) l.end.rotation = Quaternion.AngleAxis(f.ankleShare * l.ankle.x, rest * Vector3.right) * l.end.rotation;
                 l.web.rotation = pose * Quaternion.Inverse(carriedPose) * webAtRest;
 
-                float kickWidth = Mathf.Lerp(1f, Mathf.Lerp(f.fold, f.spread, l.push), kicking);
-                l.width = Mathf.Lerp(l.width, Mathf.Lerp(kickWidth, fluke.width, Fluke), follow);
+                // the spread follows the set for the push through the frame, as the hinge does (Hinge)
+                int steps = WebSteps;
+                float dt = Time.deltaTime / steps;
+                float widthFrom = WidthGoal(PushBefore(i, l, Time.deltaTime), kicking);
+                for (int k = 1; k <= steps; k++)
+                {
+                    float widthTo = WidthGoal(PushBefore(i, l, Time.deltaTime - k * dt), kicking);
+                    l.width = Ease(l.width, l.width, widthTo, widthFrom, followTime, dt);
+                    widthFrom = widthTo;
+                }
                 var scale = l.webScale;
                 scale[l.widthAxis] *= l.width;
                 l.web.localScale = scale;
@@ -1231,7 +1272,7 @@ namespace OtterLocomotion
         // flexed. All of it in the kick's frame: swung out with the loop for a turn, square is square to the leg's sweep;
         // treading water, back is the push down.
         // Out: the sole's normal (the face dorsal at rest) and where the toes point.
-        private void Hinge(int i, ref Limb l, Vector3 flow, float turnOut, float swing, out Vector3 sole, out Vector3 toes)
+        private void Hinge(int i, ref Limb l, Vector3 flow, float turnOut, out Vector3 sole, out Vector3 toes)
         {
             var f = flipper;
             KickAxes(l, out _, out _, out var outward, out var belly);
@@ -1244,22 +1285,40 @@ namespace OtterLocomotion
                 TreadAxes(i, out _, out _, out var push);
                 back = Vector3.Slerp(back, push, Tread);
             }
-            float outAngle = turnOut * Mathf.Clamp01(l.hinge / 90f);
-            Vector3 flex = Vector3.ProjectOnPlane(belly * Mathf.Cos(outAngle) + outward * Mathf.Sin(outAngle), back).normalized;
-            float most = f.maxHingeSpeed * Time.deltaTime;
-            float step = Mathf.Clamp((90f * l.push - l.hinge) * swing, -most, most);
-            float a = l.hinge * Mathf.Deg2Rad;
-            Vector3 face = back * Mathf.Sin(a) - flex * Mathf.Cos(a);
             float lever = Mathf.Max(0.01f, Vector3.Distance(l.web.TransformPoint(l.centerLocal), l.end.position));
-            float pressed = Vector3.Dot(flow, face) / lever * Mathf.Rad2Deg;
-            float caught = f.catchSpeed * l.push * (1f - Mathf.Clamp01(Vector3.Dot(face, back)));
-            // treading, the ankle turns the web over on its own (HindTread)
-            step = Mathf.Lerp(Mathf.Min(step, (pressed + caught) * Time.deltaTime), step, Tread);
-            l.hinge = Mathf.Clamp(l.hinge + step, 0f, 90f);
-            a = l.hinge * Mathf.Deg2Rad;
-            toes = back * Mathf.Cos(a) + flex * Mathf.Sin(a);
-            sole = back * Mathf.Sin(a) - flex * Mathf.Cos(a);
+            // in steps short beside the hinge's time constant, each toward the set for the push at its own moment: how far
+            // the water lets the web swing hangs on where it has swung to, and the whip takes the set off in less than a
+            // frame, so taken a frame at a time the swing would hang on the frame rate and on where a stroke falls among
+            // the frames
+            int steps = WebSteps;
+            float dt = Time.deltaTime / steps, most = f.maxHingeSpeed * dt;
+            float from = 90f * PushBefore(i, l, Time.deltaTime);
+            Vector3 flex = back;
+            for (int k = 1; k <= steps; k++)
+            {
+                float to = 90f * PushBefore(i, l, Time.deltaTime - k * dt);
+                float outAngle = turnOut * Mathf.Clamp01(l.hinge / 90f);
+                flex = Vector3.ProjectOnPlane(belly * Mathf.Cos(outAngle) + outward * Mathf.Sin(outAngle), back).normalized;
+                float step = Mathf.Clamp(Ease(l.hinge, l.hinge, to, from, f.hingeTime, dt) - l.hinge, -most, most);
+                float a = l.hinge * Mathf.Deg2Rad;
+                Vector3 face = back * Mathf.Sin(a) - flex * Mathf.Cos(a);
+                float pressed = Vector3.Dot(flow, face) / lever * Mathf.Rad2Deg;
+                float caught = f.catchSpeed * to / 90f * (1f - Mathf.Clamp01(Vector3.Dot(face, back)));
+                // treading, the ankle turns the web over on its own (HindTread)
+                step = Mathf.Lerp(Mathf.Min(step, (pressed + caught) * dt), step, Tread);
+                l.hinge = Mathf.Clamp(l.hinge + step, 0f, 90f);
+                from = to;
+            }
+            float hinged = l.hinge * Mathf.Deg2Rad;
+            toes = back * Mathf.Cos(hinged) + flex * Mathf.Sin(hinged);
+            sole = back * Mathf.Sin(hinged) - flex * Mathf.Cos(hinged);
         }
+
+        // the steps the web's swing and spread are taken in through a frame
+        private static int WebSteps => Mathf.Clamp(Mathf.CeilToInt(Time.deltaTime / 0.0025f), 1, 16);
+
+        private float WidthGoal(float push, float kicking) =>
+            Mathf.Lerp(Mathf.Lerp(1f, Mathf.Lerp(flipper.fold, flipper.spread, push), kicking), fluke.width, Fluke);
 
         // A web's pose (toes forward, normal up) against its rest on the shin as the ankle's angles (deg), taken in turn:
         // flex about the axis across the foot (+ = the toes toward the belly side, the normal toward where they pointed:
@@ -1338,7 +1397,7 @@ namespace OtterLocomotion
                 l.web.localRotation = l.webRest;
                 l.web.localScale = l.webScale;
                 l.poseLocal = Quaternion.Inverse(l.girdle.rotation) * Quaternion.LookRotation(l.web.TransformDirection(l.toesLocal), l.web.TransformDirection(l.normalLocal));
-                l.ankle = Vector3.zero;
+                l.ankle = l.ankleGoal = Vector3.zero;
                 l.turned = 0f;
                 l.width = 1f;
                 l.hinge = 0f;

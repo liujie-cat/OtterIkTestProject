@@ -31,9 +31,11 @@ namespace OtterLocomotion
         [Tooltip("The push across its path on a web slicing through at a slant, per square metre, per radian of slant, at 1 m/s (N): half the water's density times about pi/2 for a plate about as long as it is wide.")]
         public float slicePush = 800f;
         [Tooltip("Web area as a multiple of the one measured from the mesh.")]
-        public float areaScale = 1.4f;
+        public float areaScale = 1.75f;
         [Tooltip("Fastest a web is taken to move (m/s), against jumps in its pose.")]
         public float maxWebSpeed = 4f;
+        [Tooltip("Longest stretch of a frame a web's push is taken over at once (s). A frame's push is taken once the next one shows where the web went on to: through the frame its speed runs a curve through its mean speeds over that frame and the one either side, and its face turns a curve through its faces at the frames' ends, so a stroke that squares the web or whips it back within a frame or two pushes as hard at any frame rate and wherever it falls among the frames. The push goes by the square of the speed; taken at the frame's mean speed alone a quick stroke would push the less the fewer frames it spans, and its speed run on from the frames before it misses it turning.")]
+        public float sampleTime = 0.0025f;
         [Tooltip("Count the body's swing about its centre in a turn as web motion through the water. OtterControls " +
                  "turns the body rigidly, sweeping the hind feet sideways far faster than a real otter's, whose hindquarters " +
                  "follow its path through the bend; a web slanted to that sweep is pushed back and the otter stalls in every " +
@@ -42,7 +44,7 @@ namespace OtterLocomotion
         [Tooltip("How hard the webs' push up and down heaves the body (0 = not at all, 1 = as they push); none in the dolphin wave, rolling over, through a maneuver or under water, where the body rides the track or the way it swims along (PathRider).")]
         public float heave = 1f;
         [Tooltip("How hard the dolphin wave drives the body on top of the webs at full drive (N): the whole body's undulation pushing on the water, which the webs alone do not model and without which the wave's slow beat would not hold the sprint. It surges with each beat, by this share of its mean either way, most as the fluke sweeps down (cycles into the beat), so the body gathers way with every stroke.")]
-        public float wavePush = 1f;
+        public float wavePush = 0.8f;
         [Range(0f, 1f)] public float waveSurge = 0.6f;
         [Range(0f, 1f)] public float wavePushAt = 0f;
 
@@ -51,10 +53,17 @@ namespace OtterLocomotion
             public LimbId limb;
             public Transform bone, hip;
             public Vector3 normalLocal, centerLocal, previous;
+            /// <summary>The web over the last frames, the latest last: its mean velocity through each of the last two
+            /// (m/s) and how long each ran (s), its normal at the end of each of the last three, and its spread and share
+            /// in the water at the end of the last two; and how many frames' ends it has been seen at, up to three.</summary>
+            public Vector3 velocityBefore, velocityLast;
+            public float dtBefore, dtLast;
+            public Vector3 normalEarlier, normalBefore, normalLast;
+            public float spreadBefore, spreadLast, wetBefore, wetLast;
+            public int frames;
             /// <summary>The web's skin, in the bone's space.</summary>
             public Vector3[] points;
             public float area;
-            public bool hasPrevious;
             public float push, lift, wet;
         }
 
@@ -71,7 +80,7 @@ namespace OtterLocomotion
         private float previousRaised;
         private Quaternion previousHips;
 
-        /// <summary>A hind web's push on the body along its heading (N, + = forward) last frame; 0 without one.</summary>
+        /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
         public float Push(LimbId limb)
         {
             foreach (var w in webs)
@@ -79,7 +88,7 @@ namespace OtterLocomotion
             return 0f;
         }
 
-        /// <summary>A hind web's push on the body upward (N) last frame, before heave scales it; 0 without one.</summary>
+        /// <summary>A hind web's push on the body upward (N) through the last frame taken, the one before this, before heave scales it; 0 without one.</summary>
         public float Lift(LimbId limb)
         {
             foreach (var w in webs)
@@ -201,22 +210,40 @@ namespace OtterLocomotion
                 Vector3 from = previousPivot + swing * (w.previous - previousPivot) + glide + carried;
                 from = hang + stand * (from - hang);
                 from = rollAbout + roll * (from - rollAbout);
-                Vector3 v = w.hasPrevious ? Vector3.ClampMagnitude((p - from) / dt, maxWebSpeed) : Vector3.zero;
-                w.previous = p;
-                w.hasPrevious = true;
+                Vector3 v = w.frames > 0 ? Vector3.ClampMagnitude((p - from) / dt, maxWebSpeed) : Vector3.zero;
                 float spread = animator != null && animator.isActiveAndEnabled ? Mathf.Max(0f, animator.FlipperState(w.limb).z) : 1f;
                 if (spread <= 0f) spread = 1f;
-                float face = Vector3.Dot(v, n);
-                float along = (v - face * n).magnitude;
-                // the water pushes back against the face's motion: |v|^2 (slicePush sin cos + waterPush sin^2) of its slant,
-                // on the share of the web under the surface
-                Vector3 f = -(waterPush * Mathf.Abs(face) + slicePush * along) * w.area * areaScale * spread * w.wet * face * n;
+                float span = w.dtLast;
+                Vector3 f = w.frames > 1 ? Push(w, v, n, dt) : Vector3.zero;
+                if (w.frames == 0)
+                {
+                    w.normalBefore = w.normalLast = n;
+                    w.spreadLast = spread;
+                    w.wetLast = w.wet;
+                }
+                else
+                {
+                    if (w.frames == 1) w.velocityLast = v;
+                    w.velocityBefore = w.velocityLast;
+                    w.dtBefore = w.frames == 1 ? dt : w.dtLast;
+                    w.velocityLast = v;
+                    w.dtLast = dt;
+                }
+                w.normalEarlier = w.normalBefore;
+                w.normalBefore = w.normalLast;
+                w.normalLast = n;
+                w.spreadBefore = w.spreadLast;
+                w.spreadLast = spread;
+                w.wetBefore = w.wetLast;
+                w.wetLast = w.wet;
+                w.previous = p;
+                w.frames = Mathf.Min(w.frames + 1, 3);
                 w.push = Vector3.Dot(f, Way(w, heading));
                 w.lift = f.y;
-                total += (1f - standing) * (heading * w.push + Vector3.up * (lifting * w.lift));
+                total += span * (1f - standing) * (heading * w.push + Vector3.up * (lifting * w.lift));
             }
             if (wave > 0f)
-                total += heading * (wavePush * wave * animator.FlukeDrive * (1f + waveSurge * Mathf.Cos(2f * Mathf.PI * (animator.FlukePhase - wavePushAt))));
+                total += dt * heading * (wavePush * wave * animator.FlukeDrive * (1f + waveSurge * Mathf.Cos(2f * Mathf.PI * (animator.FlukePhase - wavePushAt))));
             previousPivot = pivot;
             previousHeading = facing;
             previousRaised = raised;
@@ -224,8 +251,35 @@ namespace OtterLocomotion
             if (hips != null) previousHips = hips.rotation;
             // through a maneuver the way it swims carries the body at its pace (PathRider.Steer), the strokes all spent
             // on it
-            if (track == null || !track.isActiveAndEnabled || !track.Maneuvering) impulse += total * dt;
+            if (track == null || !track.isActiveAndEnabled || !track.Maneuvering) impulse += total;
         }
+
+        // A web's push through the frame before this one (N), now this one shows where it went on to. The water pushes
+        // back against the face's motion: |v|^2 (slicePush sin cos + waterPush sin^2) of its slant, on the share of the
+        // web under the surface, all the way through the frame (sampleTime): its velocity a parabola through the frame
+        // that keeps its mean there and the mean through the frame either side (v, this frame's), its face turning a
+        // curve through its faces at the ends of the frames about it (n, this frame's).
+        private Vector3 Push(Web w, Vector3 v, Vector3 n, float dt)
+        {
+            float run = 0.5f * w.dtBefore + w.dtLast + 0.5f * dt;
+            Vector3 slope = (v - w.velocityBefore) * (w.dtLast / run);
+            Vector3 bend = ((v - w.velocityLast) / (0.5f * (dt + w.dtLast)) - (w.velocityLast - w.velocityBefore) / (0.5f * (w.dtLast + w.dtBefore))) * (w.dtLast * w.dtLast / run);
+            int samples = Mathf.Clamp(Mathf.CeilToInt(w.dtLast / Mathf.Max(1e-4f, sampleTime)), 1, 16);
+            Vector3 f = Vector3.zero;
+            for (int k = 0; k < samples; k++)
+            {
+                float u = (k + 0.5f) / samples, s = u - 0.5f;
+                Vector3 at = CatmullRom(w.normalEarlier, w.normalBefore, w.normalLast, n, u).normalized;
+                Vector3 moving = Vector3.ClampMagnitude(w.velocityLast + slope * s + bend * (s * s - 1f / 12f), maxWebSpeed);
+                float face = Vector3.Dot(moving, at), along = (moving - face * at).magnitude;
+                float share = Mathf.Lerp(w.spreadBefore, w.spreadLast, u) * Mathf.Lerp(w.wetBefore, w.wetLast, u);
+                f -= (waterPush * Mathf.Abs(face) + slicePush * along) * share * face * at;
+            }
+            return f * (w.area * areaScale / samples);
+        }
+
+        private static Vector3 CatmullRom(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float u) =>
+            0.5f * (2f * b + (c - a) * u + (2f * a - 5f * b + 4f * c - d) * (u * u) + (3f * (b - c) + d - a) * (u * u * u));
 
         // the part of a turn about an axis (a unit vector)
         private static Quaternion Twist(Quaternion q, Vector3 axis)

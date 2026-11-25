@@ -513,7 +513,7 @@ MonoBehaviour:
     enabled: 1
     turnOut: 15
     backTurnOut: 45
-    catchSpeed: 800
+    catchSpeed: 1600
     whip: 0.3
     hingeTime: 0.02
     maxHingeSpeed: 1500
@@ -719,11 +719,11 @@ MonoBehaviour:
   animator: {fileID: 1693708013196542713}
   waterPush: 600
   slicePush: 800
-  areaScale: 1.4
+  areaScale: 1.75
   maxWebSpeed: 4
   sweptByTurn: 0
   heave: 1
-  wavePush: 1
+  wavePush: 0.8
   waveSurge: 0.6
   wavePushAt: 0
 --- !u!114 &2386553359257879050
