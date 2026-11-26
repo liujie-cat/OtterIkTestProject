@@ -52,6 +52,9 @@ namespace OtterLocomotion.EditorTools
         [MenuItem("Tools/Otter Locomotion/Run Flip Playback")]
         static void RunFlips() => Run("flips", "flips");
 
+        [MenuItem("Tools/Otter Locomotion/Run Flip Spam Playback")]
+        static void RunFlipSpam() => Run("flipspam", "flipspam");
+
         [MenuItem("Tools/Otter Locomotion/Run Baseline Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Turn Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Speed Playback", true)]
@@ -60,6 +63,7 @@ namespace OtterLocomotion.EditorTools
         [MenuItem("Tools/Otter Locomotion/Run Dive Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Periscope Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Flip Playback", true)]
+        [MenuItem("Tools/Otter Locomotion/Run Flip Spam Playback", true)]
         static bool CanRun() => !EditorApplication.isPlayingOrWillChangePlaymode;
 
         public static void Run(string label, string script)

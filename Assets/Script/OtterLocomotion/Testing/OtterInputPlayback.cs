@@ -251,9 +251,65 @@ namespace OtterLocomotion.Testing
             new Segment("parked: rest", 1.0f, Action.Idle),
         };
 
+        /// <summary>
+        /// Rolling over with the keys pressed again before a roll is through, each run after a stretch to settle: back
+        /// and forth between the back and the belly cruising, every 0.4 s and then every 0.2 s; stopped partway over by
+        /// the back key and by the brake; and back and forth while steering hard either way.
+        /// </summary>
+        public static List<Segment> FlipSpamScript() => new List<Segment>
+        {
+            new Segment("parked: idle", 1.0f, Action.Idle),
+            new Segment("parked: pick it up, go, slow", 2.0f, Action.Go, 0f),
+            new Segment("slow: go, cruise, onto the belly", 3.0f, Action.Go, 0f),
+            new Segment("cruise: back, onto the back", 0.4f, Action.Back),
+            new Segment("slow: go, back onto the belly", 0.4f, Action.Go, 0f),
+            new Segment("cruise: back, onto the back again", 0.4f, Action.Back),
+            new Segment("slow: go, back onto the belly again", 0.4f, Action.Go, 0f),
+            new Segment("cruise: settle on the belly", 3.0f, Action.Idle),
+            new Segment("cruise: back, onto the back", 0.4f, Action.Back),
+            new Segment("slow: back, stopped partway over", 3.0f, Action.Back),
+            new Segment("parked: go, slow on the back", 2.0f, Action.Go, 0f),
+            new Segment("slow: go, cruise, onto the belly", 0.5f, Action.Go, 0f),
+            new Segment("cruise: hold back, braked partway over", 3.0f, Action.BackHold),
+            new Segment("parked: go, slow on the back", 2.0f, Action.Go, 0f),
+            new Segment("slow: go, cruise, onto the belly", 2.5f, Action.Go, 0f),
+            new Segment("cruise: back, onto the back", 0.2f, Action.Back),
+            new Segment("slow: go, onto the belly", 0.2f, Action.Go, 0f),
+            new Segment("cruise: back, onto the back", 0.2f, Action.Back),
+            new Segment("slow: go, onto the belly", 0.2f, Action.Go, 0f),
+            new Segment("cruise: back, onto the back", 0.2f, Action.Back),
+            new Segment("slow: settle on the back", 3.0f, Action.Idle),
+            new Segment("slow: go, cruise, onto the belly", 2.5f, Action.Go, 0f),
+            new Segment("cruise: back, onto the back", 0.4f, Action.Back),
+            new Segment("slow: steer hard right", 0.4f, Action.Steer, 120f),
+            new Segment("slow: go, onto the belly, steer hard left", 0.4f, Action.Go, -60f),
+            new Segment("cruise: back, onto the back", 0.4f, Action.Back),
+            new Segment("slow: steer hard right", 0.4f, Action.Steer, 150f),
+            new Segment("slow: go, onto the belly, steer hard left", 0.4f, Action.Go, -30f),
+            new Segment("cruise: settle on the belly", 3.0f, Action.Idle),
+            new Segment("cruise: back, onto the back", 0.8f, Action.Back),
+            new Segment("slow: go, back onto the belly halfway over", 0.8f, Action.Go, -30f),
+            new Segment("cruise: back, onto the back halfway over", 0.8f, Action.Back),
+            new Segment("slow: back, stopped halfway over", 3.0f, Action.Back),
+            new Segment("parked: go, slow on the back", 2.0f, Action.Go, -30f),
+            new Segment("slow: go, cruise, onto the belly", 1.2f, Action.Go, -30f),
+            new Segment("cruise: back, onto the back halfway over", 1.2f, Action.Back),
+            new Segment("slow: go, back onto the belly halfway over", 1.2f, Action.Go, -30f),
+            new Segment("cruise: back, onto the back halfway over", 1.2f, Action.Back),
+            new Segment("slow: hold back, braked halfway over", 3.0f, Action.BackHold),
+            new Segment("parked: go, slow on the back", 2.0f, Action.Go, -30f),
+            new Segment("slow: go, cruise, onto the belly, swept round right", 1.0f, Action.Go, -30f, 0f, 240f),
+            new Segment("cruise: swept back round left", 1.0f, Action.Steer, 210f, 0f, -240f),
+            new Segment("cruise: back, onto the back", 0.3f, Action.Back),
+            new Segment("slow: swept round right", 1.0f, Action.Steer, -30f, 0f, 240f),
+            new Segment("slow: go, onto the belly, swept back round left", 1.0f, Action.Go, 210f, 0f, -240f),
+            new Segment("cruise: settle on the belly", 3.0f, Action.Idle),
+        };
+
         public static List<Segment> Script(string name) => name switch
         {
             "flips" => FlipScript(),
+            "flipspam" => FlipSpamScript(),
             "turns" => TurnScript(),
             "speeds" => SpeedScript(),
             "circles" => CircleScript(),

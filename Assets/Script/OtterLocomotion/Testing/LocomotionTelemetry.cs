@@ -171,6 +171,12 @@ namespace OtterLocomotion.Testing
             public float chestSpin, chestOver;
             public Posture posture;
             public float supine, roll, speedTarget, requestedSpeed, yawRateTarget, surgeForce, swayForce, yawMoment, bank;
+            /// <summary>How far the swim path has the chest and the hips rolled over (deg, PathRider.RollAt), and the most
+            /// any spine joint is rolled from the chest (deg, either way).</summary>
+            public float pathRollChest, pathRollHips, spineTwist;
+            /// <summary>Swimming a maneuver's way (PathRider.Maneuvering), and how far the body is held to the path (PathRider.Held).</summary>
+            public bool maneuvering;
+            public float held;
             public bool allocated;
             public Vector3 achieved;
             public Vector2[] limbForce;
@@ -534,6 +540,17 @@ namespace OtterLocomotion.Testing
                 s.posture = brain.Posture.Current;
                 s.supine = brain.Posture.SupineFraction;
                 s.roll = brain.Posture.RollDeg;
+                var rider = controls.GetComponent<PathRider>();
+                int joints = rider != null && rider.isActiveAndEnabled && rider.composer != null && rider.composer.decoupler != null ? rider.composer.decoupler.shadowNodes.Count : 0;
+                if (joints > 0)
+                {
+                    s.pathRollChest = rider.RollAt(joints - 1);
+                    s.pathRollHips = rider.RollAt(0);
+                    s.spineTwist = 0f;
+                    for (int i = 0; i < joints; i++) s.spineTwist = Mathf.Max(s.spineTwist, Mathf.Abs(Mathf.DeltaAngle(rider.RollAt(i), s.pathRollChest)));
+                    s.maneuvering = rider.Maneuvering;
+                    s.held = rider.Held;
+                }
                 s.speedTarget = d.speedTarget;
                 s.requestedSpeed = d.requestedSpeed;
                 s.yawRateTarget = d.yawRateTarget;
@@ -673,7 +690,7 @@ namespace OtterLocomotion.Testing
                 foreach (var n in BackLine) sb.Append(",x_").Append(n.Replace(' ', '_'));
                 foreach (var n in BackPieces) sb.Append(",p_").Append(n);
             }
-            if (brain != null) sb.Append(",posture,supine,roll,dSpeedTarget,dSpeedAsked,dYawRate,dSurgeN,dSwayN,dYawNm,dBank");
+            if (brain != null) sb.Append(",posture,supine,roll,dSpeedTarget,dSpeedAsked,dYawRate,dSurgeN,dSwayN,dYawNm,dBank,pathRollChest,pathRollHips,spineTwist,maneuvering,held");
             bool allocated = brain != null && brain.HasLimbGeometry;
             if (allocated)
             {
@@ -737,6 +754,8 @@ namespace OtterLocomotion.Testing
                 if (brain != null)
                     sb.Append(string.Format(ci, ",{0},{1:F2},{2:F1},{3:F2},{4:F2},{5:F1},{6:F2},{7:F2},{8:F3},{9:F1}",
                         s.posture, s.supine, s.roll, s.speedTarget, s.requestedSpeed, s.yawRateTarget, s.surgeForce, s.swayForce, s.yawMoment, s.bank));
+                if (brain != null)
+                    sb.Append(string.Format(ci, ",{0:F1},{1:F1},{2:F1},{3},{4:F2}", s.pathRollChest, s.pathRollHips, s.spineTwist, s.maneuvering ? 1 : 0, s.held));
                 if (allocated)
                 {
                     sb.Append(string.Format(ci, ",{0:F2},{1:F2},{2:F3},{3}", s.achieved.x, s.achieved.y, s.achieved.z, s.saturated));
