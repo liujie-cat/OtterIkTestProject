@@ -28,7 +28,8 @@ namespace OtterLocomotion
     /// loopTurnRate) and rolling into the turn otherwise; the chest goes along it at the gear's speed, at least the
     /// gears' maneuver speed, the body held to it every way and round its bends, coming to lie along it over lieInBL
     /// swum and letting go over the last letGoDeg of its roll and pitch, the other providers giving way until the hips
-    /// have swum through; the way it is still to turn toward the heading then is the swim's own. Standing up, sent
+    /// have swum through; the way it is still to turn toward the heading then is the swim's own, from the height the
+    /// maneuver left the chest at onto the track's over settleBL swum. Standing up, sent
     /// under (onto its belly for the dive) or on its way through the depth it rolls over where it is instead, in the
     /// time it takes to swim half round a circle rollDiameterBL wide at cruising speed or faster and at rest the
     /// forepaws' slowest stroke, eased in and out, as much of the roll laid on the chest's way on as the body swims near
@@ -70,6 +71,8 @@ namespace OtterLocomotion
         public float letGoDeg = 20f;
         [Tooltip("How steeply the way back to the height the chest floated at pitches at most (deg).")]
         public float maneuverPitch = 45f;
+        [Tooltip("How far the chest swims on after a maneuver (body lengths) while its way eases from the height the maneuver left it at onto the track's.")]
+        public float settleBL = 1f;
         [Tooltip("Asked to turn faster than this as a roll begins (deg/s), it rolls over into the turn rather than curling into a loop, which goes on the way it set off.")]
         public float loopTurnRate = 20f;
         [Header("Rolling over where it is")]
@@ -98,6 +101,8 @@ namespace OtterLocomotion
         // the track's middle line where the chest is, which the wave rises and falls about across the way it goes
         private Vector3 centre;
         private Quaternion centreFrame = Quaternion.identity;
+        // how far above the track's middle height the chest's way runs, where a maneuver left it (m)
+        private float offTrack;
         private float laid;
         // the spine's shadows, hips (0) to chest; each one's segment from the joint ahead of it at rest, in the shadows'
         // root space, and that segment's frame (along it toward the chest, the back up) turned back; how far each joint
@@ -132,7 +137,7 @@ namespace OtterLocomotion
         private float maneuverFrom, floatHeight, lying, maneuverPace;
         private Quaternion target = Quaternion.identity;
         private Vector3 loopHeading;
-        private float restFlexibility, restDamping, restRollFlexibility, restRollDamping;
+        private float restFlexibility, restDamping;
         // the other providers that turn the spine, and their weights; and the kick's wave packets
         private ExpSpinePoseProviderBase[] steering = new ExpSpinePoseProviderBase[0];
         private float[] steeringWeight = new float[0];
@@ -221,6 +226,9 @@ namespace OtterLocomotion
         // the track's phase at the chest (cycles): the hips, behind it, on a crest at hipsCrest
         private float Phase(float time) => animator.FlukePhaseAt(time) - hipsCrest - hipsAlong / Stride;
 
+        // the track's middle height in the world at a place along the body (m ahead of the chest): the dive's way
+        private float Middle(float along) => water.SurfaceY + middle + (dive != null ? dive.Height(along) : 0f);
+
         // how far above its middle the track runs at a place along the body (m ahead of the chest), at a phase: the
         // dive's way and the wave about it
         private float Track(float along, float phase) => (dive != null ? dive.Height(along) : 0f) + WaveShare * Wave(along, phase);
@@ -273,8 +281,6 @@ namespace OtterLocomotion
             hipsAlong = Vector3.Dot(fromChest, line);
             restFlexibility = composer.flexibility;
             restDamping = composer.dampingHalfLife;
-            restRollFlexibility = composer.rollFlexibility;
-            restRollDamping = composer.rollDampingHalfLife;
             steering = composer.providers.OfType<ExpShadowAimProvider>().Cast<ExpSpinePoseProviderBase>()
                 .Append(GetComponent<SpineKickSway>()).Where(p => p != null).Distinct().ToArray();
             steeringWeight = steering.Select(p => p.globalWeight).ToArray();
@@ -297,8 +303,7 @@ namespace OtterLocomotion
             brain.Posture.Tracked = false;
             composer.flexibility = restFlexibility;
             composer.dampingHalfLife = restDamping;
-            composer.rollFlexibility = restRollFlexibility;
-            composer.rollDampingHalfLife = restRollDamping;
+            composer.ExactRoll = false;
             composer.ClearBase();
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s];
@@ -325,18 +330,19 @@ namespace OtterLocomotion
             laid = path.Present.weight;
             for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
             Lay(laid > 1e-3f);
-            // the posture as far over as the hips are, which carry the legs
-            brain.Posture.Roll(-path.Sample(laidAt[0]).roll);
+            // the posture as far over as the hips are, which carry the legs: held to the path as its frames have it, over
+            // the top of a loop as well, and let go as they lie in the world
+            PathPoint hipsAt = path.Sample(laidAt[0]);
+            brain.Posture.Roll(-Mathf.Lerp(WorldRoll(hipsAt), hipsAt.roll, hipsAt.weight));
             // the roll goes down the body as the path has it, not trailing down the chain or after it as well
             twist = 0f;
             for (int i = 0; i < rollAt.Length; i++) twist = Mathf.Max(twist, Mathf.Abs(Mathf.DeltaAngle(rollAt[i], rollAt[rollAt.Length - 1])));
-            bool twisting = rolling || maneuvering || twist > 0.5f;
-            composer.rollFlexibility = twisting ? 0f : restRollFlexibility;
-            composer.rollDampingHalfLife = twisting ? waveDamping : restRollDamping;
+            composer.ExactRoll = rolling || maneuvering || twist > 0.5f;
         }
 
         // the chest's way on: as far as the body is shown to have swum, any way, along the way the body faces, to the
-        // track's height where it is shown, the wave as far as the fluke is on, coming on and dying away over waveRamp
+        // track's height where it is shown (after a maneuver from the height it left the chest at, easing onto it over
+        // settleBL swum), the wave as far as the fluke is on, coming on and dying away over waveRamp
         // swum; so a bend it swam lets go however it
         // goes on. The dive's way and the wave go on in the physics' steps, as far as the body swam then, and are read
         // as far ahead of that as the body is shown. Only sideways with the chest while it goes nowhere, and afresh
@@ -380,7 +386,8 @@ namespace OtterLocomotion
                 return;
             }
             float lead = Lead;
-            float height = water.SurfaceY + middle + (dive != null ? dive.Height(lead) : 0f), size = waveSize * Wave(lead, wavePhase);
+            offTrack = fresh ? 0f : offTrack * Mathf.Exp(-step / Mathf.Max(1e-3f, settleBL * BodyLength));
+            float height = Middle(lead) + offTrack, size = waveSize * Wave(lead, wavePhase);
             if (fresh)
             {
                 recording = true;
@@ -546,6 +553,8 @@ namespace OtterLocomotion
             PathPoint present = path.Present;
             rolledOver = WorldRoll(present);
             going = present.Ahead;
+            float lead = Lead;
+            offTrack = present.position.y - Middle(lead) - waveSize * Wave(lead, wavePhase);
             centre = present.position;
             centreFrame = PathPoint.Facing(Heading, false, centreFrame);
         }
@@ -562,8 +571,11 @@ namespace OtterLocomotion
         // from the chest back, each joint on the path a segment's length from the one ahead of it, as far off the path
         // as off the body's line at rest; found by halving, the path being as steep as a plunge. Each joint is rolled
         // over as the path is where it lies, through the providers (RollAt), so the path's frames are laid belly down,
-        // all rolled about the way on as the body is at the chest. Each segment lies along the path as far as its
-        // weight where it lies, when the body lies along it at all (based)
+        // all rolled about the way on as the body is at the chest; rolled as far as its frame is in the world
+        // (WorldRoll), and laid turned back by what that is more than the frame's own roll, which comes to the same, so
+        // letting go of the path the joint stays as it lies in the world rather than rolling over with the frame's belly,
+        // which over the top of a loop is up. Each segment lies along the path as far as its weight where it lies, when
+        // the body lies along it at all (based)
         private void Lay(bool based)
         {
             int n = shadows.Length;
@@ -594,11 +606,12 @@ namespace OtterLocomotion
                 laidAt[i] = 0.5f * (near + far);
                 Vector3 joint = ahead + (at - ahead).normalized * length;
                 PathPoint along = path.Sample(0.5f * (aheadAt + laidAt[i]));
-                rollAt[i + 1] = rollSign * along.roll;
+                float over = WorldRoll(along);
+                rollAt[i + 1] = rollSign * over;
                 if (based)
                 {
                     Vector3 back = toRoot * (along.Level * (roll * Vector3.up));
-                    Quaternion turn = Quaternion.LookRotation(ahead - joint, back) * restSegmentFrame[i];
+                    Quaternion turn = Quaternion.LookRotation(ahead - joint, back) * restSegmentFrame[i] * Quaternion.Euler(0f, 0f, rollSign * (along.roll - over));
                     composer.SetBase(i + 1, Quaternion.Slerp(Quaternion.identity, turn, along.weight));
                 }
                 ahead = joint;
@@ -606,13 +619,14 @@ namespace OtterLocomotion
             }
             // the hips' own bone, which carries the tail and legs, along the path there
             PathPoint hipsAt = path.Sample(laidAt[0]);
-            rollAt[0] = rollSign * hipsAt.roll;
+            float hipsOver = WorldRoll(hipsAt);
+            rollAt[0] = rollSign * hipsOver;
             if (!based)
             {
                 composer.ClearBase();
                 return;
             }
-            Quaternion hips = toRoot * hipsAt.Level * roll * Quaternion.Inverse(restBody);
+            Quaternion hips = toRoot * hipsAt.Level * roll * Quaternion.Inverse(restBody) * Quaternion.Euler(0f, 0f, rollSign * (hipsAt.roll - hipsOver));
             composer.SetBase(0, Quaternion.Slerp(Quaternion.identity, hips, hipsAt.weight));
         }
 

@@ -44,6 +44,10 @@ namespace OtterLocomotion
         /// <summary>How many joints it lays, hips (0) to chest; 0 until it has started.</summary>
         public int Count => segment.Length;
 
+        /// <summary>Lays each joint's roll at once as it is asked, neither eased onto nor taken from the joint ahead: as
+        /// the swim path rolls the body over along it.</summary>
+        public bool ExactRoll { get; set; }
+
         /// <summary>Lays a joint turned to a rotation in the shadows' root space, the providers' turns on top, until
         /// ClearBase.</summary>
         public void SetBase(int index, Quaternion rotation)
@@ -95,10 +99,10 @@ namespace OtterLocomotion
                 if (i < n - 1)
                 {
                     turnTo = Quaternion.Slerp(turnTo, turn[i + 1], flexibility);
-                    rollTo = Mathf.LerpAngle(rollTo, roll[i + 1], rollFlexibility);
+                    if (!ExactRoll) rollTo = Mathf.LerpAngle(rollTo, roll[i + 1], rollFlexibility);
                 }
                 turn[i] = Quaternion.Slerp(turn[i], turnTo, turnAlpha);
-                roll[i] = Mathf.LerpAngle(roll[i], rollTo, rollAlpha);
+                roll[i] = ExactRoll ? rollTo : Mathf.LerpAngle(roll[i], rollTo, rollAlpha);
 
                 Quaternion asked = turn[i] * Quaternion.Euler(0f, 0f, roll[i]);
                 shadows[i].localRotation = based[i] ? basePose[i] * asked : asked;
