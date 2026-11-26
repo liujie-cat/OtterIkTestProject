@@ -8,8 +8,9 @@ namespace OtterLocomotion.EditorTools
     /// <summary>
     /// Checks the swim path's geometry without playing: screws end exactly on their target frame, no longer turning,
     /// with the axis wherever the two frames put it; they bend smoothly out of the turn they come in with and no
-    /// tighter than asked; they pick their side as the rules say and hold it; and re-planning keeps the path smooth at
-    /// the present and never moves the past. Writes Logs/SwimPath_SelfTest.txt.
+    /// tighter than asked; they pick their side as the rules say and hold it; a roll's coil swings round the way and
+    /// back onto it, the same way planned afresh partway round; and re-planning keeps the path smooth at the present
+    /// and never moves the past. Writes Logs/SwimPath_SelfTest.txt.
     /// </summary>
     static class SwimPathSelfTest
     {
@@ -126,46 +127,58 @@ namespace OtterLocomotion.EditorTools
                     $"shortest {shortest:F3} m for {radius} m, sharpest bend {most:F3}/m (radius {1f / most:F4} m)");
             }
 
-            // rolling over going straight, swung out toward the belly: round the way it goes with the back to the
-            // middle, out by the swing halfway with the belly to the side, back on the way by the end facing the target
+            // rolling over going straight round a coil 0.2 m wide over a metre, the way under it straight on: off the
+            // way out to the right first, round under it as deep as it is wide halfway, up on the left and back on the
+            // way by its end rolled onto the belly; each point going the way it faces, its turn the frames' either side
             {
-                const float length = 0.8f, swing = 0.1f;
+                const float length = 1f, radius = 0.1f;
                 PathPoint from = At(Vector3.zero, Frame(0f, 0f, true));
                 Quaternion to = Frame(0f, 0f, false);
-                Screw s = Screw.Solve(from, to, length, Entry, Vector3.zero, 1);
+                Screw s = Screw.Solve(from, from.frame, length, Entry, Vector3.zero, 1);
+                Coil coil = Coil.Lap(radius, 1f, length, Mathf.PI);
                 var way = Fill(s, length + 0.1f);
                 var swung = new List<PathPoint>();
-                s.Fill(swung, SwimPath.Spacing, SwimPath.Spacing, length + 0.1f, swing);
+                var along = new List<float>();
+                coil.Fill(s, swung, along, SwimPath.Spacing, SwimPath.Spacing, length + 0.1f);
                 int mid = Mathf.RoundToInt(0.5f * length / SwimPath.Spacing) - 1, end = Mathf.RoundToInt(length / SwimPath.Spacing) - 1;
-                Vector3 off = swung[mid].position - way[mid].position;
-                float outward = Vector3.Dot(off, way[mid].Belly), aside = (off - outward * way[mid].Belly).magnitude;
+                Vector3 deepest = swung[mid].position - way[mid].position;
+                float right = 0f, left = 0f;
+                for (int k = 0; k < swung.Count; k++)
+                {
+                    float x = swung[k].position.x - way[k].position.x;
+                    if (k <= mid) right = Mathf.Max(right, x);
+                    else left = Mathf.Min(left, x);
+                }
                 float back = (swung[end].position - way[end].position).magnitude, faces = FrameError(swung[end].frame, to);
-                float chord = 0f, bend = 0f, longest = 0f;
+                float chord = 0f, bend = 0f, longest = 0f, turnError = 0f;
+                var exact = new Vector3[swung.Count];
+                for (int k = 0; k < swung.Count; k++) coil.Way(s, along[k], out _, out exact[k], out _);
                 for (int k = 0; k + 1 < swung.Count; k++)
                 {
                     Vector3 step = swung[k + 1].position - swung[k].position;
                     chord = Mathf.Max(chord, Vector3.Angle(swung[k].Ahead, step));
                     bend = Mathf.Max(bend, Vector3.Angle(swung[k].Ahead, swung[k + 1].Ahead) * Mathf.Deg2Rad / step.magnitude);
                     longest = Mathf.Max(longest, step.magnitude);
+                    // each point's turn is its frames' over the steps either side of it: off the turn at the point by
+                    // no more than half what the turn changes over them
+                    float leeway = 0.5f * (exact[k + 1] - exact[Mathf.Max(0, k - 1)]).magnitude + 0.01f * Mathf.Max(1f, exact[k].magnitude);
+                    turnError = Mathf.Max(turnError, (exact[k] - swung[k].turn).magnitude / leeway);
                 }
-                // halfway, the bell's own bend (24 swing / length²) and the roll swinging the body round at the swing,
-                // over the way going on and round
-                float roll = Mathf.PI * 1.875f / length, round = swing * roll;
-                float most = (24f * swing / (length * length) + round * roll) / (1f + round * round);
                 // each point's way ahead halfway into the turn to the next
                 float half = 0.5f * bend * longest * Mathf.Rad2Deg;
-                Check("直线翻身外摆：肚子朝圈外、起止在原路上、平滑", Mathf.Abs(outward - swing) < 1e-4f && aside < 1e-4f && Mathf.Abs(swung[mid].BellyUp) < 0.02f
-                    && swung[0].BellyUp > 0.99f && back < 1e-4f && faces < 1e-4f && swung[end].BellyUp < -0.99f && chord < 1.1f * half && bend < 1.05f * most,
-                    $"halfway out {outward:F4} m toward the belly ({aside:E1} aside), belly up {swung[0].BellyUp:F3} -> {swung[mid].BellyUp:F3} -> {swung[end].BellyUp:F3}, end off the way {back:E1} m, frame error {faces:E1}, ahead against the chord at most {chord:F2}° (half the turn over the longest step {half:F2}°), sharpest bend {bend:F2}/m against {most:F2} halfway");
+                Check("弹簧圈翻身：先向右外摆、绕到下方半程最深、从左边回来、终点回到原路", (deepest - Vector3.down * (2f * radius)).magnitude < 1e-4f
+                    && Mathf.Abs(right - radius) < 1e-3f && Mathf.Abs(left + radius) < 1e-3f && swung[3].position.x > 0f && swung[3].position.y < 0f
+                    && back < 1e-4f && faces < 1e-4f && Mathf.Abs(along[end] - length) < 1e-5f && chord < 1.1f * half && turnError < 1f,
+                    $"halfway off the way {V(deepest)}, out right {right:F4} m then left {left:F4} m, end off the way {back:E1} m, frame error {faces:E1}, ahead against the chord at most {chord:F2}° (half the turn over the longest step {half:F2}°), sharpest bend {bend:F2}/m, turns off the coil's own by at most {turnError:F2} of the leeway");
             }
 
-            // rolled over onto the back along a plan: each point's roll goes on without a jump from the present's to a
-            // half turn over the side asked, and taking it out leaves the frame lying on its belly
+            // rolled over onto the back along a plan round a coil: each point's roll goes on without a jump from the
+            // present's to a half turn over the side asked, and taking it out leaves the frame lying on its belly
             {
                 const float length = 0.8f;
                 var path = new SwimPath(0.9f);
                 path.Reset(Vector3.zero, Frame(0f, 0f, false));
-                path.Plan(Screw.Solve(path.Present, Frame(0f, 0f, true), length, Entry, Vector3.zero, -1), length, 0.1f);
+                path.Plan(Screw.Solve(path.Present, Frame(0f, 0f, true), length, Entry, Vector3.zero, -1), length, Coil.Lap(0.05f, -1f, length));
                 var future = path.Future;
                 float leap = 0f, unlevel = 0f;
                 PathPoint before = path.Present;
@@ -173,14 +186,43 @@ namespace OtterLocomotion.EditorTools
                 {
                     PathPoint p = future[i];
                     // the roll can change no more than the frame and the frame lying level turn between them
-                    float step = Mathf.Abs(p.roll - before.roll), turned = Quaternion.Angle(before.frame, p.frame) + Quaternion.Angle(before.Level, p.Level);
+                    float step = Mathf.Abs(p.roll - before.roll), turned = Turned(before.frame, p.frame) + Turned(before.Level, p.Level);
                     leap = Mathf.Max(leap, step - turned);
-                    unlevel = Mathf.Max(unlevel, Vector3.Angle(p.Level * Vector3.up, Vector3.ProjectOnPlane(Vector3.up, p.Ahead)));
+                    unlevel = Mathf.Max(unlevel, Between(p.Level * Vector3.up, Vector3.ProjectOnPlane(Vector3.up, p.Ahead)));
                     before = p;
                 }
                 float end = future[future.Count - 1].roll;
                 Check("翻身计划：横滚逐点连续、去掉横滚即趴着", Mathf.Abs(end + 180f) < 0.01f && leap < 1e-2f && unlevel < 0.01f,
                     $"roll 0 -> {end:F2}°, beyond the frames' own turn by at most {leap:E1}°, lying level off by at most {unlevel:F4}°");
+            }
+
+            // rolling over through the planner swimming straight on: round a coil as deep as it is wide, going on all
+            // the way, back on the way past it; planned afresh partway round toward the same target, the same way
+            {
+                const float bodyLength = 0.438f;
+                var path = new SwimPath(0.9f);
+                path.Reset(Vector3.zero, Frame(0f, 0f, true), 0f, 180f);
+                var planner = new ManeuverPlanner(3);
+                Vector3 aim = Vector3.forward * 3f;
+                planner.Plan(path, Frame(0f, 0f, true), aim, bodyLength, bodyLength);
+                path.Advance(0.05f);
+                planner.Plan(path, Frame(0f, 0f, false), aim, bodyLength, bodyLength);
+                Coil coil = planner.Coil;
+                var before = new List<PathPoint>(path.Future);
+                const float step = 0.137f;
+                path.Advance(step);
+                planner.Plan(path, Frame(0f, 0f, false), aim, bodyLength, bodyLength);
+                float apart = 0f, lowest = 0f, onward = 1f;
+                foreach (PathPoint p in before)
+                {
+                    lowest = Mathf.Min(lowest, p.position.y);
+                    onward = Mathf.Min(onward, p.Ahead.z);
+                    if (p.s > step + 0.02f) apart = Mathf.Max(apart, (path.Sample(p.s - step).position - p.position).magnitude);
+                }
+                PathPoint last = before[before.Count - 1];
+                Check("弹簧圈：规划器翻身、一路向前、途中重算路线不变", coil.On && Mathf.Abs(lowest + 2f * coil.radius) < 2e-3f && onward > 0.1f
+                    && Mathf.Abs(last.position.x) < 1e-3f && Mathf.Abs(last.position.y) < 1e-3f && last.BellyUp < -0.999f && apart < 5e-4f,
+                    $"coil {2f * coil.radius:F3} m wide over {coil.end:F2} m, lowest {lowest:F3} m, facing on by at least {onward:F2}, ends at {V(last.position)} belly up {last.BellyUp:F3}, planned afresh {step} m on it is off the way before by at most {apart:E1} m");
             }
 
             // the position summed every centimetre against summing every tenth of a millimetre
@@ -369,5 +411,15 @@ namespace OtterLocomotion.EditorTools
         }
 
         static string V(Vector3 v) => $"({v.x:F3}, {v.y:F3}, {v.z:F3})";
+
+        // the angle between two directions (deg), as fine near nothing as anywhere
+        static float Between(Vector3 a, Vector3 b) => Mathf.Atan2(Vector3.Cross(a, b).magnitude, Vector3.Dot(a, b)) * Mathf.Rad2Deg;
+
+        // the angle between two frames (deg), not rounded to nothing below a tenth of a degree as Quaternion.Angle is
+        static float Turned(Quaternion a, Quaternion b)
+        {
+            Quaternion q = Quaternion.Inverse(a) * b;
+            return 2f * Mathf.Atan2(new Vector3(q.x, q.y, q.z).magnitude, Mathf.Abs(q.w)) * Mathf.Rad2Deg;
+        }
     }
 }

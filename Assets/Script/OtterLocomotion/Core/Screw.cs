@@ -13,46 +13,10 @@ namespace OtterLocomotion
     /// the path is already in carries on into the screw rather than stopping short, and so does the way that turn was
     /// changing: their parts about the axis ease the screw's start, and the rest dies away over the entry, the axis
     /// solved from the frame it leaves, so the path bends without a break and still ends on the target. Solved afresh
-    /// partway along toward the same target and end, it is the same screw. A loop may be laid over it, curling the
-    /// path round whole turns about a second axis on the way, which leaves where it ends facing as it was.
+    /// partway along toward the same target and end, it is the same screw.
     /// </summary>
     public struct Screw
     {
-        /// <summary>
-        /// Whole turns the frame makes about a second axis fixed in the world as it goes, laid over a screw: the path
-        /// curls round in a loop (a pig's tail) and comes out of it facing as the screw alone leaves it, eased in and
-        /// out over its own length (smootherstep), the screw starting a distance through it.
-        /// </summary>
-        public struct Loop
-        {
-            /// <summary>The axis it curls about (unit, world), turning the positive way about it.</summary>
-            public Vector3 axis;
-            /// <summary>How many turns: whole, or the screw does not end facing its target.</summary>
-            public float turns;
-            /// <summary>How long it is from start to end (m).</summary>
-            public float length;
-            /// <summary>How far through it the screw starts (m).</summary>
-            public float at;
-
-            public bool On => turns != 0f && length > 1e-4f;
-            /// <summary>What is left of it where the screw starts (m).</summary>
-            public float Left => On ? Mathf.Max(0f, length - at) : 0f;
-
-            // how far round it is a distance on from where the screw starts (rad), and how fast it turns there (rad/m)
-            internal float Angle(float s) => On ? 2f * Mathf.PI * turns * Ease(Mathf.Clamp01((at + s) / length)) : 0f;
-            internal float Rate(float s)
-            {
-                float u = On ? (at + s) / length : 0f;
-                return u <= 0f || u >= 1f ? 0f : 2f * Mathf.PI * turns * EaseSlope(u) / length;
-            }
-            // and how fast that changes (rad/m²)
-            internal float RateChange(float s)
-            {
-                float u = On ? (at + s) / length : 0f;
-                return u <= 0f || u >= 1f ? 0f : 2f * Mathf.PI * turns * 60f * u * (1f - u) * (1f - 2f * u) / (length * length);
-            }
-        }
-
         private Vector3 start;
         private Quaternion startFrame;
         private Vector3 axis;
@@ -61,10 +25,9 @@ namespace OtterLocomotion
         // the entry's turn across the axis, dying away; and what that leaves of the turn the path came in with, and of
         // the way it was changing, which die away and come back to nothing over the entry
         private Vector3 across, rest, restChange;
-        // the loop laid over it, and how far round it is where the screw starts (rad)
-        private Loop loop;
-        private float loopFrom;
 
+        /// <summary>Where it starts.</summary>
+        public Vector3 Start => start;
         /// <summary>The axis the frame turns about (unit, world).</summary>
         public Vector3 Axis => axis;
         /// <summary>How far the frame turns about it (rad, signed).</summary>
@@ -80,18 +43,13 @@ namespace OtterLocomotion
         /// The screw from a point on the path to a target frame, over a length (m), the turn it comes in with dying
         /// away over the entry (m). keepSide, if not zero, is the side (SignedAxis) chosen earlier in the move;
         /// tieBreak (±1) picks the side when nothing else does. sideFreedom (deg): how far short of a half turn the
-        /// side is still a free choice. With a loop laid over it, it is no shorter than what is left of the loop, and
-        /// the screw itself goes to the target with the loop's turn still to come taken off, the loop's share of the
-        /// turn it comes in with left to the loop.
+        /// side is still a free choice.
         /// </summary>
-        public static Screw Solve(PathPoint from, Quaternion target, float length, float entry, Vector3 keepSide, int tieBreak, float sideFreedom = 25f, Loop loop = default)
+        public static Screw Solve(PathPoint from, Quaternion target, float length, float entry, Vector3 keepSide, int tieBreak, float sideFreedom = 25f)
         {
-            var screw = new Screw { start = from.position, startFrame = from.frame, length = Mathf.Max(1e-4f, length, loop.Left), loop = loop };
+            var screw = new Screw { start = from.position, startFrame = from.frame, length = Mathf.Max(1e-4f, length) };
             screw.entryLength = Mathf.Clamp(entry, 1e-4f, screw.length);
-            screw.loopFrom = loop.Angle(0f);
-            target = Quaternion.Inverse(screw.LoopTurn(screw.length)) * target;
-            Vector3 looping = loop.axis * loop.Rate(0f), turnIn = from.turn - looping, ahead = from.Ahead, aheadTo = target * Vector3.forward;
-            Vector3 changeIn = from.turnChange - loop.axis * loop.RateChange(0f) - Vector3.Cross(looping, turnIn);
+            Vector3 turnIn = from.turn, changeIn = from.turnChange, ahead = from.Ahead, aheadTo = target * Vector3.forward;
             Vector3 axis = turnIn.sqrMagnitude > 1e-12f ? turnIn.normalized : Vector3.up, side = keepSide, across = Vector3.zero;
             float angle = 0f;
             // the entry's turn across the axis depends on the axis it is solved for: a few passes bring them together,
@@ -126,7 +84,7 @@ namespace OtterLocomotion
         public Quaternion FrameAt(float s)
         {
             float u = Mathf.Clamp01(s / length), e = Mathf.Clamp01(s / entryLength);
-            return LoopTurn(s) * Rotation(axis * Turned(u)) * Rotation(across * (entryLength * Fade(e))) * Rotation(Settling(e)) * startFrame;
+            return Rotation(axis * Turned(u)) * Rotation(across * (entryLength * Fade(e))) * Rotation(Settling(e)) * startFrame;
         }
 
         // how far round the axis the frame is a share of the way along (rad)
@@ -139,7 +97,14 @@ namespace OtterLocomotion
         public Vector3 TurnAt(float s)
         {
             if (s <= 0f) s = 0f;
-            return loop.On ? loop.axis * loop.Rate(s) + LoopTurn(s) * OwnTurnAt(s) : OwnTurnAt(s);
+            if (s >= length) return Vector3.zero;
+            float u = s / length;
+            Vector3 turn = axis * (angle / length * EaseSlope(u) + startRate * CarrySlope(u) + startChange * length * LeanSlope(u));
+            if (s >= entryLength) return turn;
+            float e = s / entryLength;
+            Vector3 settling = RateOf(Settling(e), rest * CarrySlope(e) + restChange * (entryLength * LeanSlope(e)));
+            Vector3 entering = across * (1f - Ease(e)) + Rotation(across * (entryLength * Fade(e))) * settling;
+            return turn + Rotation(axis * Turned(u)) * entering;
         }
 
         /// <summary>Where the path ends, the way the frame faces summed along it in steps (Simpson's rule).</summary>
@@ -154,22 +119,6 @@ namespace OtterLocomotion
                 a = b;
             }
             return p;
-        }
-
-        // the loop's turn from where the screw starts to a distance along it
-        private Quaternion LoopTurn(float s) => loop.On ? Rotation(loop.axis * (loop.Angle(s) - loopFrom)) : Quaternion.identity;
-
-        // the screw's own turn, the loop's left out
-        private Vector3 OwnTurnAt(float s)
-        {
-            if (s >= length) return Vector3.zero;
-            float u = s / length;
-            Vector3 turn = axis * (angle / length * EaseSlope(u) + startRate * CarrySlope(u) + startChange * length * LeanSlope(u));
-            if (s >= entryLength) return turn;
-            float e = s / entryLength;
-            Vector3 settling = RateOf(Settling(e), rest * CarrySlope(e) + restChange * (entryLength * LeanSlope(e)));
-            Vector3 entering = across * (1f - Ease(e)) + Rotation(across * (entryLength * Fade(e))) * settling;
-            return turn + Rotation(axis * Turned(u)) * entering;
         }
 
         // how fast a rotation (a rotation vector) turns in the world as the vector changes at a rate
@@ -209,46 +158,6 @@ namespace OtterLocomotion
             float a = Mathf.Max(0f, s - H), b = s + H;
             return (TurnAt(b) - TurnAt(a)) / (b - a);
         }
-
-        /// <summary>
-        /// As Fill, the path swung out toward the belly by as much as swing (m) and back onto the screw's own way by
-        /// its end, a bell across its length flat at both ends to the bend; the belly turning as the screw turns it, so
-        /// the body goes round with its back to the middle rather than turning where it is. Distances along it (s) are
-        /// along the path as swung.
-        /// </summary>
-        public void Fill(List<PathPoint> into, float first, float spacing, float until, float swing)
-        {
-            int from = into.Count;
-            Fill(into, first, spacing, until);
-            if (Mathf.Abs(swing) < 1e-6f) return;
-            Vector3 last = start, turnBefore = TurnAt(0f);
-            Quaternion before = startFrame;
-            float along = 0f, was = 0f;
-            for (int i = from; i < into.Count; i++)
-            {
-                PathPoint p = into[i];
-                float u = Mathf.Clamp01(p.s / length), r = swing * Bell(u), slope = swing * BellSlope(u) / length;
-                Vector3 belly = p.frame * Vector3.down;
-                Vector3 ahead = p.frame * Vector3.forward + slope * belly + r * Vector3.Cross(p.turn, belly);
-                Vector3 at = p.position + r * belly;
-                along += Vector3.Distance(at, last);
-                Quaternion frame = Quaternion.LookRotation(ahead, -belly);
-                AxisAngle(frame * Quaternion.Inverse(before), Vector3.up, out Vector3 axisNow, out float turned);
-                float step = Mathf.Max(1e-6f, along - was);
-                Vector3 turn = axisNow * (turned / step);
-                into[i] = new PathPoint { s = along, position = at, frame = frame, turn = turn, turnChange = (turn - turnBefore) / step, weight = p.weight };
-                last = at;
-                before = frame;
-                was = along;
-                turnBefore = turn;
-            }
-        }
-
-        /// <summary>The swing's share at a share of the way (0..1): a bell from 0 up to 1 halfway and back, flat at both
-        /// ends to the second derivative.</summary>
-        public static float Bell(float u) => 64f * u * u * u * (1f - u) * (1f - u) * (1f - u);
-        // and its slope
-        private static float BellSlope(float u) => 192f * u * u * (1f - u) * (1f - u) * (1f - 2f * u);
 
         /// <summary>How far through its turn the frame is at a share of the way (0..1): smootherstep, flat at both ends.</summary>
         public static float Ease(float u) => u * u * u * (u * (6f * u - 15f) + 10f);

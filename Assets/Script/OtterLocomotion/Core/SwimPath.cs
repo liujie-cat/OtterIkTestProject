@@ -124,14 +124,16 @@ namespace OtterLocomotion
         }
 
         /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m) along the
-        /// screw, swung out toward the belly by as much as swing (m; Screw.Fill), the body lying along it as it does
-        /// at the present. Each point's roll is its frame's from the present's frame on its belly carried along, which
-        /// over the top of a loop lies the other way up in the world, as it came over, so the roll is only the screw's
-        /// own about the way.</summary>
-        public void Plan(Screw screw, float length, float swing = 0f)
+        /// screw, swung round a coil laid over it if one is on (Coil.Fill; the screw solved from the base way under the
+        /// present then, each point's distance along the screw kept in along if given), the body lying along it as it
+        /// does at the present. Each point's roll is its frame's from the present's frame on its belly carried along,
+        /// which over the top of a loop lies the other way up in the world, as it came over, so the roll is only the
+        /// screw's own about the way.</summary>
+        public void Plan(Screw screw, float length, Coil coil = default, List<float> along = null)
         {
             future.Clear();
-            screw.Fill(future, Spacing - onGrid, Spacing, length, swing);
+            along?.Clear();
+            coil.Fill(screw, future, along, Spacing - onGrid, Spacing, length);
             float roll = present.roll;
             Quaternion level = present.Level;
             for (int i = 0; i < future.Count; i++)

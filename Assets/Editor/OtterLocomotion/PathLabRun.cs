@@ -12,8 +12,9 @@ namespace OtterLocomotion.EditorTools
     /// Swims the path bench (PathLab) through a script of controls without playing, a step every sixtieth of a second:
     /// straight on, rolling onto the belly going straight, turning, rolling back over in a turn, turning round,
     /// rolling over turning round, the dolphin wave on and off, a dive and back up. Checks each stretch: nothing swum
-    /// moves after, each screw planned afresh takes over in the frame, turn and change of turn the one before had,
-    /// the bend no sharper than the planner allows, never out of the water, each maneuver come out facing its target,
+    /// moves after, each way planned afresh takes over in the frame, turn and change of turn the one before had,
+    /// the bend no sharper than the planner allows, never out of the water, round a roll's coil never facing back
+    /// against the way under it, each maneuver come out facing its target,
     /// and a dive or coming up level out at the depth asked; and draws it from above, the side and at a slant at the
     /// end of each stretch, and the whole way at the end. Writes Logs/PathLab.txt and Logs/PathLab/*.png. Make Path Lab Scene
     /// makes the bench's scene (Assets/Scenes/PathLab.unity) to swim it by hand.
@@ -94,7 +95,7 @@ namespace OtterLocomotion.EditorTools
                     Vector3 heading = Vector3.ProjectOnPlane(start.Ahead, Vector3.up).normalized;
                     Vector3 pointer = start.position + Quaternion.AngleAxis(stretch.turn, Vector3.up) * heading * stretch.far;
                     pointer.y = 0f;
-                    float drift = 0f, driftTurn = 0f, seamTurn = 0f, seamBend = 0f, seamChange = 0f, bend = 0f, lowest = float.MaxValue, highest = float.MinValue, loop = 0f;
+                    float drift = 0f, driftTurn = 0f, seamTurn = 0f, seamBend = 0f, seamChange = 0f, bend = 0f, lowest = float.MaxValue, highest = float.MinValue, coil = 0f, onward = 1f;
                     float facing = -1f;
                     bool maneuvered = false, was = lab.Planner.Maneuvering;
                     var swept = new Bounds(lab.Cube.position, Vector3.zero);
@@ -110,7 +111,7 @@ namespace OtterLocomotion.EditorTools
                             c.wave = stretch.wave;
                         }
                         lab.Step(c, Dt);
-                        if (was && !lab.Planner.Maneuvering) facing = Quaternion.Angle(lab.Path.Present.frame, lab.Target);
+                        if (was && !lab.Planner.Maneuvering) facing = Off(lab, stretch.belly || stretch.back);
                         was = lab.Planner.Maneuvering;
                         drift = Mathf.Max(drift, lab.Drift);
                         driftTurn = Mathf.Max(driftTurn, lab.DriftTurn);
@@ -123,11 +124,15 @@ namespace OtterLocomotion.EditorTools
                         highest = Mathf.Max(highest, at.y);
                         swept.Encapsulate(at);
                         maneuvered |= lab.Planner.Maneuvering;
-                        if (lab.Planner.Loop.On) loop = Mathf.Max(loop, lab.Planner.Loop.length);
+                        if (lab.Planner.Coil.On)
+                        {
+                            coil = Mathf.Max(coil, 2f * lab.Planner.Coil.radius);
+                            onward = Mathf.Min(onward, Vector3.Dot(lab.Path.Present.Ahead, lab.Planner.Base(lab.Path).Ahead));
+                        }
                     }
                     foreach (var f in lab.Path.Future) swept.Encapsulate(f.position);
                     lines.Add($"[{stretch.name}] {(lab.Supine ? "on the back" : "on the belly")}, swum {lab.Path.Travelled:F2} m, height {lowest:F3} .. {highest:F3} m"
-                        + (loop > 0f ? $", loop {loop:F2} m long" : "") + $", maneuver {(maneuvered ? "yes" : "no")} (still {lab.Planner.Maneuvering}), side {lab.Planner.Side:+0;-0}, size {lab.Planner.Size:F3}"
+                        + (coil > 0f ? $", coil {coil:F2} m wide" : "") + $", maneuver {(maneuvered ? "yes" : "no")} (still {lab.Planner.Maneuvering}), side {lab.Planner.Side:+0;-0}, size {lab.Planner.Size:F3}"
                         + $", now {Quaternion.Angle(lab.Path.Present.frame, lab.Target):F2}° off the target, screw {lab.Planner.Screw.Length:F2} m ending {lab.Miss:F2} m off the aim");
                     Check("swum stays put", drift == 0f && driftTurn == 0f, $"moved at most {drift * 1000f:F3} mm, turned {driftTurn:F3}°");
                     Check("joins without a corner", seamTurn < 0.01f, $"the screw planned afresh starts turned at most {seamTurn:F4}° from the one before");
@@ -135,7 +140,8 @@ namespace OtterLocomotion.EditorTools
                     Check("joins without a jolt in the bend", seamChange < 1f, $"the turns changing at most {seamChange:F3}/m² apart");
                     Check("no sharper than allowed", bend < 1.1f * limit, $"sharpest swum {bend:F2}/m, limit {limit:F2}/m");
                     Check("stays in the water", highest < 0.03f, $"highest {highest:F3} m");
-                    if (facing >= 0f) Check("came out facing the target", facing < lab.maneuver.doneWithin, $"{facing:F2}° off as the maneuver ended");
+                    if (coil > 0f) Check("goes on round the coil, never back", onward > 0.1f, $"facing the base way's way on by at least {onward:F2} (cosine)");
+                    if (facing >= 0f) Check(stretch.belly || stretch.back ? "came out lying and pitched as the target" : "came out facing the target", facing < lab.maneuver.doneWithin, $"{facing:F2}° off as the maneuver ended");
                     if (stretch.level)
                     {
                         float y = lab.Path.Present.position.y, depth = lab.Depth;
@@ -158,6 +164,17 @@ namespace OtterLocomotion.EditorTools
             lines.Insert(0, $"# path lab {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}: {checks - failed}/{checks} pass");
             File.WriteAllLines(LogPath, lines);
             Debug.Log($"[PathLab] {checks - failed}/{checks} pass, see Logs/PathLab.txt");
+        }
+
+        // how far the cube is from the target (deg): rolled over, from lying about the way it goes and pitching as the
+        // target does; else the whole way
+        static float Off(PathLab lab, bool rolled)
+        {
+            PathPoint at = lab.Path.Present;
+            if (!rolled) return Quaternion.Angle(at.frame, lab.Target);
+            float roll = Vector3.Angle(at.frame * Vector3.up, PathPoint.Facing(at.Ahead, lab.Supine, at.frame) * Vector3.up);
+            float pitch = Mathf.Abs(Mathf.Asin(Mathf.Clamp(at.Ahead.y, -1f, 1f)) - Mathf.Asin(Mathf.Clamp((lab.Target * Vector3.forward).y, -1f, 1f)));
+            return Mathf.Max(roll, pitch * Mathf.Rad2Deg);
         }
 
         // from above (the heading up the picture), from the left of the heading with the water's surface a line, and at

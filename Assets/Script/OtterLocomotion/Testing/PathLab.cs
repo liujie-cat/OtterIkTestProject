@@ -13,7 +13,7 @@ namespace OtterLocomotion.Testing
     /// the back, Space dives and comes back up, E starts and stops the wave, 1/2/3 swim slow, cruise and sprint, P
     /// holds it where it is (the way ahead still planned), R starts again. Measured as it goes: how far anything
     /// already swum has moved since (nothing, the past being locked), the sharpest bend behind and ahead, and where
-    /// each screw planned afresh takes over from the one before at the cube, how far apart their frames, turns and
+    /// each way planned afresh takes over from the one before at the cube, how far apart their frames, turns and
     /// turns' changes are there.
     /// </summary>
     [DisallowMultipleComponent]
@@ -107,7 +107,7 @@ namespace OtterLocomotion.Testing
         /// <summary>The sharpest the way bends within a body length behind and ahead of the cube (1/m).</summary>
         public float BendBehind { get; private set; }
         public float BendAhead { get; private set; }
-        /// <summary>Where the screw planned afresh takes over from the one before, at the cube: how far the frame it
+        /// <summary>Where the way planned afresh takes over from the one before, at the cube: how far the frame it
         /// starts in is turned from the frame the one before had there (deg), how far apart their turns are there
         /// (rad/m), and how far apart the turns' changes (rad/m²): a corner, a bend starting short, a jolt in the bend.
         /// Only the grid the path keeps its points on, a centimetre apart, should part them at all.</summary>
@@ -192,7 +192,7 @@ namespace OtterLocomotion.Testing
 
             float swum = speedBL * bodyLength * dt;
             path.Advance(swum);
-            PathPoint present = path.Present;
+            PathPoint present = planner.Base(path);
             guided = false;
             if (c.pointer.HasValue)
             {
@@ -214,25 +214,18 @@ namespace OtterLocomotion.Testing
             float half = 0.5f * planner.Screw.Length;
             float pitch = Mathf.Clamp(Mathf.Atan2(rise - half * present.Ahead.y, bodyLength + half), -maxPitch * Mathf.Deg2Rad, maxPitch * Mathf.Deg2Rad);
             target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
-            Screw was = planner.Screw;
+            bool had = planner.Way(path, out Quaternion wasFrame, out Vector3 wasTurn, out Vector3 wasChange);
             planner.settings = maneuver;
-            planner.Plan(path, target, aim, bodyLength, Mathf.Clamp01(speedBL / Mathf.Max(0.01f, cruiseBL)), aheadBL * bodyLength);
-            Screw now = planner.Screw;
-            if (was.Length > 0f)
+            planner.Plan(path, target, aim, bodyLength, aheadBL * bodyLength);
+            if (had)
             {
-                SeamTurn = Quaternion.Angle(was.FrameAt(swum), now.FrameAt(0f));
-                SeamBend = (was.TurnAt(swum) - now.TurnAt(0f)).magnitude;
-                SeamChange = (Onward(was, swum) - Onward(now, 0f)).magnitude;
+                planner.Way(path, out Quaternion nowFrame, out Vector3 nowTurn, out Vector3 nowChange);
+                SeamTurn = Quaternion.Angle(wasFrame, nowFrame);
+                SeamBend = (wasTurn - nowTurn).magnitude;
+                SeamChange = (wasChange - nowChange).magnitude;
             }
             Measure();
             Draw();
-        }
-
-        // how fast a screw's turn changes from a distance along it on (rad/m², in the world)
-        private static Vector3 Onward(Screw screw, float s)
-        {
-            const float H = 1e-4f;
-            return (screw.TurnAt(s + H) - screw.TurnAt(s)) / H;
         }
 
         // the path's point as the wave lifts it, turned up or down as far as the wave's slope
@@ -507,7 +500,9 @@ namespace OtterLocomotion.Testing
         private void OnGUI()
         {
             if (path == null) return;
-            var m = planner.Maneuvering ? $"机动中  边 {planner.Side:+0;-0}  大小 {planner.Size:F2}" + (planner.Loop.On ? $"  打圈 {planner.Loop.length:F2} m，已过 {planner.Loop.at:F2} m" : "") : "—";
+            Coil coil = planner.Coil;
+            var m = planner.Maneuvering ? $"机动中  边 {planner.Side:+0;-0}  大小 {planner.Size:F2}"
+                + (coil.On ? $"  弹簧圈 宽 {2f * coil.radius:F2} m，转了 {coil.round.Now / (2f * Mathf.PI):F2}/{coil.round.total / (2f * Mathf.PI):F0} 圈，翻了 {coil.roll.Now * Mathf.Rad2Deg:F0}/{coil.roll.total * Mathf.Rad2Deg:F0}°，还剩 {coil.end:F2} m" : "") : "—";
             string text =
                 "W 趴着   S 仰着   空格 下潜/上浮   E 海豚波   1/2/3 慢/巡航/冲刺   P 暂停   R 重来   滚轮 缩放\n" +
                 $"{(supine ? "仰泳" : "俯泳")}   {speedBL:F1} 身长/秒   {(diving ? "下潜" : "水面")}   {(waving ? "海豚波" : "")}{(paused ? "   暂停" : "")}\n" +

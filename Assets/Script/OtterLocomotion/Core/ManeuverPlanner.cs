@@ -1,9 +1,10 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace OtterLocomotion
 {
-    /// <summary>How the way ahead is planned: how tightly it may bend, how long its screws run, and the loop a roll
-    /// going straight on curls into.</summary>
+    /// <summary>How the way ahead is planned: how tightly it may bend, how long its screws run, and the coil a roll
+    /// swings round its way in.</summary>
     [System.Serializable]
     public class ManeuverSettings
     {
@@ -14,19 +15,19 @@ namespace OtterLocomotion
         [Tooltip("The shortest and longest a screw runs toward its aim (body lengths).")]
         public float minLengthBL = 0.5f;
         public float maxLengthBL = 4f;
-        [Tooltip("Steering, the way is fitted to its aim afresh once the target has turned this far since (deg) or the screw is all but through; between, it is planned to end where it was. A maneuver's end is put off then as far as what is left of it needs.")]
+        [Tooltip("Steering, the way is fitted to its aim afresh once the target has turned this far since (deg) or the screw is all but through; between, it is planned to end where it was. A big turn's end is put off then as far as what is left of it needs.")]
         public float refitAngle = 10f;
-        [Tooltip("Turning further than this toward the target at once (deg) is a maneuver, as rolling over is.")]
+        [Tooltip("Turning further than this toward the target at once (deg) is a maneuver of its own.")]
         public float bigTurn = 120f;
-        [Tooltip("How deep the loop a roll going straight on curls into under the water is (body lengths), at cruise and faster; slower, as much shallower as slower. A roll that does not curl into one runs at least half round its circle.")]
-        public float loopDiameterBL = 1f;
-        [Tooltip("Rolling over with the screw's axis no further off the way it goes than this (the sine between them), the path curls into a loop rather than rolling over where it is.")]
-        [Range(0f, 1f)] public float loopBelow = 0.5f;
+        [Tooltip("How wide the coil a roll swings round its way in is (body lengths), drawn at random between these as each roll begins.")]
+        public Vector2 coilDiameterBL = new Vector2(0.5f, 1f);
+        [Tooltip("How far along its way a lap of the coil runs (body lengths), by the roll's size.")]
+        public float coilLapBL = 2.5f;
         [Tooltip("Each maneuver's size varied by up to this share either way, drawn once as it starts.")]
         [Range(0f, 0.3f)] public float variance = 0.12f;
-        [Tooltip("How far short of a half turn the side to roll over is still a free choice (deg).")]
+        [Tooltip("How far short of a half turn the side to turn is still a free choice (deg).")]
         public float sideFreedom = 25f;
-        [Tooltip("A maneuver is done when the frame is within this of its target and its loop is through (deg).")]
+        [Tooltip("A big turn is done when the frame is within this of its target (deg).")]
         public float doneWithin = 5f;
     }
 
@@ -36,14 +37,17 @@ namespace OtterLocomotion
     /// aimed at as the turn allows, though no nearer than bends the path tighter than minRadius, nor further than
     /// keeps a turn already under way from turning back; then held where it is along the path until the target has
     /// turned refitAngle since or the screw is all but through, so the way swum is the way that was drawn ahead while
-    /// the target holds still. The end faces the target exactly. Rolling over (the belly the other way up) or turning
-    /// further than bigTurn at once is a maneuver: its side and size (±variance) are drawn once, and it ends where it
-    /// was first planned to, along the path, re-solved toward a target that moves meanwhile and held to its side; put
-    /// off if the target turns refitAngle further, as far as what is left needs. Ending, its end is held still. A roll
-    /// going straight on, which the screw alone does where it is, curls the path into a loop first, head down under
-    /// the water, as deep as the pace allows; through it the screw is solved from wherever the present is in the loop,
-    /// so the way still comes out facing the target. A roll that does not curl runs at least half round the loop's
-    /// circle.
+    /// the target holds still. The end faces the target exactly. Turning further than bigTurn at once is a maneuver:
+    /// its side and size (±variance) are drawn once, and it ends where it was first planned to, along the path,
+    /// re-solved toward a target that moves meanwhile and held to its side; put off if the target turns refitAngle
+    /// further, as far as what is left needs. Rolling over (the belly the other way up) is the coil's (Coil): the path
+    /// swings round its way in a coil of a width and side drawn at random, out toward where the belly turns first and
+    /// round under it, a lap along coilLapBL of it, rolling over about the swung way as it goes round and done
+    /// rolling as the coil ends. The screw is then the base way under it, solved from where it is under the present
+    /// (Base) as the way is steered, lying as the body did when the coil began; so the coil goes wherever the way
+    /// goes, and the way bends no tighter than leaves the coil's whole width room inside the bend, so swung round it
+    /// the path bends no tighter than minRadius even where it whirls fastest outside the bend. Rolling over again
+    /// meanwhile, it rolls on half a turn more the same way, round another lap if less than half of one is left.
     /// </summary>
     public sealed class ManeuverPlanner
     {
@@ -51,77 +55,106 @@ namespace OtterLocomotion
 
         private readonly System.Random chance;
         private Screw screw;
-        private Screw.Loop loop;
+        private Coil coil;
         private Vector3 keepSide;
         private int tieBreak = 1;
-        // planned: a screw to carry on from; posed: told or shown which way up the body lies (supine)
-        private bool planned, posed, supine, fitted;
-        // where along the path (Travelled) the maneuver's loop starts, the screw ends, and the screw was solved from (m)
-        private float loopStart, endAt, solvedAt;
+        // planned: a screw to carry on from; posed: told or shown which way up the body lies (supine); turning: a big
+        // turn under way; and whether the base way lies on its back while a coil is on
+        private bool planned, posed, supine, fitted, turning, baseSupine;
+        // how far the base way has come since it started (m), where along it the screw ends, and how far the path had
+        // come (Travelled) when it was last planned
+        private float along, endAt, plannedAt;
+        // each point of the future last planned: how far along the path from the present then (m), and along the screw
+        private readonly List<float> pathAt = new List<float>(), baseAt = new List<float>();
         // the target the screw's end was last fitted to
         private Quaternion fittedTo;
-        // how deep a loop one metre long curls below the way it sets off along
-        private static float loopDepth;
 
         public ManeuverPlanner(int seed) => chance = new System.Random(seed);
 
-        /// <summary>The screw last planned.</summary>
+        /// <summary>The screw last planned: the base way under the coil while one is on.</summary>
         public Screw Screw => screw;
-        /// <summary>The loop the maneuver curls into, off when none (or through).</summary>
-        public Screw.Loop Loop => loop;
-        /// <summary>From rolling over or a big turn until the frame is within doneWithin of the target.</summary>
-        public bool Maneuvering { get; private set; }
+        /// <summary>The coil the path swings round the screw's way in, where the path's present was last planned; off
+        /// when none (or through).</summary>
+        public Coil Coil => coil;
+        /// <summary>Rolling over round a coil, or a big turn until it is within doneWithin of the target.</summary>
+        public bool Maneuvering => turning || coil.On;
         /// <summary>The maneuver's size, drawn as it started (1 ± variance).</summary>
         public float Size { get; private set; } = 1f;
-        /// <summary>The side drawn for it (±1), which picks the way to roll when nothing else does.</summary>
+        /// <summary>The side drawn for it (±1): the way a roll goes, and the way to turn when nothing else picks it.</summary>
         public int Side => tieBreak;
         /// <summary>Where the screw ends.</summary>
         public Vector3 End { get; private set; }
 
+        /// <summary>The base way under a path's present: where the screw last planned has come to as far as the path
+        /// has gone on since, the coil's swing there taken off the present, lying as the base way does; once the coil
+        /// is through there, rolled over as far as it rolled. The present itself while no coil is on.</summary>
+        public PathPoint Base(SwimPath path)
+        {
+            PathPoint present = path.Present;
+            if (!planned || !coil.On) return present;
+            float b = BaseAlong(path.Travelled - plannedAt);
+            Quaternion frame = screw.FrameAt(b);
+            present.turn = screw.TurnAt(b);
+            present.turnChange = screw.TurnChangeAt(b);
+            present.position -= coil.Off(frame * Vector3.forward, present.turn, b);
+            present.frame = b < coil.end ? frame : coil.Swing(frame, present.turn, b, out _);
+            return present;
+        }
+
+        /// <summary>The way last planned where a path's present is now: its frame, how fast that turns along the way
+        /// (rad/m) and how fast that changes (rad/m²; Coil.Way). False until it is planned.</summary>
+        public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 change)
+        {
+            frame = path.Present.frame;
+            turn = change = Vector3.zero;
+            if (!planned) return false;
+            coil.Way(screw, BaseAlong(path.Travelled - plannedAt), out frame, out turn, out change);
+            return true;
+        }
+
         /// <summary>
         /// Plans the path's future toward a target frame and a point it aims at, filled as far as ahead (m) past the
-        /// screw's end; pace (0..1) is how near cruise the body swims, which sizes a loop, and a roll beginning now
-        /// curls into one only if it may (mayLoop).
+        /// screw's end.
         /// </summary>
-        public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float pace, float ahead, bool mayLoop = true)
+        public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead)
         {
-            PathPoint from = path.Present;
+            float since = planned ? BaseAlong(path.Travelled - plannedAt) : 0f;
+            PathPoint from = Base(path);
+            bool coiled = planned && coil.On;
+            coil = coil.Advanced(since);
+            along += since;
             // carried on from the screw it is swimming, where that has brought it, rather than from the path's points a
             // centimetre apart, so the turn and its change carry on exactly; unless the path has been moved off it since
-            float since = path.Travelled - solvedAt;
-            if (planned && screw.Length > 0f && Quaternion.Angle(screw.FrameAt(since), from.frame) < 0.01f)
+            if (!coiled && planned && screw.Length > 0f && Quaternion.Angle(screw.FrameAt(since), from.frame) < 0.01f)
             {
                 from.turn = screw.TurnAt(since);
                 from.turnChange = screw.TurnChangeAt(since);
             }
             bool up = (target * Vector3.down).y > 0f;
-            bool rolls = posed && up != supine;
+            if (posed && up != supine) BeginRoll(from, bodyLength, up);
             posed = true;
             supine = up;
-            if (rolls || (!Maneuvering && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn))
-                Begin(path, target, bodyLength, pace, rolls, mayLoop);
-            if (loop.On)
-            {
-                loop.at = path.Travelled - loopStart;
-                if (loop.at >= loop.length) loop = default;
-            }
+            // the base way under a coil keeps lying as the body did when the coil began
+            if (coil.On) target = PathPoint.Facing(target * Vector3.forward, baseSupine, target);
+            if (!turning && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn) BeginTurn(from, target, bodyLength);
 
             float entry = settings.entryBL * bodyLength, least = settings.minLengthBL * bodyLength;
-            Vector3 side = Maneuvering ? keepSide : Vector3.zero;
-            Screw probe = Screw.Solve(from, target, least, entry, side, tieBreak, settings.sideFreedom, loop);
-            float bends = Screw.ShortestLength(probe.Angle, probe.Axis, from.Ahead, settings.minRadiusBL * bodyLength), length;
+            Vector3 side = turning ? keepSide : Vector3.zero;
+            Screw probe = Screw.Solve(from, target, least, entry, side, tieBreak, settings.sideFreedom);
+            float bendRadius = settings.minRadiusBL * bodyLength + (coil.On ? 2f * coil.radius : 0f);
+            float bends = Screw.ShortestLength(probe.Angle, probe.Axis, from.Ahead, bendRadius), length;
             bool turned = Quaternion.Angle(fittedTo, target) > settings.refitAngle;
-            if (Maneuvering)
+            if (turning)
             {
                 if (turned)
                 {
-                    endAt = Mathf.Max(endAt, path.Travelled + Size * Mathf.Max(least, bends));
+                    endAt = Mathf.Max(endAt, along + Size * Mathf.Max(least, bends));
                     fittedTo = target;
                 }
-                length = Mathf.Max(endAt - path.Travelled, bends, entry);
+                length = Mathf.Max(endAt - along, bends, entry);
             }
-            else if (fitted && endAt - path.Travelled >= entry && !turned)
-                length = Mathf.Max(endAt - path.Travelled, bends, entry);
+            else if (fitted && endAt - along >= entry && !turned)
+                length = Mathf.Max(endAt - along, bends, entry);
             else
             {
                 float shortest = Mathf.Max(least, bends), longest = Mathf.Max(shortest, settings.maxLengthBL * bodyLength);
@@ -132,23 +165,26 @@ namespace OtterLocomotion
                 // the end lies along a way that hardly changes with the length: a few passes put it nearest the aim
                 for (int pass = 0; pass < 3; pass++)
                 {
-                    Screw s = Screw.Solve(from, target, length, entry, side, tieBreak, settings.sideFreedom, loop);
+                    Screw s = Screw.Solve(from, target, length, entry, side, tieBreak, settings.sideFreedom);
                     Vector3 way = (s.End() - from.position) / s.Length;
                     float far = way.sqrMagnitude;
                     length = far > 1e-6f ? Mathf.Clamp(Vector3.Dot(aim - from.position, way) / far, shortest, longest) : shortest;
                 }
-                endAt = path.Travelled + length;
+                endAt = along + length;
                 fittedTo = target;
                 fitted = true;
             }
-            screw = Screw.Solve(from, target, length, entry, side, tieBreak, settings.sideFreedom, loop);
+            screw = Screw.Solve(from, target, length, entry, side, tieBreak, settings.sideFreedom);
             planned = true;
-            solvedAt = path.Travelled;
             End = screw.End();
-            path.Plan(screw, screw.Length + ahead);
-            if (!Maneuvering) return;
+            path.Plan(screw, screw.Length + ahead, coil, baseAt);
+            pathAt.Clear();
+            var future = path.Future;
+            for (int i = 0; i < future.Count; i++) pathAt.Add(future[i].s);
+            plannedAt = path.Travelled;
+            if (!turning) return;
             keepSide = screw.SignedAxis;
-            if (!loop.On && Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) Maneuvering = false;
+            if (Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) turning = false;
         }
 
         /// <summary>Lets the path go, to be moved some other way until it is planned again, which then starts afresh
@@ -156,51 +192,63 @@ namespace OtterLocomotion
         /// the other way up is rolling over.</summary>
         public void Release(bool supine)
         {
-            planned = fitted = false;
-            Maneuvering = false;
-            loop = default;
+            planned = fitted = turning = false;
+            coil = default;
             posed = true;
             this.supine = supine;
         }
 
-        private void Begin(SwimPath path, Quaternion target, float bodyLength, float pace, bool rolls, bool mayLoop)
+        // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random, rolling half
+        // a turn the way drawn; or, a coil already under way, half a turn more the way it rolls, round a lap more if
+        // less than half of one is left
+        private void BeginRoll(PathPoint from, float bodyLength, bool up)
         {
-            PathPoint from = path.Present;
-            Maneuvering = true;
+            if (coil.On)
+            {
+                if (coil.round.left < Mathf.PI) coil = coil.Lengthened(Size * settings.coilLapBL * bodyLength);
+                coil = coil.RolledOn(Mathf.Sign(coil.roll.total) * Mathf.PI);
+                return;
+            }
+            tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
+            Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
+            float wide = Mathf.Lerp(settings.coilDiameterBL.x, settings.coilDiameterBL.y, (float)chance.NextDouble());
+            baseSupine = !up;
+            coil = Coil.Lap(0.5f * wide * bodyLength, CoilSide(from), Size * settings.coilLapBL * bodyLength, tieBreak * Mathf.PI);
+        }
+
+        // a turn further than bigTurn: its side and size drawn, ending as far on as it needs to bend no tighter than
+        // minRadius
+        private void BeginTurn(PathPoint from, Quaternion target, float bodyLength)
+        {
+            turning = true;
             keepSide = Vector3.zero;
             tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
-            loop = default;
-            loopStart = path.Travelled;
             float least = settings.minLengthBL * bodyLength;
             Screw alone = Screw.Solve(from, target, least, settings.entryBL * bodyLength, Vector3.zero, tieBreak, settings.sideFreedom);
-            float length = Size * Mathf.Max(least, Screw.ShortestLength(alone.Angle, alone.Axis, from.Ahead, settings.minRadiusBL * bodyLength));
-            Vector3 across = Vector3.Cross(from.Ahead, Vector3.down);
-            float deep = settings.loopDiameterBL * bodyLength * Size * Mathf.Clamp(pace, 0.2f, 1f);
-            if (rolls && mayLoop && Vector3.Cross(alone.Axis, from.Ahead).magnitude <= settings.loopBelow && across.sqrMagnitude > 1e-4f)
-            {
-                loop = new Screw.Loop { axis = across.normalized, turns = 1f, length = deep / LoopDepth() };
-                length = Mathf.Max(length, loop.length);
-            }
-            else if (rolls) length = Mathf.Max(length, 0.5f * Mathf.PI * deep);
-            endAt = path.Travelled + length;
+            endAt = along + Size * Mathf.Max(least, Screw.ShortestLength(alone.Angle, alone.Axis, from.Ahead, settings.minRadiusBL * bodyLength));
             fittedTo = target;
             fitted = true;
         }
 
-        // a loop one metre long, setting off level: as far down as it curls
-        private static float LoopDepth()
+        // the side the coil swings out to first (+1 the way's right): where the belly turns to as the body rolls the
+        // way drawn (about the way it faces, tieBreak +1), else as the tie is broken
+        private int CoilSide(PathPoint from)
         {
-            if (loopDepth > 0f) return loopDepth;
-            const int Steps = 2000;
-            var unit = new Screw.Loop { axis = Vector3.right, turns = 1f, length = 1f };
-            float y = 0f, lowest = 0f;
-            for (int k = 0; k < Steps; k++)
-            {
-                y -= Mathf.Sin(unit.Angle((k + 0.5f) / Steps)) / Steps;
-                lowest = Mathf.Min(lowest, y);
-            }
-            return loopDepth = -lowest;
+            Vector3 ahead = from.Ahead, right = Vector3.Cross(Vector3.ProjectOnPlane(Vector3.up, ahead), ahead);
+            float toward = tieBreak * Vector3.Dot(from.frame * Vector3.right, right);
+            return Mathf.Abs(toward) > 1e-3f ? (toward > 0f ? 1 : -1) : tieBreak;
+        }
+
+        // how far along the screw last planned the path's present is, gone on a distance along the path since (m)
+        private float BaseAlong(float d)
+        {
+            if (d <= 0f || pathAt.Count == 0) return Mathf.Max(0f, d);
+            int hi = 0;
+            while (hi < pathAt.Count && pathAt[hi] < d) hi++;
+            if (hi == pathAt.Count) return baseAt[hi - 1] + d - pathAt[hi - 1];
+            float s0 = hi == 0 ? 0f : pathAt[hi - 1], b0 = hi == 0 ? 0f : baseAt[hi - 1];
+            return Mathf.Lerp(b0, baseAt[hi], (d - s0) / Mathf.Max(1e-9f, pathAt[hi] - s0));
         }
     }
 }
