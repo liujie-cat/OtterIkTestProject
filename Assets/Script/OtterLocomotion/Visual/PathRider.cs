@@ -25,8 +25,8 @@ namespace OtterLocomotion
     /// the belly swimming at the surface is a maneuver (ManeuverPlanner): the way ahead is planned afresh every physics
     /// step toward the posture asked for and where the body is headed (GearMachine.BodyHeading), pitched back to the
     /// height the chest floated at, the way swinging round it in a coil under the water as the body rolls over
-    /// (ManeuverPlanner), a bulge kept below where the chest floated and clear of the floor; the chest goes along it at the gear's speed, at least the gears' maneuver speed, bursting on up to
-    /// coilSpeedBL round the coil, the body held to it every way and round its bends and facing the way it goes, coming to lie along it over lieInBL
+    /// (ManeuverPlanner), a bulge kept below where the chest floated and clear of the floor; the base way under the coil goes on at the gear's speed, at least the gears' maneuver speed, the chest
+    /// round the coil as much faster as its way is longer, the body held to it every way and round its bends and facing the way it goes, coming to lie along it over lieInBL
     /// swum and letting go over the last letGoDeg of its roll and pitch (and of the heading, through a big turn or
     /// carrying on round it once the coil is through with more than letGoDeg of it to come), the other providers giving way until the hips
     /// have swum through; the way it is still to turn toward the heading then is the swim's own, from the height the
@@ -75,8 +75,6 @@ namespace OtterLocomotion
         public float maneuverPitch = 45f;
         [Tooltip("How far the chest swims on after a maneuver (body lengths) while its way eases from the height the maneuver left it at onto the track's.")]
         public float settleBL = 1f;
-        [Tooltip("How fast the chest swims round a roll's coil at most (body lengths/s), where it goes round fastest, eased up to from the maneuver's pace and back as the coil goes round faster and slower.")]
-        public float coilSpeedBL = 2.5f;
         [Tooltip("How fast the body turns at most to face its way through a maneuver (deg/s): where the way's heading comes back the other way over the top.")]
         public float maneuverYawRate = 720f;
         [Header("Rolling over where it is")]
@@ -165,8 +163,9 @@ namespace OtterLocomotion
         /// world); zero off one.</summary>
         public Vector3 Bend => Coiling > 0f ? Vector3.Cross(path.Present.turn, path.Present.Ahead) * (Pace * Mathf.Rad2Deg) : Vector3.zero;
 
-        // how fast the chest goes along a maneuver's way (m/s): from its pace onto coilSpeedBL as the coil goes round
-        private float Pace => Mathf.Lerp(maneuverPace, Mathf.Max(maneuverPace, coilSpeedBL * BodyLength), planner.Coil.Pace);
+        // how fast the chest goes along a maneuver's way (m/s): round the coil as much faster than its pace as the way
+        // there is longer than the base way under it, so the base way goes on at its pace
+        private float Pace => maneuverPace * planner.Stretch(path);
 
         /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
         /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
@@ -521,7 +520,8 @@ namespace OtterLocomotion
 
         // a physics step through the maneuver: the body held to where the way has the chest now, going along it and
         // round its bends at a pace from the speed it came in at onto the gear's (at least the gears' maneuver speed),
-        // there within a second from rest, and on up to coilSpeedBL as the coil goes round; then the chest on along the
+        // there within a second from rest, the chest round the coil as much faster as its way is longer than the base
+        // way under it (ManeuverPlanner.Stretch); then the chest on along the
         // way as far as that takes it in the step, and the way planned afresh from there toward the posture asked for
         // and where the body is headed, pitched back to the height the chest floated at (sent under, to the depth the
         // dive levels off at) from the base way under the coil. The body comes to lie along it over lieInBL swum, all of

@@ -96,12 +96,8 @@ namespace OtterLocomotion
         /// <summary>How far round it goes (rad, whole laps), and how far the frame rolls over about the way from the
         /// base way's (rad, the positive way about it).</summary>
         public Phase round, roll;
-        // how fast a lap begun from still goes round at most (rad/m)
-        private float peak;
 
         public bool On => radius > 0f && end > 1e-4f;
-        /// <summary>How fast it goes round now against the fastest a lap begun from still goes (0..1).</summary>
-        public float Pace => peak > 0f ? Mathf.Clamp01(round.rate / peak) : 0f;
 
         /// <summary>A lap from still, ending a length on along the base way (m), rolling over as far as roll (rad).</summary>
         public static Coil Lap(float radius, float side, float length, float roll = 0f)
@@ -109,7 +105,7 @@ namespace OtterLocomotion
             length = Mathf.Max(1e-3f, length);
             return new Coil
             {
-                radius = radius, side = side, end = length, peak = 2f * Mathf.PI * 2.1875f / length,
+                radius = radius, side = side, end = length,
                 round = new Phase { total = 2f * Mathf.PI, left = 2f * Mathf.PI }, roll = new Phase { total = roll, left = roll },
             };
         }
@@ -125,11 +121,7 @@ namespace OtterLocomotion
             c.facing = facing;
             c.sweep = sweep;
             c.peakAt = Mathf.Clamp(peakAt, 0.3f, 0.7f);
-            while (c.end < 3f * length && Sharpest(c) > sharpest)
-            {
-                c.end *= 1.05f;
-                c.peak = 2f * Mathf.PI * 2.1875f / c.end;
-            }
+            while (c.end < 3f * length && Sharpest(c) > sharpest) c.end *= 1.05f;
             return c;
         }
 

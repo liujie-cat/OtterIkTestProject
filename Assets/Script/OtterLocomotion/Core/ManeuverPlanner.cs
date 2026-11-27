@@ -117,6 +117,16 @@ namespace OtterLocomotion
             return present;
         }
 
+        /// <summary>How much further the way swung round the coil goes than the base way under it where a path's
+        /// present is (m per m); 1 while no coil is on.</summary>
+        public float Stretch(SwimPath path)
+        {
+            if (!planned || !coil.On) return 1f;
+            float b = BaseAlong(path.Travelled - plannedAt);
+            coil.Swing(screw.FrameAt(b), screw.TurnAt(b), b, out float stretch);
+            return stretch;
+        }
+
         /// <summary>The way last planned where a path's present is now: its frame, how fast that turns along the way
         /// (rad/m) and how fast that changes (rad/m²; Coil.Way). False until it is planned.</summary>
         public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 change)
