@@ -36,6 +36,8 @@ namespace OtterLocomotion
         public float maxWebSpeed = 4f;
         [Tooltip("Longest stretch of a frame a web's push is taken over at once (s). A frame's push is taken once the next one shows where the web went on to: through the frame its speed runs a curve through its mean speeds over that frame and the one either side, and its face turns a curve through its faces at the frames' ends, so a stroke that squares the web or whips it back within a frame or two pushes as hard at any frame rate and wherever it falls among the frames. The push goes by the square of the speed; taken at the frame's mean speed alone a quick stroke would push the less the fewer frames it spans, and its speed run on from the frames before it misses it turning.")]
         public float sampleTime = 0.0025f;
+        [Tooltip("Shortest stretch of time the webs' motion is read over (s): shorter frames are taken together with the ones after them, so a pose that jumps within a frame (a foot flicked over, the body laid along a new way) moves the web through the water no faster than at about 80 frames a second, however fast the display draws.")]
+        public float shortestFrame = 0.012f;
         [Tooltip("Count the body's swing about its centre in a turn as web motion through the water. OtterControls " +
                  "turns the body rigidly, sweeping the hind feet sideways far faster than a real otter's, whose hindquarters " +
                  "follow its path through the bend; a web slanted to that sweep is pushed back and the otter stalls in every " +
@@ -77,7 +79,7 @@ namespace OtterLocomotion
         private Vector3 impulse;
         private bool started;
         private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
-        private float previousRaised, lead;
+        private float previousRaised, lead, unread;
         private Quaternion previousHips;
 
         /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
@@ -171,8 +173,14 @@ namespace OtterLocomotion
         // after the limb IK and the flippers' turn (AfterLimbIK, 370)
         private void LateUpdate()
         {
-            float dt = Time.deltaTime;
+            float dt = Time.deltaTime + unread;
             if (body == null || dt <= 0f) return;
+            if (dt < shortestFrame)
+            {
+                unread = dt;
+                return;
+            }
+            unread = 0f;
             Vector3 heading = Vector3.ProjectOnPlane(body.rotation * Vector3.forward, Vector3.up).normalized;
             var root = body.transform;
             Vector3 pivot = root.position, facing = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
