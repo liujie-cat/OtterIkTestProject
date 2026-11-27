@@ -957,7 +957,8 @@ namespace OtterLocomotion
         private Quaternion Feathered(in Limb l)
         {
             KickAxes(l, out _, out _, out var outward, out _);
-            Vector3 sweep = l.sweep.normalized;
+            // the sweep is as long as the paddle is taken up: fading in and out, shorter than normalized keeps (1e-5)
+            Vector3 sweep = l.sweep / l.sweep.magnitude;
             Vector3 along = Vector3.ProjectOnPlane(l.paw.position - l.ik.root.bone.position, sweep);
             Vector3 inward = Vector3.ProjectOnPlane(-outward, sweep);
             if (along.sqrMagnitude < 1e-10f || inward.sqrMagnitude < 1e-10f) return l.paw.rotation;
