@@ -51,9 +51,9 @@ namespace OtterLocomotion
     /// re-solved toward a target that moves meanwhile and held to its side; put off if the target turns refitAngle
     /// further, as far as what is left needs, and drawn in to what is left needs once a coil is through, which it
     /// needed room inside the bend for. Rolling over (the belly the other way up) is the coil's (Coil): the path
-    /// swings round its way in a coil of a width and side drawn at random, out toward where the belly turns first and
-    /// round under it, a lap along coilLapBL of it, rolling over about the swung way as it goes round and done
-    /// rolling as the coil ends. The screw is then the base way under it, solved from where it is under the present
+    /// swings round its way in a coil of a width and side drawn at random, out toward where the body's top turns
+    /// first (so it falls over into its swing, on its back or its belly alike) and round under it, a lap along
+    /// coilLapBL of it, rolling over about the swung way as it goes round and done rolling as the coil ends. The screw is then the base way under it, solved from where it is under the present
     /// (Base) as the way is steered, lying as the body did when the coil began; so the coil goes wherever the way
     /// goes, and the way bends no tighter than leaves the coil's whole width room inside the bend, so swung round it
     /// the path bends no tighter than minRadius even where it whirls fastest outside the bend. Rolling over again
@@ -246,7 +246,9 @@ namespace OtterLocomotion
             float length = Size * settings.coilLapBL * bodyLength;
             if (settings.coilShape != CoilShape.Bulge)
             {
-                coil = Coil.Lap(0.5f * wide * bodyLength, CoilSide(from), length, tieBreak * Mathf.PI);
+                // out toward where the body's top turns first, so it falls over into its swing: rolling the positive way
+                // about the way (tieBreak +1) turns it to the left
+                coil = Coil.Lap(0.5f * wide * bodyLength, -tieBreak, length, tieBreak * Mathf.PI);
                 return;
             }
             float sweep = Mathf.Lerp(settings.coilSweepDeg.x, settings.coilSweepDeg.y, (float)chance.NextDouble()) * Mathf.Deg2Rad;
@@ -304,15 +306,6 @@ namespace OtterLocomotion
             endAt = along + Size * Mathf.Max(least, Screw.ShortestLength(alone.Angle, alone.Axis, from.Ahead, settings.minRadiusBL * bodyLength));
             fittedTo = target;
             fitted = true;
-        }
-
-        // the side the coil swings out to first (+1 the way's right): where the belly turns to as the body rolls the
-        // way drawn (about the way it faces, tieBreak +1), else as the tie is broken
-        private int CoilSide(PathPoint from)
-        {
-            Vector3 ahead = from.Ahead, right = Vector3.Cross(Vector3.ProjectOnPlane(Vector3.up, ahead), ahead);
-            float toward = tieBreak * Vector3.Dot(from.frame * Vector3.right, right);
-            return Mathf.Abs(toward) > 1e-3f ? (toward > 0f ? 1 : -1) : tieBreak;
         }
 
         // how far along the screw last planned the path's present is, gone on a distance along the path since (m)
