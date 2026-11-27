@@ -10,6 +10,8 @@ namespace OtterLocomotion.EditorTools
     /// records, writes Logs/Locomotion_&lt;label&gt;_summary.txt + CSV and pictures at set moments (LocomotionSnapshots),
     /// then leaves Play. The otter gets fresh locomotion
     /// components for the run (code defaults, replacing the scene's for this Play only), so runs compare.
+    /// It plays at the frame rate picked under Playback Frame Rate (60 fps unless picked otherwise in this editor
+    /// session): in a browser it draws as fast as the display does.
     /// The scene is never modified.
     /// </summary>
     [InitializeOnLoad]
@@ -18,6 +20,8 @@ namespace OtterLocomotion.EditorTools
         const string StateKey = "OtterLocomotion.Playback.State";   // 1 = entering Play, 2 = running
         const string LabelKey = "OtterLocomotion.Playback.Label";
         const string ScriptKey = "OtterLocomotion.Playback.Script";
+        const string FrameRateKey = "OtterLocomotion.Playback.FrameRate";
+        const string FrameRateMenu = "Tools/Otter Locomotion/Playback Frame Rate/";
         const double TimeoutSeconds = 180.0;
 
         static OtterInputPlayback playback;
@@ -66,6 +70,32 @@ namespace OtterLocomotion.EditorTools
         [MenuItem("Tools/Otter Locomotion/Run Flip Spam Playback", true)]
         static bool CanRun() => !EditorApplication.isPlayingOrWillChangePlaymode;
 
+        static int FrameRate => SessionState.GetInt(FrameRateKey, 60);
+
+        [MenuItem(FrameRateMenu + "30 fps")]
+        static void At30() => SessionState.SetInt(FrameRateKey, 30);
+
+        [MenuItem(FrameRateMenu + "60 fps")]
+        static void At60() => SessionState.SetInt(FrameRateKey, 60);
+
+        [MenuItem(FrameRateMenu + "144 fps")]
+        static void At144() => SessionState.SetInt(FrameRateKey, 144);
+
+        [MenuItem(FrameRateMenu + "30 fps", true)]
+        static bool Show30() => Show(30);
+
+        [MenuItem(FrameRateMenu + "60 fps", true)]
+        static bool Show60() => Show(60);
+
+        [MenuItem(FrameRateMenu + "144 fps", true)]
+        static bool Show144() => Show(144);
+
+        static bool Show(int fps)
+        {
+            Menu.SetChecked($"{FrameRateMenu}{fps} fps", FrameRate == fps);
+            return CanRun();
+        }
+
         public static void Run(string label, string script)
         {
             SessionState.SetString(LabelKey, label);
@@ -108,6 +138,7 @@ namespace OtterLocomotion.EditorTools
             var host = new GameObject("LocomotionPlayback (runtime)");
             playback = host.AddComponent<OtterInputPlayback>();
             playback.controls = controls;
+            playback.captureFramerate = FrameRate;
             playback.segments = OtterInputPlayback.Script(SessionState.GetString(ScriptKey, "baseline"));
             telemetry = host.AddComponent<LocomotionTelemetry>();
             telemetry.playback = playback;
