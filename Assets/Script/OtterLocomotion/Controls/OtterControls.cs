@@ -13,7 +13,8 @@ namespace OtterLocomotion
     /// pointer outside the ring round the otter is its guide point, which the head looks at and the body turns after;
     /// its buttons are left to other things. The dive key sends it under along its way through the depth (DivePath),
     /// deeper while held, and a tap under water brings it back up; both feet kick as the duck dive's hips go over.
-    /// Turns the body toward the heading at the brain's yaw rate target and brakes it while the back key is held.
+    /// Turns the body toward the heading at the brain's yaw rate target (through a maneuver PathRider turns it to face
+    /// its way instead, as far as it lies along it) and brakes it while the back key is held.
     /// </summary>
     [DefaultExecutionOrder(200)]
     [DisallowMultipleComponent]
