@@ -25,7 +25,7 @@ namespace OtterLocomotion
     /// the belly swimming at the surface is a maneuver (ManeuverPlanner): the way ahead is planned afresh every physics
     /// step toward the posture asked for and where the body is headed (GearMachine.BodyHeading), pitched back to the
     /// height the chest floated at, the way swinging round it in a coil under the water as the body rolls over
-    /// (ManeuverPlanner); the chest goes along it at the gear's speed, at least the gears' maneuver speed, bursting on up to
+    /// (ManeuverPlanner), a bulge kept below where the chest floated and clear of the floor; the chest goes along it at the gear's speed, at least the gears' maneuver speed, bursting on up to
     /// coilSpeedBL round the coil, the body held to it every way and round its bends, coming to lie along it over lieInBL
     /// swum and letting go over the last letGoDeg of its roll and pitch, the other providers giving way until the hips
     /// have swum through; the way it is still to turn toward the heading then is the swim's own, from the height the
@@ -130,11 +130,11 @@ namespace OtterLocomotion
         // how far the body lies along the roll's way now, and how far it is twisted from the chest to the hips (deg)
         private float rollLying, twist;
         private System.Random chance;
-        // the way planned through a maneuver; whether the chest is on it, and whether the other providers still give way
-        // until the hips have swum through it; where along the path (Travelled) it started, the height above the water
+        // the way planned through a maneuver; whether the chest is on it, whether the other providers still give way
+        // until the hips have swum through it, and whether it has swung round a coil; where along the path (Travelled) it started, the height above the water
         // the chest floated at then (m), and how far the body lies along it (0..1); the frame it is planned toward
         private ManeuverPlanner planner;
-        private bool maneuvering, trailing;
+        private bool maneuvering, trailing, coiled;
         private float maneuverFrom, floatHeight, lying, maneuverPace;
         private Quaternion target = Quaternion.identity;
         private float restFlexibility, restDamping;
@@ -149,6 +149,13 @@ namespace OtterLocomotion
 
         /// <summary>Swimming a maneuver along the way planned for it (ManeuverPlanner).</summary>
         public bool Maneuvering => maneuvering;
+
+        /// <summary>How far the body lies along a maneuver's way that swings round a roll's coil (0..1): coming to lie
+        /// along it as the maneuver begins and letting go as it ends.</summary>
+        public float Coiling => maneuvering && coiled ? lying : 0f;
+
+        /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
+        public Vector3 WayAhead(float distance) => path.Sample(distance).position;
 
         /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
         /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
@@ -491,6 +498,7 @@ namespace OtterLocomotion
             rolling = false;
             if (maneuvering) return;
             maneuvering = true;
+            coiled = false;
             lying = 0f;
             path.Shift(chest - path.Present.position);
             maneuverFrom = path.Travelled;
@@ -542,7 +550,10 @@ namespace OtterLocomotion
             lying = into * left;
             path.Weigh(lying);
             planner.settings = maneuver;
-            planner.Plan(path, target, aim, BodyLength, BodyLength);
+            float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
+            float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
+            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor);
+            coiled |= planner.Coil.On;
             if (!planner.Maneuvering || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
         }
 

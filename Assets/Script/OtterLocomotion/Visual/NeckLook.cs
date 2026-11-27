@@ -9,7 +9,9 @@ namespace OtterLocomotion
     /// neck bends in an arc. On its front it looks where it goes, as far as the neck reaches. On its back it lifts its
     /// head and curls the neck over toward its chest, looking down at its belly, and turns only a little toward the
     /// heading, keeping it in the corner of its eye. How far the chest has rolled over decides between the two, so the
-    /// curl comes and goes with the roll. Stood up in the water (Periscope) it looks as from the chest lying level, so
+    /// curl comes and goes with the roll. Round a roll's coil it looks ahead along the way the body swims (PathRider),
+    /// up and down too, rather than where it is headed, uncurled however far over it is, so it goes with the coil
+    /// rather than against it. Stood up in the water (Periscope) it looks as from the chest lying level, so
     /// the head looks out level over the water, most of the bend forward off the upright chest at the head's own joint
     /// with the neck standing up under it, and it is not taken for on its back. In the dolphin wave the head rides the
     /// track the body swims along (PathRider) instead of holding level: the neck pitches to carry the head joint
@@ -43,7 +45,7 @@ namespace OtterLocomotion
         [Range(0f, 1f)] public float glance = 0.35f;
 
         [Header("In the dolphin wave")]
-        [Tooltip("Found on this object when empty. Without it, or without a Water, the head only looks where it goes.")]
+        [Tooltip("Found on this object when empty. Without it, or without a Water, the head only looks where it goes in the wave; without it, round a roll's coil too.")]
         public PathRider track;
         [Tooltip("How far above the track the head joint and the nose ride (m): the track runs along the spine, and the head sits higher on the neck.")]
         public float rideHeight = 0.02f;
@@ -51,13 +53,18 @@ namespace OtterLocomotion
         public float maxBob = 40f;
         public float maxTilt = 30f;
 
+        [Header("Round a roll's coil")]
+        [Tooltip("How far ahead of the chest along the way the body swims (track) the head looks while that way swings round a roll's coil (m), the neck uncurled however far over the chest is.")]
+        public float wayReach = 0.3f;
+
         [Header("Standing up in the water")]
         [Tooltip("Found on this object when empty. Without it the head looks from the chest as it stands.")]
         public Periscope periscope;
         [Tooltip("Share of the bend forward off the upright chest that the neck takes; the head takes the rest at its joint, so the neck stands up under it.")]
         [Range(0f, 1f)] public float neckRaise = 0.3f;
 
-        /// <summary>Where the neck is told to look (world): ahead along the heading, or at the pointer while guided.</summary>
+        /// <summary>Where the neck is told to look (world): ahead along the heading, or at the pointer while guided;
+        /// round a roll's coil, ahead along the way the body swims.</summary>
         public Vector3 LookPoint { get; private set; }
         /// <summary>How far over on its back the chest is (0 on the front .. 1 on the back), which sets the curl.</summary>
         public float OnBack { get; private set; }
@@ -138,6 +145,13 @@ namespace OtterLocomotion
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
             Vector3 toward = Vector3.ProjectOnPlane(LookPoint - neck, Vector3.up);
             if (toward.sqrMagnitude < 1e-4f) toward = heading;
+            float coiling = track != null && track.isActiveAndEnabled ? track.Coiling : 0f;
+            if (coiling > 0f)
+            {
+                Vector3 way = track.WayAhead(wayReach) - neck;
+                if (way.sqrMagnitude > 1e-6f) toward = Vector3.Slerp(toward.normalized, way.normalized, coiling);
+                LookPoint = Vector3.Lerp(LookPoint, neck + way, coiling);
+            }
             // the chest bone: +Y along the spine toward the head, +Z ventral, +X to the right on the front; stood up, as
             // it would lie level
             Quaternion level = periscope != null && periscope.isActiveAndEnabled ? Quaternion.AngleAxis(periscope.Raised, transform.right) * chest.rotation : chest.rotation;
@@ -148,7 +162,7 @@ namespace OtterLocomotion
             OnBack = Mathf.SmoothStep(0f, 1f, 0.5f + 0.5f * Vector3.Dot(level * Vector3.forward, Vector3.up));
             Vector3 front = Direction(Mathf.Clamp(side, -maxSide, maxSide), Mathf.Clamp(dip, -maxUp, maxDown), sideFirst: true);
             Vector3 back = Direction(Mathf.Clamp(glance * side, -maxSide, maxSide), bellyCurl, sideFirst: false);
-            look = Vector3.Slerp(look, Vector3.Slerp(front, back, OnBack), 1f - Mathf.Exp(-followSpeed * dt));
+            look = Vector3.Slerp(look, Vector3.Slerp(front, back, OnBack * (1f - coiling)), 1f - Mathf.Exp(-followSpeed * dt));
 
             raise = Quaternion.Inverse(chest.rotation) * level;
             Quaternion full = raise * Quaternion.FromToRotation(Vector3.up, look), head = full;
