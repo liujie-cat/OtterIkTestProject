@@ -183,6 +183,7 @@ namespace OtterLocomotion
             // down and across its heading, as far as it is held
             float diving = controls != null && controls.isActiveAndEnabled ? controls.DivePath.Weight : 0f;
             float lying = track != null && track.isActiveAndEnabled ? track.Held : 0f;
+            float trailing = track != null && track.isActiveAndEnabled ? track.HipsOnManeuver : 0f, hipsLying = Mathf.Max(lying, trailing);
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
@@ -191,20 +192,21 @@ namespace OtterLocomotion
             Quaternion stand = Quaternion.AngleAxis(previousRaised - raised, root.right);
             Vector3 hang = chest != null ? chest.position : pivot;
             // rolling over, the hips turn round the body's length, carrying the legs round with them, and as far as the
-            // body is held to the path, every way it turns them and wherever it takes them off the body's middle: none
-            // of it a stroke; nor, as far as the body is on its way through the depth, the way's bends taking the hips
-            // round after the chest, over the crest, down the plunge and up the rise, pitching them with its slope
-            // where they are and drawing them in, up and down off the chest, which would whip the webs through the
-            // water the faster the faster the body swims on: the strokes, the wave and the turns are still their own
+            // body is held to the path or the hips still swim a maneuver's way after it (PathRider.HipsOnManeuver),
+            // every way it turns them and wherever it takes them off the body's middle: none of it a stroke; nor, as far
+            // as the body is on its way through the depth and the hips are past any maneuver's way, the way's bends
+            // taking the hips round after the chest, over the crest, down the plunge and up the rise, pitching them with
+            // its slope where they are and drawing them in, up and down off the chest, which would whip the webs through
+            // the water the faster the faster the body swims on: the strokes, the wave and the turns are still their own
             var dive = controls != null && controls.isActiveAndEnabled ? controls.DivePath : null;
             float alongHips = dive != null && hips != null && chest != null ? Vector3.Dot(hips.position - chest.position, heading) : 0f;
             Vector3 wayOff = dive != null ? alongHips * heading + Vector3.up * (dive.Height(alongHips) - dive.Height(0f)) : Vector3.zero;
             Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips)).normalized : heading;
             Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero;
-            Vector3 carried = Vector3.Lerp(diving * (wayOff - swing * previousWayOff), hipsOff - swing * previousHipsOff, lying);
-            Quaternion bent = previousHipsWay == Vector3.zero ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), diving);
+            Vector3 carried = Vector3.Lerp(diving * (wayOff - swing * previousWayOff), hipsOff - swing * previousHipsOff, hipsLying);
+            Quaternion bent = previousHipsWay == Vector3.zero ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), diving * (1f - trailing));
             Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
-            Quaternion roll = bent * Quaternion.Slerp(Twist(turned, heading), turned, lying);
+            Quaternion roll = bent * Quaternion.Slerp(Twist(turned, heading), turned, hipsLying);
             Vector3 rollAbout = hips != null ? hips.position : pivot;
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave));

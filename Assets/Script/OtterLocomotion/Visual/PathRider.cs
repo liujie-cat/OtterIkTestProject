@@ -135,11 +135,11 @@ namespace OtterLocomotion
         private System.Random chance;
         // the way planned through a maneuver; whether the chest is on it, whether the other providers still give way
         // until the hips have swum through it, and whether it has swung round a coil; where along the path (Travelled)
-        // it started, the height above the water the chest floated at then (m), and how far the body lies along it
-        // (0..1); the frame it is planned toward
+        // it started and the last one ended, the height above the water the chest floated at then (m), and how far the
+        // body lies along it (0..1); the frame it is planned toward
         private ManeuverPlanner planner;
         private bool maneuvering, trailing, coiled;
-        private float maneuverFrom, floatHeight, lying, maneuverPace;
+        private float maneuverFrom, maneuverEnded = float.NegativeInfinity, floatHeight, lying, maneuverPace;
         private Quaternion target = Quaternion.identity;
         // whether the heading is still being handed back to the brain's turning, and how fast the body was left
         // turning the step before (rad/s)
@@ -176,6 +176,11 @@ namespace OtterLocomotion
         /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
         /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
         public float Held => maneuvering ? 1f : rollLying;
+
+        /// <summary>How far the hips still swim along a maneuver's way (0..1): all of it through the maneuver, and after
+        /// it until they have swum on past where it ended, letting go over lieInBL further.</summary>
+        public float HipsOnManeuver => maneuvering ? 1f : path == null || laidAt.Length == 0 ? 0f
+            : 1f - Mathf.SmoothStep(0f, 1f, (path.Travelled + laidAt[0] - maneuverEnded) / Mathf.Max(1e-3f, lieInBL * BodyLength));
 
         /// <summary>The track's length from crest to crest (m).</summary>
         public float Stride => brain.rhythmSettings.dolphinStrideBL * BodyLength;
@@ -424,6 +429,7 @@ namespace OtterLocomotion
             {
                 recording = true;
                 rolling = false;
+                maneuverEnded = float.NegativeInfinity;
                 rolledTo = brain.Posture.Current;
                 rolledOver = rolledTo == Posture.Supine ? -180f * brain.Posture.RollSide : 0f;
                 going = Heading;
@@ -611,6 +617,7 @@ namespace OtterLocomotion
         {
             maneuvering = false;
             handingOver = true;
+            maneuverEnded = path.Travelled;
             lying = 0f;
             PathPoint present = path.Present;
             rolledOver = WorldRoll(present);
