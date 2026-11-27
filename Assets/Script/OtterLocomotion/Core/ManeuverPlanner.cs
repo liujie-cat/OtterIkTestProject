@@ -49,7 +49,8 @@ namespace OtterLocomotion
     /// the target holds still. The end faces the target exactly. Turning further than bigTurn at once is a maneuver:
     /// its side and size (±variance) are drawn once, and it ends where it was first planned to, along the path,
     /// re-solved toward a target that moves meanwhile and held to its side; put off if the target turns refitAngle
-    /// further, as far as what is left needs. Rolling over (the belly the other way up) is the coil's (Coil): the path
+    /// further, as far as what is left needs, and drawn in to what is left needs once a coil is through, which it
+    /// needed room inside the bend for. Rolling over (the belly the other way up) is the coil's (Coil): the path
     /// swings round its way in a coil of a width and side drawn at random, out toward where the belly turns first and
     /// round under it, a lap along coilLapBL of it, rolling over about the swung way as it goes round and done
     /// rolling as the coil ends. The screw is then the base way under it, solved from where it is under the present
@@ -164,6 +165,7 @@ namespace OtterLocomotion
             bool turned = Quaternion.Angle(fittedTo, target) > settings.refitAngle;
             if (turning)
             {
+                if (coiled && !coil.On) endAt = Mathf.Min(endAt, along + Size * Mathf.Max(least, bends));
                 if (turned)
                 {
                     endAt = Mathf.Max(endAt, along + Size * Mathf.Max(least, bends));
