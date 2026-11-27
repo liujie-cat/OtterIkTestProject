@@ -189,7 +189,8 @@ namespace OtterLocomotion.Testing
         /// <summary>
         /// Diving: a duck dive from cruising, on under water on the belly, the dive key held deeper and let go at that
         /// depth, a turn and the sprint into the wave down there, a tap back up to cruising at the surface; then down
-        /// from slow on the back, rolling over into the dive and cruising on once under, and back up, cruising still.
+        /// from slow on the back, rolling over round its coil on down to the depth and cruising on once under, and back
+        /// up, cruising still; and sent under halfway over onto the back, on round onto the belly and down, and back up.
         /// </summary>
         public static List<Segment> DiveScript() => new List<Segment>
         {
@@ -206,6 +207,11 @@ namespace OtterLocomotion.Testing
             new Segment("cruise: on the belly at the surface", 2.0f, Action.Idle),
             new Segment("cruise: back, slow on the back", 4.0f, Action.Back),
             new Segment("slow: dive from the back, rolled over it cruises", 3.0f, Action.Dive),
+            new Segment("under: cruise on the belly", 2.0f, Action.Idle),
+            new Segment("under: dive, back up", 4.0f, Action.Dive),
+            new Segment("cruise: on the belly at the surface", 1.5f, Action.Idle),
+            new Segment("cruise: back, rolling onto the back", 0.5f, Action.Back),
+            new Segment("slow: dive midway, on round onto the belly and down", 4.0f, Action.Dive),
             new Segment("under: cruise on the belly", 2.0f, Action.Idle),
             new Segment("under: dive, back up", 4.0f, Action.Dive),
             new Segment("cruise: on the belly at the surface", 1.5f, Action.Idle),

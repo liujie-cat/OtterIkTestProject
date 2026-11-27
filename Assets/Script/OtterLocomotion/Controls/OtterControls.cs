@@ -228,7 +228,8 @@ namespace OtterLocomotion
             float moved = step.magnitude > 0.5f ? 0f : Mathf.Max(0f, Vector3.Dot(step, Flat(transform.forward).normalized));
             float floor = water != null ? water.SurfaceY - water.FloorY : float.PositiveInfinity;
             float supine = brain != null ? brain.Posture.SupineFraction : 0f;
-            if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, Time.deltaTime))
+            bool held = rider != null && rider.isActiveAndEnabled && rider.Maneuvering;
+            if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, Time.deltaTime, held))
                 events.Add(new ControlEvent { kind = ControlEventKind.Kick, time = Time.time, strength = dive.plungeKick });
         }
 

@@ -28,11 +28,12 @@ namespace OtterLocomotion.EditorTools
         static readonly Color Sky = new Color(0.62f, 0.70f, 0.64f);
 
         // a stretch of the script: what is pressed as it starts, and where the pointer is put then and held, turned
-        // from the cube's heading (deg, + to the right) and so far from it (m); level, it should end at the depth asked
+        // from the cube's heading (deg, + to the right) and so far from it (m); dive pressed so far into it (s), which
+        // turns the body onto its belly as the game's does; level, it should end at the depth asked
         struct Stretch
         {
             public string name;
-            public float seconds, turn, far;
+            public float seconds, turn, far, diveAt;
             public bool belly, back, dive, wave, level;
         }
 
@@ -48,6 +49,7 @@ namespace OtterLocomotion.EditorTools
             new Stretch { name = "8_dolphin_wave_off", seconds = 2f, far = 4f, wave = true },
             new Stretch { name = "9_dive", seconds = 4f, far = 4f, dive = true, level = true },
             new Stretch { name = "10_surface", seconds = 4f, far = 4f, dive = true, level = true },
+            new Stretch { name = "11_roll_to_back_dive_midway", seconds = 6f, turn = 30f, far = 4f, back = true, diveAt = 0.5f, level = true },
         };
 
         [MenuItem("Tools/Otter Locomotion/Run Path Lab")]
@@ -99,7 +101,8 @@ namespace OtterLocomotion.EditorTools
                     float facing = -1f;
                     bool maneuvered = false, was = lab.Planner.Maneuvering;
                     var swept = new Bounds(lab.Cube.position, Vector3.zero);
-                    int steps = Mathf.RoundToInt(stretch.seconds / Dt);
+                    int steps = Mathf.RoundToInt(stretch.seconds / Dt), diveStep = stretch.diveAt > 0f ? Mathf.RoundToInt(stretch.diveAt / Dt) : -1;
+                    bool rolls = stretch.belly || stretch.back;
                     for (int k = 0; k < steps; k++)
                     {
                         var c = new PathLab.Controls { pointer = pointer };
@@ -110,8 +113,9 @@ namespace OtterLocomotion.EditorTools
                             c.dive = stretch.dive;
                             c.wave = stretch.wave;
                         }
+                        if (k == diveStep) c.dive = c.belly = true;
                         lab.Step(c, Dt);
-                        if (was && !lab.Planner.Maneuvering) facing = Off(lab, stretch.belly || stretch.back);
+                        if (was && !lab.Planner.Maneuvering) facing = Off(lab, rolls, diveStep < 0);
                         was = lab.Planner.Maneuvering;
                         drift = Mathf.Max(drift, lab.Drift);
                         driftTurn = Mathf.Max(driftTurn, lab.DriftTurn);
@@ -141,12 +145,14 @@ namespace OtterLocomotion.EditorTools
                     Check("no sharper than allowed", bend < 1.1f * limit, $"sharpest swum {bend:F2}/m, limit {limit:F2}/m");
                     Check("stays in the water", highest < 0.03f, $"highest {highest:F3} m");
                     if (coil > 0f) Check("goes on round the coil, never back", onward > 0.1f, $"facing the base way's way on by at least {onward:F2} (cosine)");
-                    if (facing >= 0f) Check(stretch.belly || stretch.back ? "came out lying and pitched as the target" : "came out facing the target", facing < lab.maneuver.doneWithin, $"{facing:F2}° off as the maneuver ended");
+                    if (facing >= 0f) Check(!rolls ? "came out facing the target" : diveStep < 0 ? "came out lying and pitched as the target" : "came out lying as the target, on its way down",
+                        facing < lab.maneuver.doneWithin, $"{facing:F2}° off as the maneuver ended");
+                    if (diveStep >= 0) Check("sent under midway, ends on the belly", !lab.Supine && facing >= 0f, $"{(lab.Supine ? "on the back" : "on the belly")}, maneuver {(facing >= 0f ? "over" : "not over")}");
                     if (stretch.level)
                     {
                         float y = lab.Path.Present.position.y, depth = lab.Depth;
-                        Check("levels out at the depth asked", Mathf.Abs(y - depth) < 0.05f && lowest > Mathf.Min(depth, start.position.y) - 0.05f && highest < Mathf.Max(depth, start.position.y) + 0.03f,
-                            $"ends at {y:F3} m, asked {depth:F2} m, swum {lowest:F3} .. {highest:F3} m");
+                        Check("levels out at the depth asked", Mathf.Abs(y - depth) < 0.05f && lowest > Mathf.Min(depth, start.position.y) - 0.05f - coil && highest < Mathf.Max(depth, start.position.y) + 0.03f,
+                            $"ends at {y:F3} m, asked {depth:F2} m, swum {lowest:F3} .. {highest:F3} m" + (coil > 0f ? $", the coil {coil:F2} m wide below" : ""));
                     }
                     Shoot(lab, cam, surface, swept, heading, Path.Combine(dir, stretch.name));
                 }
@@ -168,13 +174,14 @@ namespace OtterLocomotion.EditorTools
 
         // how far the cube is from the target (deg): rolled over, from lying about the way it goes and pitching as the
         // target does; else the whole way
-        static float Off(PathLab lab, bool rolled)
+        // sent under midway, the pitch is the dive's to settle from wherever the maneuver leaves it
+        static float Off(PathLab lab, bool rolled, bool pitched = true)
         {
             PathPoint at = lab.Path.Present;
             if (!rolled) return Quaternion.Angle(at.frame, lab.Target);
             float roll = Vector3.Angle(at.frame * Vector3.up, PathPoint.Facing(at.Ahead, lab.Supine, at.frame) * Vector3.up);
             float pitch = Mathf.Abs(Mathf.Asin(Mathf.Clamp(at.Ahead.y, -1f, 1f)) - Mathf.Asin(Mathf.Clamp((lab.Target * Vector3.forward).y, -1f, 1f)));
-            return Mathf.Max(roll, pitch * Mathf.Rad2Deg);
+            return pitched ? Mathf.Max(roll, pitch * Mathf.Rad2Deg) : roll;
         }
 
         // from above (the heading up the picture), from the left of the heading with the water's surface a line, and at

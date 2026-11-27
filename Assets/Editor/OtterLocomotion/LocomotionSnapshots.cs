@@ -120,7 +120,9 @@ namespace OtterLocomotion.EditorTools
                 new Shot(7, 3.0f, "07_under_wave_body", 8, 0.09f, body: true),
                 new Shot(9, 0.2f, "09_surfacing_body", 12, 0.15f, body: true),
                 new Shot(12, 0.05f, "12_dive_from_back_body", 12, 0.1f, body: true),
+                new Shot(12, 1.7f, "12_dive_from_back_down_body", 12, 0.12f, body: true),
                 new Shot(14, 0.3f, "14_surfacing_again_body", 12, 0.15f, body: true),
+                new Shot(17, 0.05f, "17_dive_midway_body", 12, 0.15f, body: true),
             },
             "periscope" => new[]
             {

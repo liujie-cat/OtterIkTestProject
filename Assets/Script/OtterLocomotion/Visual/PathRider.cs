@@ -29,11 +29,12 @@ namespace OtterLocomotion
     /// coilSpeedBL round the coil, the body held to it every way and round its bends, coming to lie along it over lieInBL
     /// swum and letting go over the last letGoDeg of its roll and pitch, the other providers giving way until the hips
     /// have swum through; the way it is still to turn toward the heading then is the swim's own, from the height the
-    /// maneuver left the chest at onto the track's over settleBL swum. Standing up, sent
-    /// under (onto its belly for the dive) or on its way through the depth it rolls over where it is instead, in the
-    /// time it takes to swim half round a circle rollDiameterBL wide at cruising speed or faster and at rest the
-    /// forepaws' slowest stroke, eased in and out, as much of the roll laid on the chest's way on as the body swims near
-    /// cruising and the rest turning the whole body at once. Each joint rolls over where it lies
+    /// maneuver left the chest at onto the track's over settleBL swum. Sent under as it swims (onto its belly for the
+    /// dive), the maneuver's way makes for the depth the dive levels off at instead, and the dive's way goes on from
+    /// where it leaves the chest (DivePath.Join). Standing up, sent under parked or on its way through the depth it
+    /// rolls over where it is instead, in the time it takes to swim half round a circle rollDiameterBL wide at cruising
+    /// speed or faster and at rest the forepaws' slowest stroke, eased in and out, as much of the roll laid on the
+    /// chest's way on as the body swims near cruising and the rest turning the whole body at once. Each joint rolls over where it lies
     /// (RollAt, through PostureFlipSync), so the roll goes down the body as it swims through it; rolling where it is,
     /// once the chest is over the rest of the body rolls the rest of the way where it is.
     /// </summary>
@@ -365,8 +366,9 @@ namespace OtterLocomotion
             wavePhase = w <= 1e-3f || fresh ? Mathf.Repeat(Phase(t), 1f) : Mathf.Repeat(wavePhase + travel + pull, 1f);
             waveSize = w <= 1e-3f || fresh ? animator.Fluke : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
             float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
-            bool sentUnder = brain.controls != null && brain.controls.Gears != null && brain.controls.Gears.Diving;
-            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under) || sentUnder;
+            var gears = brain.controls != null ? brain.controls.Gears : null;
+            bool sentUnderParked = gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering;
+            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under) || sentUnderParked;
             if (maneuvering && (fresh || inPlace)) Resume();
             if (!fresh && brain.Posture.Current != rolledTo)
             {
@@ -502,10 +504,11 @@ namespace OtterLocomotion
         // round its bends at a pace from the speed it came in at onto the gear's (at least the gears' maneuver speed),
         // there within a second from rest, and on up to coilSpeedBL as the coil goes round; then the chest on along the
         // way as far as that takes it in the step, and the way planned afresh from there toward the posture asked for
-        // and where the body is headed, pitched back to the height the chest floated at from the base way under the
-        // coil. The body comes to lie along it over lieInBL swum and lets go over the last letGoDeg of the roll and
-        // pitch still to come, all of it while its coil is under way; the maneuver is over once the chest is within
-        // doneWithin of the target's roll and pitch, its coil through, however far the heading has turned on meanwhile
+        // and where the body is headed, pitched back to the height the chest floated at (sent under, to the depth the
+        // dive levels off at) from the base way under the coil. The body comes to lie along it over lieInBL swum and
+        // lets go over the last letGoDeg of the roll and pitch still to come, all of it while its coil is under way; the
+        // maneuver is over once the chest is within doneWithin of the target's roll and pitch, its coil through, however
+        // far the heading has turned on meanwhile
         private void Steer(float dt)
         {
             var controls = brain.controls;
@@ -525,7 +528,8 @@ namespace OtterLocomotion
             present = planner.Base(path);
             Vector3 heading = controls != null ? Flat(controls.Gears.BodyHeading) : Vector3.zero;
             heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Heading;
-            float home = water.SurfaceY + floatHeight, half = 0.5f * planner.Screw.Length, steepest = maneuverPitch * Mathf.Deg2Rad;
+            float home = SentUnder ? water.SurfaceY + middle - dive.LevelsAt : water.SurfaceY + floatHeight;
+            float half = 0.5f * planner.Screw.Length, steepest = maneuverPitch * Mathf.Deg2Rad;
             float pitch = Mathf.Clamp(Mathf.Atan2(home - present.position.y - half * present.Ahead.y, BodyLength + half), -steepest, steepest);
             bool supine = brain.Posture.Current == Posture.Supine;
             target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
@@ -542,13 +546,24 @@ namespace OtterLocomotion
             if (!planner.Maneuvering || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
         }
 
+        // sent under (diving) while not under yet: a maneuver then makes for the depth the dive levels off at
+        private bool SentUnder => dive != null && !dive.Under && brain.controls != null && brain.controls.Gears != null && brain.controls.Gears.Diving;
+
         // the maneuver over: the roll put exactly onto the posture's (no more than doneWithin off it) and the chest
-        // followed again as it swims, the other providers giving way until the hips have swum through
+        // followed again as it swims, the other providers giving way until the hips have swum through; sent under, the
+        // dive's way going on from where the maneuver has brought the chest
         private void EndManeuver()
         {
             path.Roll(Mathf.DeltaAngle(WorldRoll(path.Present), brain.Posture.Current == Posture.Supine ? 180f : 0f));
+            if (SentUnder) JoinDive();
             Resume();
             trailing = true;
+        }
+
+        private void JoinDive()
+        {
+            PathPoint present = path.Present;
+            dive.Join(present.position.y - water.SurfaceY - middle, Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)));
         }
 
         // back to following the chest from where the maneuver's way has brought it, rolled over as it lies there
