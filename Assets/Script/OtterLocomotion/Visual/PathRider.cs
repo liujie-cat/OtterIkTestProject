@@ -27,10 +27,10 @@ namespace OtterLocomotion
     /// height the chest floated at, the way swinging round it in a coil under the water as the body rolls over
     /// (ManeuverPlanner), a bulge kept below where the chest floated and clear of the floor; the base way under the coil goes on at the gear's speed, at least the gears' maneuver speed, the chest
     /// round the coil as much faster as its way is longer, the body held to it every way and round its bends and facing the way it goes, coming to lie along it over lieInBL
-    /// swum and letting go over the last letGoDeg of its roll and pitch (and of the heading, through a big turn or
-    /// carrying on round it once the coil is through with more than letGoDeg of it to come), the other providers giving way until the hips
-    /// have swum through; the way it is still to turn toward the heading then is the swim's own, from the height the
-    /// maneuver left the chest at onto the track's over settleBL swum. Sent under as it swims (onto its belly for the
+    /// swum and letting go over the last letGoDeg of its roll and pitch (and of a big turn's heading), the other providers giving way until the hips
+    /// have swum through; the way it is still to turn toward the heading then is the swim's own (the brain's turning
+    /// speeding up into it no faster than handOverYawAccel), from the height the maneuver left the chest at onto the
+    /// track's over settleBL swum. Sent under as it swims (onto its belly for the
     /// dive), the maneuver's way makes for the depth the dive levels off at instead, and the dive's way goes on from
     /// where it leaves the chest (DivePath.Join). Standing up, sent under parked or on its way through the depth it
     /// rolls over where it is instead, in the time it takes to swim half round a circle rollDiameterBL wide at cruising
@@ -68,7 +68,7 @@ namespace OtterLocomotion
         [Header("Maneuvers")]
         [Tooltip("How the way is planned through a maneuver: rolling over between the back and the belly swimming at the surface.")]
         public ManeuverSettings maneuver = new ManeuverSettings { doneWithin = 1f };
-        [Tooltip("How far the chest swims into a maneuver (body lengths) while the body comes to lie along its way, and over how much of the roll and pitch still to come at its end (deg) it lets go: of the heading too where more than this of it is left as the coil is through, carried on round its way till then.")]
+        [Tooltip("How far the chest swims into a maneuver (body lengths) while the body comes to lie along its way, and over how much of the roll and pitch still to come at its end (deg) it lets go.")]
         public float lieInBL = 0.3f;
         public float letGoDeg = 20f;
         [Tooltip("How steeply the way back to the height the chest floated at pitches at most (deg).")]
@@ -77,6 +77,8 @@ namespace OtterLocomotion
         public float settleBL = 1f;
         [Tooltip("How fast the body turns at most to face its way through a maneuver (deg/s): where the way's heading comes back the other way over the top.")]
         public float maneuverYawRate = 720f;
+        [Tooltip("How fast the brain's turning may speed up once a maneuver hands the heading back to it (deg/s²), until it turns the body as fast as the brain asks: what the heading ran on while the maneuver held the body comes round without a jolt. Slowing down is the brain's own.")]
+        public float handOverYawAccel = 240f;
         [Header("Rolling over where it is")]
         [Tooltip("Standing up or on its way through the depth the body rolls over where it is, in the time it takes to swim half round a circle this wide (body lengths) at cruising speed or faster.")]
         public float rollDiameterBL = 1f;
@@ -132,13 +134,17 @@ namespace OtterLocomotion
         private float rollLying, twist;
         private System.Random chance;
         // the way planned through a maneuver; whether the chest is on it, whether the other providers still give way
-        // until the hips have swum through it, whether it has swung round a coil, and whether it carries on round the
-        // turn still to come once that is through; where along the path (Travelled) it started, the height above the water
-        // the chest floated at then (m), and how far the body lies along it (0..1); the frame it is planned toward
+        // until the hips have swum through it, and whether it has swung round a coil; where along the path (Travelled)
+        // it started, the height above the water the chest floated at then (m), and how far the body lies along it
+        // (0..1); the frame it is planned toward
         private ManeuverPlanner planner;
-        private bool maneuvering, trailing, coiled, carrying;
+        private bool maneuvering, trailing, coiled;
         private float maneuverFrom, floatHeight, lying, maneuverPace;
         private Quaternion target = Quaternion.identity;
+        // whether the heading is still being handed back to the brain's turning, and how fast the body was left
+        // turning the step before (rad/s)
+        private bool handingOver;
+        private float yawWas;
         private float restFlexibility, restDamping;
         // the other providers that turn the spine, and their weights; and the kick's wave packets
         private ExpSpinePoseProviderBase[] steering = new ExpSpinePoseProviderBase[0];
@@ -508,7 +514,7 @@ namespace OtterLocomotion
             rolling = false;
             if (maneuvering) return;
             maneuvering = true;
-            coiled = carrying = false;
+            coiled = false;
             lying = 0f;
             path.Shift(chest - path.Present.position);
             maneuverFrom = path.Travelled;
@@ -525,13 +531,12 @@ namespace OtterLocomotion
         // way as far as that takes it in the step, and the way planned afresh from there toward the posture asked for
         // and where the body is headed, pitched back to the height the chest floated at (sent under, to the depth the
         // dive levels off at) from the base way under the coil. The body comes to lie along it over lieInBL swum, all of
-        // it while its coil is under way, and lets go over the last letGoDeg of the roll and pitch still to come, and of
-        // the heading too through a big turn (ManeuverPlanner.Turning) or with more than letGoDeg of it still to come as
-        // the coil is through, carrying on round its way then until that has come round; and it faces the base
-        // way's heading as far as it lies along it, turned onto it within the step (no faster than maneuverYawRate)
-        // and held as it is where the way runs all but straight up or down, the brain's turning taking it back as it
-        // lets go. The maneuver is over once the chest is within doneWithin of the target's roll and pitch, its coil
-        // through and a turn it carries on round come round, however far the heading has turned on meanwhile otherwise
+        // it while its coil is under way, and lets go over the last letGoDeg of the roll and pitch still to come, and
+        // through a big turn (ManeuverPlanner.Turning) of the heading too; and it faces the base way's heading as far
+        // as it lies along it, turned onto it within the step (no faster than maneuverYawRate) and held as it is where
+        // the way runs all but straight up or down, the brain's turning taking it back as it lets go. The maneuver is
+        // over once the chest is within doneWithin of the target's roll and pitch, its coil through and a big turn come
+        // round, however far the heading has turned on meanwhile otherwise
         private void Steer(float dt)
         {
             var controls = brain.controls;
@@ -560,9 +565,7 @@ namespace OtterLocomotion
             aim.y = home;
             float off = Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(WorldRoll(present), supine ? 180f : 0f)),
                 Mathf.Abs(Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)) - pitch) * Mathf.Rad2Deg);
-            float turnLeft = Vector3.Angle(Flat(present.Ahead), heading);
-            if (planner.Coil.On) carrying = turnLeft > maneuver.doneWithin + letGoDeg;
-            if (planner.Turning || carrying) off = Mathf.Max(off, turnLeft);
+            if (planner.Turning) off = Mathf.Max(off, Vector3.Angle(Flat(present.Ahead), heading));
             float into = Mathf.SmoothStep(0f, 1f, (path.Travelled - maneuverFrom) / Mathf.Max(1e-3f, lieInBL * BodyLength));
             float left = planner.Coil.On ? 1f : Mathf.SmoothStep(0f, 1f, (off - maneuver.doneWithin) / Mathf.Max(1e-3f, letGoDeg));
             lying = into * left;
@@ -573,12 +576,13 @@ namespace OtterLocomotion
                 : 0f;
             w.y = Mathf.Lerp(w.y, onto, lying);
             body.angularVelocity = w;
+            yawWas = w.y;
             planner.settings = maneuver;
             float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
             float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
             planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor);
             coiled |= planner.Coil.On;
-            if ((!planner.Maneuvering && !carrying) || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
+            if (!planner.Maneuvering || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
         }
 
         // sent under (diving) while not under yet: a maneuver then makes for the depth the dive levels off at
@@ -601,10 +605,12 @@ namespace OtterLocomotion
             dive.Join(present.position.y - water.SurfaceY - middle, Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)));
         }
 
-        // back to following the chest from where the maneuver's way has brought it, rolled over as it lies there
+        // back to following the chest from where the maneuver's way has brought it, rolled over as it lies there, the
+        // heading handed back to the brain's turning (HandOver)
         private void Resume()
         {
             maneuvering = false;
+            handingOver = true;
             lying = 0f;
             PathPoint present = path.Present;
             rolledOver = WorldRoll(present);
@@ -690,9 +696,11 @@ namespace OtterLocomotion
 
         // the body held to the track's height at the chest, in the water's place, after Buoyancy has pushed for the step;
         // rolling over where it is, to where the path has the chest, from side to side and up and down, as far as it
-        // lies along it and is not standing up; through a maneuver, along the way planned for it (Steer)
+        // lies along it and is not standing up; through a maneuver, along the way planned for it (Steer); and after
+        // one, turned by the brain as the heading is handed back to it (HandOver)
         private void FixedUpdate()
         {
+            HandOver(Time.fixedDeltaTime);
             if (maneuvering)
             {
                 Steer(Time.fixedDeltaTime);
@@ -724,6 +732,25 @@ namespace OtterLocomotion
             float accel = (w * trackAccel + rolled * rollAccel) / (w + rolled);
             float hold = body.mass * (accel - Physics.gravity.y) - buoyancy.Push;
             body.AddForce(Vector3.up * (held * hold), ForceMode.Force);
+        }
+
+        // the brain's turning speeding the body up no faster than handOverYawAccel, from how fast it was left turning
+        // (from rest, turning the other way round), until it speeds up no faster by itself the way the brain asks;
+        // slowing down as the brain has it, even toward turning the other way
+        private void HandOver(float dt)
+        {
+            Vector3 w = body.angularVelocity;
+            if (handingOver)
+            {
+                float most = handOverYawAccel * Mathf.Deg2Rad * dt, from = yawWas * w.y > 0f ? yawWas : 0f;
+                if (Mathf.Abs(w.y) > Mathf.Abs(from) + most)
+                {
+                    w.y = from + Mathf.Sign(w.y) * most;
+                    body.angularVelocity = w;
+                }
+                else if (brain.Demand.yawRateTarget * w.y >= 0f) handingOver = false;
+            }
+            yawWas = w.y;
         }
     }
 }

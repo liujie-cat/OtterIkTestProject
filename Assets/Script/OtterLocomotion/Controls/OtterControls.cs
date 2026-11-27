@@ -14,7 +14,8 @@ namespace OtterLocomotion
     /// its buttons are left to other things. The dive key sends it under along its way through the depth (DivePath),
     /// deeper while held, and a tap under water brings it back up; both feet kick as the duck dive's hips go over.
     /// Turns the body toward the heading at the brain's yaw rate target (through a maneuver PathRider turns it to face
-    /// its way instead, as far as it lies along it) and brakes it while the back key is held.
+    /// its way instead, as far as it lies along it, and after one lets it speed up into that turn only so fast) and
+    /// brakes it while the back key is held.
     /// </summary>
     [DefaultExecutionOrder(200)]
     [DisallowMultipleComponent]
