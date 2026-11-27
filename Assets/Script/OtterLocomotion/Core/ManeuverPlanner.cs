@@ -24,7 +24,7 @@ namespace OtterLocomotion
         [Tooltip("Turning further than this toward the target at once (deg) is a maneuver of its own.")]
         public float bigTurn = 120f;
         [Tooltip("How wide the coil a roll swings round its way in is (body lengths), drawn at random between these as each roll begins.")]
-        public Vector2 coilDiameterBL = new Vector2(0.5f, 1f);
+        public Vector2 coilDiameterBL = new Vector2(0.3f, 0.6f);
         [Tooltip("How far along its way a lap of the coil runs (body lengths), by the roll's size.")]
         public float coilLapBL = 2.5f;
         [Tooltip("The coil's shape: a circle hung under the way, or a bulge swung out the way the water leaves room for and the target turns toward.")]
