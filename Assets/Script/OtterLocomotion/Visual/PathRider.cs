@@ -157,6 +157,13 @@ namespace OtterLocomotion
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
         public Vector3 WayAhead(float distance) => path.Sample(distance).position;
 
+        /// <summary>How fast the way turns the chest round a roll's coil, toward the inside of its bend (deg/s, in the
+        /// world); zero off one.</summary>
+        public Vector3 Bend => Coiling > 0f ? Vector3.Cross(path.Present.turn, path.Present.Ahead) * (Pace * Mathf.Rad2Deg) : Vector3.zero;
+
+        // how fast the chest goes along a maneuver's way (m/s): from its pace onto coilSpeedBL as the coil goes round
+        private float Pace => Mathf.Lerp(maneuverPace, Mathf.Max(maneuverPace, coilSpeedBL * BodyLength), planner.Coil.Pace);
+
         /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
         /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
         public float Held => maneuvering ? 1f : rollLying;
@@ -523,7 +530,7 @@ namespace OtterLocomotion
             float k = 2f * Mathf.PI * holdFrequency;
             float swim = controls != null ? Mathf.Max(controls.gears.maneuverSpeedBL, controls.Gears.SpeedBL) * BodyLength : Cruise;
             maneuverPace = Mathf.MoveTowards(maneuverPace, swim, swim * dt);
-            float pace = Mathf.Lerp(maneuverPace, Mathf.Max(maneuverPace, coilSpeedBL * BodyLength), planner.Coil.Pace);
+            float pace = Pace;
             PathPoint present = path.Present;
             Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
             Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
