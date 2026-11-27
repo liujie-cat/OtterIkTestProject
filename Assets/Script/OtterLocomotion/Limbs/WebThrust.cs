@@ -77,7 +77,7 @@ namespace OtterLocomotion
         private Vector3 impulse;
         private bool started;
         private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
-        private float previousRaised;
+        private float previousRaised, lead;
         private Quaternion previousHips;
 
         /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
@@ -198,10 +198,13 @@ namespace OtterLocomotion
             // taking the hips round after the chest, over the crest, down the plunge and up the rise, pitching them with
             // its slope where they are and drawing them in, up and down off the chest, which would whip the webs through
             // the water the faster the faster the body swims on: the strokes, the wave and the turns are still their own
+            // the dive's way goes on in the physics' steps, from where they have the body, and the body is shown on
+            // from that between them (lead): read there, the way holds still under the shown body from frame to frame
             var dive = controls != null && controls.isActiveAndEnabled ? controls.DivePath : null;
+            lead = Vector3.Dot(pivot - body.position, heading);
             float alongHips = dive != null && hips != null && chest != null ? Vector3.Dot(hips.position - chest.position, heading) : 0f;
-            Vector3 wayOff = dive != null ? alongHips * heading + Vector3.up * (dive.Height(alongHips) - dive.Height(0f)) : Vector3.zero;
-            Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips)).normalized : heading;
+            Vector3 wayOff = dive != null ? alongHips * heading + Vector3.up * (dive.Height(alongHips + lead) - dive.Height(lead)) : Vector3.zero;
+            Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips + lead)).normalized : heading;
             Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero;
             Vector3 carried = Vector3.Lerp(diving * (wayOff - swing * previousWayOff), hipsOff - swing * previousHipsOff, hipsLying);
             Quaternion bent = previousHipsWay == Vector3.zero ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), diving * (1f - trailing));
@@ -309,7 +312,7 @@ namespace OtterLocomotion
         private Vector3 Way(Web w, Vector3 heading)
         {
             if (controls == null || !controls.isActiveAndEnabled || chest == null || w.hip == null) return heading;
-            return controls.DivePath.Tangent(heading, Vector3.Dot(w.hip.position - chest.position, heading));
+            return controls.DivePath.Tangent(heading, Vector3.Dot(w.hip.position - chest.position, heading) + lead);
         }
 
         // the share of the web's skin below the surface
