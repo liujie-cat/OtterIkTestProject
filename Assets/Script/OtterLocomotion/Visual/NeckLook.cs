@@ -11,7 +11,8 @@ namespace OtterLocomotion
     /// heading, keeping it in the corner of its eye. How far the chest has rolled over decides between the two, so the
     /// curl comes and goes with the roll. Round a roll's coil it looks ahead along the way the body swims (PathRider),
     /// up and down too, rather than where it is headed, uncurled however far over it is, so it goes with the coil
-    /// rather than against it. Stood up in the water (Periscope) it looks as from the chest lying level, so
+    /// rather than against it; from wayLetGo of the roll on it comes round to where it looks off the coil, curled
+    /// over by the end onto the back. Stood up in the water (Periscope) it looks as from the chest lying level, so
     /// the head looks out level over the water, most of the bend forward off the upright chest at the head's own joint
     /// with the neck standing up under it, and it is not taken for on its back. In the dolphin wave the head rides the
     /// track the body swims along (PathRider) instead of holding level: the neck pitches to carry the head joint
@@ -56,6 +57,8 @@ namespace OtterLocomotion
         [Header("Round a roll's coil")]
         [Tooltip("How far ahead of the chest along the way the body swims (track) the head looks while that way swings round a roll's coil (m), the neck uncurled however far over the chest is.")]
         public float wayReach = 0.3f;
+        [Tooltip("How far through the roll (share) the head starts letting go of the way, to come round to where it looks off the coil, curled over too onto the back, as the roll ends.")]
+        [Range(0f, 1f)] public float wayLetGo = 0.5f;
 
         [Header("Standing up in the water")]
         [Tooltip("Found on this object when empty. Without it the head looks from the chest as it stands.")]
@@ -145,7 +148,9 @@ namespace OtterLocomotion
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
             Vector3 toward = Vector3.ProjectOnPlane(LookPoint - neck, Vector3.up);
             if (toward.sqrMagnitude < 1e-4f) toward = heading;
-            float coiling = track != null && track.isActiveAndEnabled ? track.Coiling : 0f;
+            float coiling = track != null && track.isActiveAndEnabled
+                ? track.Coiling * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(wayLetGo, 1f, track.CoilRolled)))
+                : 0f;
             if (coiling > 0f)
             {
                 Vector3 way = track.WayAhead(wayReach) - neck;

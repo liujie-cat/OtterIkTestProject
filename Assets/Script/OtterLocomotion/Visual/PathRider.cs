@@ -162,6 +162,11 @@ namespace OtterLocomotion
         /// along it as the maneuver begins and letting go as it ends.</summary>
         public float Coiling => maneuvering && coiled ? lying : 0f;
 
+        /// <summary>How far through its roll a maneuver's coil is (0..1): all of it once the coil is through, none off
+        /// one.</summary>
+        public float CoilRolled => !(maneuvering && coiled) ? 0f : !planner.Coil.On ? 1f
+            : 1f - Mathf.Abs(planner.Coil.roll.left) / Mathf.Max(1e-4f, Mathf.Abs(planner.Coil.roll.total));
+
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
         public Vector3 WayAhead(float distance) => path.Sample(distance).position;
 
