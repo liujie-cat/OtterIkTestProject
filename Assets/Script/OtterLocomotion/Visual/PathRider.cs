@@ -155,6 +155,11 @@ namespace OtterLocomotion
         /// <summary>How far the body has gone over to swimming along the track (0..1): the dolphin wave's or the dive's.</summary>
         public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled ? Mathf.Max(animator.Fluke, Diving) : 0f;
 
+        /// <summary>How far the spine's own give and bends and the head go over to the track (0..1): its weight
+        /// (Weight), coming on no faster than the dive's blendTime, so a way that takes the body at once
+        /// (DivePath.Join, from a maneuver's) is ridden into rather than jumped onto.</summary>
+        public float Riding { get; private set; }
+
         /// <summary>Swimming a maneuver along the way planned for it (ManeuverPlanner).</summary>
         public bool Maneuvering => maneuvering;
 
@@ -348,12 +353,15 @@ namespace OtterLocomotion
         {
             if (shadows == null) return;
             float w = Weight, standing = Standing;
-            composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(w, standing));
-            composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(w, standing));
+            var controls = brain.controls;
+            Riding = controls != null ? Mathf.Min(w, Riding + Time.deltaTime / Mathf.Max(1e-3f, controls.dive.blendTime)) : w;
+            composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(Riding, standing));
+            composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(Riding, standing));
             Record(w);
             // the kick's packets bend the spine one way only, which a roll would turn up out of the water; and through a
-            // maneuver the body lies along its way, as it does after it until the hips have swum through
-            float hipsLie = maneuvering || trailing ? Mathf.Max(0f, path.Sample(laidAt[0]).weight - w) : 0f;
+            // maneuver the body lies along its way, as it does after it until the hips have swum through or the track
+            // takes them
+            float hipsLie = maneuvering || trailing ? Mathf.Max(0f, path.Sample(laidAt[0]).weight - Riding) : 0f;
             if (!maneuvering && hipsLie <= 1e-3f) trailing = false;
             float lies = Mathf.Max(rollLying, maneuvering ? lying : 0f, hipsLie);
             float giveWay = Mathf.Max(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 1f, w)), standing, lies);

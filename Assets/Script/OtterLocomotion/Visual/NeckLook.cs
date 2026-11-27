@@ -171,7 +171,7 @@ namespace OtterLocomotion
 
             raise = Quaternion.Inverse(chest.rotation) * level;
             Quaternion full = raise * Quaternion.FromToRotation(Vector3.up, look), head = full;
-            float wave = track != null && track.isActiveAndEnabled ? track.Weight : 0f;
+            float wave = track != null && track.isActiveAndEnabled ? track.Riding : 0f;
             if (wave > 1e-3f && water != null && noseRest != Vector3.zero)
             {
                 // Newton steps on each, from where they were last frame
