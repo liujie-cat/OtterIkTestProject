@@ -72,14 +72,25 @@ namespace OtterLocomotion
     /// coil goes along with it and ends where it does. How far round it is and how far rolled are each a Phase over
     /// the coil's length, flat at both ends to the third derivative, so the bend's own change has no jump where the
     /// coil starts or ends: laid afresh from partway along it is the same coil, and given more laps or more roll it
-    /// carries on without a break.
+    /// carries on without a break. A bulge (Bulge) swings out instead some way about the base way it faces, out as far
+    /// as it is wide and back along a half sine, swinging round sweep as it goes, so round half a turn it is the same
+    /// circle faced any way; furthest out partway through drawn for it, skewed along its length rather than its shape,
+    /// and drawn out as far as it needs to bend no sharper than it is told. Given more length instead of a lap, the
+    /// rest of it is drawn out over it.
     /// </summary>
     public struct Coil
     {
-        /// <summary>How far off the base way it swings out to the side (m), half as far as it goes down.</summary>
+        /// <summary>How far off the base way it swings out to the side (m), half as far as it goes down; a bulge, half
+        /// as far as it goes out.</summary>
         public float radius;
         /// <summary>The way it swings out first: +1 to the base way's right, -1 to its left.</summary>
         public float side;
+        /// <summary>Swung out some way about the base way rather than round under it.</summary>
+        public bool bulge;
+        /// <summary>A bulge: the way about the base way it is furthest out (rad from straight down toward the base way's
+        /// right), how far round that it swings as it goes (rad, the same way positive), and how far through it it is
+        /// furthest out (0..1).</summary>
+        public float facing, sweep, peakAt;
         /// <summary>How far on along the base way it ends (m).</summary>
         public float end;
         /// <summary>How far round it goes (rad, whole laps), and how far the frame rolls over about the way from the
@@ -103,12 +114,53 @@ namespace OtterLocomotion
             };
         }
 
-        /// <summary>The same coil going a lap further round, ending as much further on along the base way (m).</summary>
+        /// <summary>A bulge from still, ending a length on along the base way (m), or as much further on as it needs to
+        /// bend no sharper than sharpest (1/m) laid over a straight way: out as far as width (m) the way it faces and
+        /// back, swinging round sweep as it goes, furthest out peakAt of the way through it (0.3..0.7), rolling over
+        /// as far as roll (rad).</summary>
+        public static Coil Bulge(float width, float facing, float sweep, float peakAt, float length, float sharpest, float roll = 0f)
+        {
+            Coil c = Lap(0.5f * width, 0f, length, roll);
+            c.bulge = true;
+            c.facing = facing;
+            c.sweep = sweep;
+            c.peakAt = Mathf.Clamp(peakAt, 0.3f, 0.7f);
+            while (c.end < 3f * length && Sharpest(c) > sharpest)
+            {
+                c.end *= 1.05f;
+                c.peak = 2f * Mathf.PI * 2.1875f / c.end;
+            }
+            return c;
+        }
+
+        // how sharply a coil laid over a straight way bends at most (1/m)
+        private static float Sharpest(Coil c)
+        {
+            const int Samples = 96;
+            float most = 0f, h = c.end / Samples;
+            Vector3 a = Point(0), b = Point(1);
+            for (int k = 2; k <= Samples; k++)
+            {
+                Vector3 p = Point(k), ab = b - a, bc = p - b;
+                most = Mathf.Max(most, 2f * Vector3.Cross(ab, bc).magnitude / (ab.magnitude * bc.magnitude * (p - a).magnitude));
+                a = b;
+                b = p;
+            }
+            return most;
+
+            Vector3 Point(int k) => k * h * Vector3.forward + c.Off(Vector3.forward, Vector3.zero, k * h);
+        }
+
+        /// <summary>The same coil going a lap further round, ending as much further on along the base way (m); a bulge,
+        /// what is left of it drawn out as much further.</summary>
         public Coil Lengthened(float length)
         {
             Coil c = this;
-            c.round.total += 2f * Mathf.PI;
-            c.round.left += 2f * Mathf.PI;
+            if (!bulge)
+            {
+                c.round.total += 2f * Mathf.PI;
+                c.round.left += 2f * Mathf.PI;
+            }
             c.end += length;
             return c;
         }
@@ -148,8 +200,41 @@ namespace OtterLocomotion
             float n = Mathf.Max(1e-3f, lift.magnitude);
             Vector3 up = lift / n, dUp = (dLift - up * Vector3.Dot(up, dLift)) / n;
             Vector3 right = Vector3.Cross(up, ahead), dRight = Vector3.Cross(dUp, ahead) + Vector3.Cross(up, dAhead);
+            if (bulge) return BulgeOff(a / round.total, da / round.total, up, right, dUp, dRight, out moving);
             moving = radius * (dcos * up + dsin * right + (cos - 1f) * dUp + sin * dRight);
             return radius * ((cos - 1f) * up + sin * right);
+        }
+
+        // a bulge's swing a share u of the way through it, going on through it at du (1/m): out along a half sine of a
+        // share skewed so it peaks at peakAt, the way it swings out turning round with it, about the way it faces
+        private Vector3 BulgeOff(float u, float du, Vector3 up, Vector3 right, Vector3 dUp, Vector3 dRight, out Vector3 moving)
+        {
+            float skew = (0.5f - peakAt) / (peakAt * (1f - peakAt));
+            float w = u + skew * u * (1f - u), dw = (1f + skew * (1f - 2f * u)) * du;
+            float r = 2f * radius * Mathf.Sin(Mathf.PI * w), dr = 2f * radius * Mathf.PI * Mathf.Cos(Mathf.PI * w) * dw;
+            float angle = facing + sweep * (w - 0.5f), cos = Mathf.Cos(angle), sin = Mathf.Sin(angle);
+            Vector3 way = sin * right - cos * up;
+            Vector3 dWay = sweep * dw * (sin * up + cos * right) + sin * dRight - cos * dUp;
+            moving = dr * way + r * dWay;
+            return r * way;
+        }
+
+        /// <summary>How far up a bulge comes off the base way at most, and how far down (m, both up positive), out as
+        /// far as width (m) the way it faces about a way going ahead (unit), swinging round sweep (rad) as it goes;
+        /// the world's up across the way as the coil reckons it.</summary>
+        public static Vector2 BulgeReach(Vector3 ahead, float width, float facing, float sweep)
+        {
+            Vector3 lift = Vector3.up - ahead.y * ahead;
+            Vector3 up = lift / Mathf.Max(1e-3f, lift.magnitude), right = Vector3.Cross(up, ahead);
+            const int Samples = 32;
+            var reach = Vector2.zero;
+            for (int k = 1; k < Samples; k++)
+            {
+                float w = (float)k / Samples, angle = facing + sweep * (w - 0.5f);
+                float height = width * Mathf.Sin(Mathf.PI * w) * (Mathf.Sin(angle) * right.y - Mathf.Cos(angle) * up.y);
+                reach = new Vector2(Mathf.Max(reach.x, height), Mathf.Min(reach.y, height));
+            }
+            return reach;
         }
 
         public Vector3 Off(Vector3 ahead, Vector3 turn, float b) => Off(ahead, turn, b, out _);

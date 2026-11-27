@@ -3,6 +3,10 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
+    /// <summary>The coil a roll swings round its way in: a circle hung under the way (Coil.Lap), or a bulge swung out
+    /// whichever way the water leaves room for and the target turns toward (Coil.Bulge).</summary>
+    public enum CoilShape { Circle, Bulge }
+
     /// <summary>How the way ahead is planned: how tightly it may bend, how long its screws run, and the coil a roll
     /// swings round its way in.</summary>
     [System.Serializable]
@@ -23,6 +27,11 @@ namespace OtterLocomotion
         public Vector2 coilDiameterBL = new Vector2(0.5f, 1f);
         [Tooltip("How far along its way a lap of the coil runs (body lengths), by the roll's size.")]
         public float coilLapBL = 2.5f;
+        [Tooltip("The coil's shape: a circle hung under the way, or a bulge swung out the way the water leaves room for and the target turns toward.")]
+        public CoilShape coilShape = CoilShape.Circle;
+        [Tooltip("A bulge: how far round the way it swings as it goes out and back (deg), and how far through it it is furthest out (share), each drawn between these as each roll begins.")]
+        public Vector2 coilSweepDeg = new Vector2(90f, 180f);
+        public Vector2 coilPeakAt = new Vector2(0.35f, 0.65f);
         [Tooltip("Each maneuver's size varied by up to this share either way, drawn once as it starts.")]
         [Range(0f, 0.3f)] public float variance = 0.12f;
         [Tooltip("How far short of a half turn the side to turn is still a free choice (deg).")]
@@ -47,7 +56,11 @@ namespace OtterLocomotion
     /// (Base) as the way is steered, lying as the body did when the coil began; so the coil goes wherever the way
     /// goes, and the way bends no tighter than leaves the coil's whole width room inside the bend, so swung round it
     /// the path bends no tighter than minRadius even where it whirls fastest outside the bend. Rolling over again
-    /// meanwhile, it rolls on half a turn more the same way, round another lap if less than half of one is left.
+    /// meanwhile, it rolls on half a turn more the same way, round another lap if less than half of one is left. A
+    /// bulge (coilShape) swings out instead, its sweep and where it is furthest out drawn too, facing whichever way
+    /// keeps it between the surface and the floor it is told of, of those the nearest the way the target turns the
+    /// way across it, else one drawn at random; drawn out as far as it needs to bend no tighter by itself than
+    /// minRadius leaves once the base way under it bends as tight as it may, and given more length rather than a lap.
     /// </summary>
     public sealed class ManeuverPlanner
     {
@@ -62,8 +75,8 @@ namespace OtterLocomotion
         // turn under way; and whether the base way lies on its back while a coil is on
         private bool planned, posed, supine, fitted, turning, baseSupine;
         // how far the base way has come since it started (m), where along it the screw ends, and how far the path had
-        // come (Travelled) when it was last planned
-        private float along, endAt, plannedAt;
+        // come (Travelled) when it was last planned; the highest and lowest a bulge may take it (world, m)
+        private float along, endAt, plannedAt, surface = float.PositiveInfinity, floor = float.NegativeInfinity;
         // each point of the future last planned: how far along the path from the present then (m), and along the screw
         private readonly List<float> pathAt = new List<float>(), baseAt = new List<float>();
         // the target the screw's end was last fitted to
@@ -78,6 +91,8 @@ namespace OtterLocomotion
         public Coil Coil => coil;
         /// <summary>Rolling over round a coil, or a big turn until it is within doneWithin of the target.</summary>
         public bool Maneuvering => turning || coil.On;
+        /// <summary>A big turn under way, until it is within doneWithin of the target.</summary>
+        public bool Turning => turning;
         /// <summary>The maneuver's size, drawn as it started (1 ± variance).</summary>
         public float Size { get; private set; } = 1f;
         /// <summary>The side drawn for it (±1): the way a roll goes, and the way to turn when nothing else picks it.</summary>
@@ -114,10 +129,13 @@ namespace OtterLocomotion
 
         /// <summary>
         /// Plans the path's future toward a target frame and a point it aims at, filled as far as ahead (m) past the
-        /// screw's end.
+        /// screw's end; a bulge begun now kept below surface and above floor (world heights, m).
         /// </summary>
-        public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead)
+        public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead,
+            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity)
         {
+            this.surface = surface;
+            this.floor = floor;
             float since = planned ? BaseAlong(path.Travelled - plannedAt) : 0f;
             PathPoint from = Base(path);
             bool coiled = planned && coil.On;
@@ -131,7 +149,7 @@ namespace OtterLocomotion
                 from.turnChange = screw.TurnChangeAt(since);
             }
             bool up = (target * Vector3.down).y > 0f;
-            if (posed && up != supine) BeginRoll(from, bodyLength, up);
+            if (posed && up != supine) BeginRoll(from, target, bodyLength, up);
             posed = true;
             supine = up;
             // the base way under a coil keeps lying as the body did when the coil began
@@ -198,10 +216,10 @@ namespace OtterLocomotion
             this.supine = supine;
         }
 
-        // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random, rolling half
-        // a turn the way drawn; or, a coil already under way, half a turn more the way it rolls, round a lap more if
-        // less than half of one is left
-        private void BeginRoll(PathPoint from, float bodyLength, bool up)
+        // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random (a bulge's
+        // sweep, way round and where it is furthest out drawn after those), rolling half a turn the way drawn; or, a
+        // coil already under way, half a turn more the way it rolls, round a lap more if less than half of one is left
+        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up)
         {
             if (coil.On)
             {
@@ -213,7 +231,52 @@ namespace OtterLocomotion
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
             float wide = Mathf.Lerp(settings.coilDiameterBL.x, settings.coilDiameterBL.y, (float)chance.NextDouble());
             baseSupine = !up;
-            coil = Coil.Lap(0.5f * wide * bodyLength, CoilSide(from), Size * settings.coilLapBL * bodyLength, tieBreak * Mathf.PI);
+            float length = Size * settings.coilLapBL * bodyLength;
+            if (settings.coilShape != CoilShape.Bulge)
+            {
+                coil = Coil.Lap(0.5f * wide * bodyLength, CoilSide(from), length, tieBreak * Mathf.PI);
+                return;
+            }
+            float sweep = Mathf.Lerp(settings.coilSweepDeg.x, settings.coilSweepDeg.y, (float)chance.NextDouble()) * Mathf.Deg2Rad;
+            if (chance.NextDouble() < 0.5) sweep = -sweep;
+            float peakAt = Mathf.Lerp(settings.coilPeakAt.x, settings.coilPeakAt.y, (float)chance.NextDouble());
+            float width = wide * bodyLength, minRadius = settings.minRadiusBL * bodyLength;
+            coil = Coil.Bulge(width, BulgeFacing(from, target, width, sweep), sweep, peakAt, length,
+                1f / minRadius - 1f / (minRadius + width), tieBreak * Mathf.PI);
+        }
+
+        // the way a bulge faces (rad from straight down toward the way's right): of the ways round that keep it below
+        // the surface and above the floor, the nearest the way the target turns the way across it, else one drawn at
+        // random; none keeping it in, the one coming out least
+        private float BulgeFacing(PathPoint from, Quaternion target, float width, float sweep)
+        {
+            const int Ways = 72;
+            Vector3 ahead = from.Ahead, lift = Vector3.up - ahead.y * ahead;
+            Vector3 up = lift / Mathf.Max(1e-3f, lift.magnitude), right = Vector3.Cross(up, ahead);
+            Vector3 across = Vector3.ProjectOnPlane(target * Vector3.forward, ahead);
+            bool toward = across.magnitude > Mathf.Sin(10f * Mathf.Deg2Rad);
+            float wanted = Mathf.Atan2(Vector3.Dot(across, right), -Vector3.Dot(across, up)) * Mathf.Rad2Deg;
+            float above = surface - from.position.y, below = from.position.y - floor;
+            var outside = new float[Ways];
+            int fits = 0, least = 0, nearest = -1;
+            for (int i = 0; i < Ways; i++)
+            {
+                Vector2 reach = Coil.BulgeReach(ahead, width, Facing(i), sweep);
+                outside[i] = Mathf.Max(reach.x - above, -reach.y - below);
+                if (outside[i] < outside[least]) least = i;
+                if (outside[i] > 1e-3f) continue;
+                fits++;
+                if (nearest < 0 || Off(i) < Off(nearest)) nearest = i;
+            }
+            if (fits == 0) return Facing(least);
+            if (toward) return Facing(nearest);
+            int pick = chance.Next(fits);
+            for (int i = 0; i < Ways; i++)
+                if (outside[i] <= 1e-3f && pick-- == 0) return Facing(i);
+            return Facing(nearest);
+
+            float Facing(int i) => 2f * Mathf.PI * i / Ways - Mathf.PI;
+            float Off(int i) => Mathf.Abs(Mathf.DeltaAngle(Facing(i) * Mathf.Rad2Deg, wanted));
         }
 
         // a turn further than bigTurn: its side and size drawn, ending as far on as it needs to bend no tighter than

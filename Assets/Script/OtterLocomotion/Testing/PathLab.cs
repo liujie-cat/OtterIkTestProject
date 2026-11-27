@@ -41,7 +41,8 @@ namespace OtterLocomotion.Testing
         public float maxPitch = 45f;
         [Tooltip("How deep Space sends it (m).")]
         public float diveDepth = 0.5f;
-        public ManeuverSettings maneuver = new ManeuverSettings();
+        [Tooltip("The bench tries the bulge (coilShape) unless told otherwise; the game swims round the circle.")]
+        public ManeuverSettings maneuver = new ManeuverSettings { coilShape = CoilShape.Bulge };
         [Tooltip("Seeds the maneuvers' sides and sizes.")]
         public int seed = 1;
 
@@ -216,7 +217,7 @@ namespace OtterLocomotion.Testing
             target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
             bool had = planner.Way(path, out Quaternion wasFrame, out Vector3 wasTurn, out Vector3 wasChange);
             planner.settings = maneuver;
-            planner.Plan(path, target, aim, bodyLength, aheadBL * bodyLength);
+            planner.Plan(path, target, aim, bodyLength, aheadBL * bodyLength, 0f);
             if (had)
             {
                 planner.Way(path, out Quaternion nowFrame, out Vector3 nowTurn, out Vector3 nowChange);
