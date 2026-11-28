@@ -11,8 +11,8 @@ namespace OtterLocomotion
     /// body swims over one, and runs along the dive's way through the depth. The chest is held on it, the body heaving
     /// to its height against the water's lift (Buoyancy). The way the chest goes is kept as a path (SwimPath): each
     /// frame it goes on by as far as the body is shown to have swum, along the way the body faces, to the track's
-    /// middle height there and its wave across the way the middle goes (as far as the fluke is on, coming on and dying
-    /// away over a stretch swum, standing in the water), the whole path carried along with the
+    /// middle height there and its wave across the way the middle goes (as far as the fluke is on and the hind feet beat
+    /// it, coming on and dying away over a stretch swum, standing in the water), the whole path carried along with the
     /// chest when the body slides sideways. Behind the chest each joint lies on the path a
     /// segment's length from the one ahead of it, as far off the path as it is off the body's line at rest, so the
     /// body passes through the crests and troughs the chest swam, round the curve of a turn, over the dive's crest as the chest plunges; that pose is the spine's base
@@ -63,7 +63,7 @@ namespace OtterLocomotion
         public float pastBL = 1.5f;
         [Tooltip("How soon (s) the wave standing in the water is drawn onto the fluke's beat while the beat keeps up with the swim.")]
         public float waveCatchUp = 0.25f;
-        [Tooltip("How far (strides) the chest swims while its wave comes on or dies away with the fluke.")]
+        [Tooltip("How far (strides) the chest swims while its wave comes on or dies away with the fluke, or as the hind feet start or stop beating it.")]
         public float waveRamp = 0.5f;
         [Header("Maneuvers")]
         [Tooltip("How the way is planned through a maneuver: rolling over between the back and the belly swimming at the surface.")]
@@ -99,8 +99,9 @@ namespace OtterLocomotion
         private Periscope periscope;
         private SwimPath path;
         private bool recording;
-        // the wave's phase at the chest (cycles), and how much of it the chest swims
-        private float wavePhase, waveSize;
+        // the wave's phase at the chest (cycles), how much of it the chest swims, and how far the hind feet beat it:
+        // dying away once they stop, so the body glides on straight rather than swimming a wave nothing beats
+        private float wavePhase, waveSize, waving;
         private Vector3 lastPosition, lastShown, going = Vector3.forward;
         // the track's middle line where the chest is, which the wave rises and falls about across the way it goes
         private Vector3 centre;
@@ -263,15 +264,19 @@ namespace OtterLocomotion
 
         private float Standing => periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
 
-        // the wave's share of the track: all of it on the surface, as far as the fluke is in under water
+        // the wave's share of the track: all of it on the surface, as far as the fluke is in under water; as far as the
+        // hind feet beat it
         private float WaveShare
         {
             get
             {
                 float w = Mathf.Max(animator.Fluke, Diving);
-                return w > 1e-4f ? animator.Fluke / w : 1f;
+                return (w > 1e-4f ? animator.Fluke / w : 1f) * waving;
             }
         }
+
+        // whether the hind feet beat the fluke (LimbStrokeAnimator.FlukePhaseAt)
+        private bool Beating => brain.Rhythm.limbs[(int)LimbId.HL].active || brain.Rhythm.limbs[(int)LimbId.HR].active;
 
         // the track's phase at the chest (cycles): the hips, behind it, on a crest at hipsCrest
         private float Phase(float time) => animator.FlukePhaseAt(time) - hipsCrest - hipsAlong / Stride;
@@ -395,8 +400,8 @@ namespace OtterLocomotion
 
         // the chest's way on: as far as the body is shown to have swum, any way, along the way the body faces, to the
         // track's height where it is shown (after a maneuver from the height it left the chest at, easing onto it over
-        // settleBL swum), the wave as far as the fluke is on, coming on and dying away over waveRamp
-        // swum; so a bend it swam lets go however it
+        // settleBL swum), the wave as far as the fluke is on and the hind feet beat it, coming on and dying away over
+        // waveRamp swum; so a bend it swam lets go however it
         // goes on. The dive's way and the wave go on in the physics' steps, as far as the body swam then, and are read
         // as far ahead of that as the body is shown. Only sideways with the chest while it goes nowhere, and afresh
         // after a jump. The wave stands in the water, its phase on by a stride's cycle each stride swum, drawn onto the
@@ -418,6 +423,8 @@ namespace OtterLocomotion
             float pull = Mathf.Clamp(Mathf.InverseLerp(0.4f, 0.2f, slip) * behind * (1f - Mathf.Exp(-dt / waveCatchUp)), -0.25f * travel, 0.25f * travel);
             wavePhase = w <= 1e-3f || fresh ? Mathf.Repeat(Phase(t), 1f) : Mathf.Repeat(wavePhase + travel + pull, 1f);
             waveSize = w <= 1e-3f || fresh ? animator.Fluke : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
+            float beating = Beating ? 1f : 0f;
+            waving = w <= 1e-3f || fresh ? beating : Mathf.MoveTowards(waving, beating, travel / Mathf.Max(1e-3f, waveRamp));
             float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
             var gears = brain.controls != null ? brain.controls.Gears : null;
             bool sentUnderParked = gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering;
@@ -449,7 +456,7 @@ namespace OtterLocomotion
             }
             float lead = Lead;
             offTrack = fresh ? 0f : offTrack * Mathf.Exp(-step / Mathf.Max(1e-3f, settleBL * BodyLength));
-            float height = Middle(lead) + offTrack, size = waveSize * Wave(lead, wavePhase);
+            float height = Middle(lead) + offTrack, size = waveSize * waving * Wave(lead, wavePhase);
             if (fresh)
             {
                 recording = true;
@@ -648,7 +655,7 @@ namespace OtterLocomotion
             rolledOver = WorldRoll(present);
             going = present.Ahead;
             float lead = Lead;
-            offTrack = present.position.y - Middle(lead) - waveSize * Wave(lead, wavePhase);
+            offTrack = present.position.y - Middle(lead) - waveSize * waving * Wave(lead, wavePhase);
             centre = present.position;
             centreFrame = PathPoint.Facing(Heading, false, centreFrame);
         }
