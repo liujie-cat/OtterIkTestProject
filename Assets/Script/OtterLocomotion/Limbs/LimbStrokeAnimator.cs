@@ -406,7 +406,9 @@ namespace OtterLocomotion
     /// the roll and pulls the body over; the shoulder blade reaches it out and draws it back. The spine sets off fast
     /// and slows as it settles, so the sweep is in the later part of the roll, which a shoulder can outrun; as the roll
     /// settles the paw comes round, folding in to its new rest. The paw on the side coming up presses in, its shoulder
-    /// blade drawn back, and is at its new rest by the time the chest is half over.
+    /// blade drawn back, and is at its new rest by the time the chest is half over. Standing up in the water (Periscope)
+    /// the stroke gives way as far as the otter stands: the sweep goes round level at the shoulder there, out of the
+    /// water, and the paws stay on the chest.
     /// </summary>
     [Serializable]
     public class ForeRoll
@@ -460,7 +462,7 @@ namespace OtterLocomotion
     /// (FlukeStroke), and standing up in the water tread it (HindTread); forepaws paddle round the shoulder, the
     /// shoulder blade reaching and drawing it (ForePaddle), and rest when they have nothing to do: under the chest on the belly, on
     /// the chest and belly on the back and tucked there in the dolphin wave (ChestRest), and standing up in the water
-    /// (Periscope) they are held there and do not paddle; in the water they trail the chest's turning (ForeFollow). Rolling
+    /// (Periscope) they are held there and do not paddle, nor stroke rolling over; in the water they trail the chest's turning (ForeFollow). Rolling
     /// over, the paw on the side going down sweeps back through the water against the roll and the other settles at its
     /// new rest, both as far as the chest has actually rolled (ForeRoll); round a roll's coil the paw on the outside of
     /// the way's bend sideways paddles it round instead, as round a turn (foreCurve). Paths hang
@@ -1177,7 +1179,7 @@ namespace OtterLocomotion
             if (rollingOver && (progress >= 1f || !brain.Posture.IsFlipping && progress > r.finishAt)) rollingOver = false;
             rollProgress = rollingOver ? progress : 1f;
             if (rollingOver && over > 2f * r.settled && over < 180f - 2f * r.settled) rollLead = ChestRoll > 0f ? 1 : -1;
-            float hold = r.enabled && rollingOver && rollLead != 0 ? r.Hold(rollProgress) * (1f - Coiling) : 0f;
+            float hold = r.enabled && rollingOver && rollLead != 0 ? r.Hold(rollProgress) * (1f - Coiling) * (1f - Upright) : 0f;
             rolling = Mathf.Lerp(rolling, hold, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, r.holdTime)));
         }
 
