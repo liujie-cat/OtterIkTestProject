@@ -50,7 +50,7 @@ namespace OtterLocomotion
         public SpineComposer composer;
         [Tooltip("The track's middle height above the water's surface along the spine (m): below it, so the back breaks the surface over the crests and goes under in the troughs; and how far it rises and falls about that (m).")]
         public float middle = -0.035f;
-        public float rise = 0.05f;
+        public float rise = 0.065f;
         [Tooltip("Where in the fluke's beat the hips go over a crest (cycles), which sets when the legs push on the wave.")]
         [Range(0f, 1f)] public float hipsCrest = 0.4f;
         [Tooltip("How stiffly the body is held to the track's height: the frequency (Hz) and damping (share of critical) it settles onto it with.")]

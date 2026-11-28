@@ -891,7 +891,7 @@ MonoBehaviour:
   animator: {fileID: 1693708013196542713}
   composer: {fileID: 3467172103659240246}
   middle: -0.035
-  rise: 0.05
+  rise: 0.065
   hipsCrest: 0.4
   holdFrequency: 4
   holdDamping: 1
