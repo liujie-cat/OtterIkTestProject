@@ -676,6 +676,13 @@ namespace OtterLocomotion
             return new Vector4(-Vector3.Dot(wrist, back) * 100f, Vector3.Dot(wrist, outward) * 100f, reached * 100f, Mathf.Max(PaddleEngagement(l.size), l.curving));
         }
 
+        /// <summary>The way a forepaw's palm faces (world, unit; toward the midline at rest); zero for a hind foot.</summary>
+        public Vector3 ForePalm(LimbId limb)
+        {
+            var l = limbs[(int)limb];
+            return l.valid && l.paw != null && OtterRig.IsFore(limb) ? l.paw.TransformDirection(l.palmLocal).normalized : Vector3.zero;
+        }
+
         /// <summary>A hind flipper's turn from its rest on the shin as the ankle's flex, evert and splay (deg, Angles); zeros for a forepaw.</summary>
         public Vector3 AnkleAngles(LimbId limb)
         {

@@ -167,6 +167,11 @@ namespace OtterLocomotion.Testing
             public Vector3[] foreRoll;
             /// <summary>Per forepaw: how deep its wrist lies under the surface (cm), NaN without a Water.</summary>
             public float[] foreDepth;
+            /// <summary>Per forepaw in the water, the palm pressing on it as it moves against the chest's place (not with the
+            /// body's swim, but with its turning): the water's push back on the palm turns the body about its centre of mass,
+            /// and of that turn this much goes the way the chest turns (m²/s per unit of the water's resistance, - = against
+            /// it), out of this much in all.</summary>
+            public float[] foreHelp, foreTorque;
             /// <summary>How fast the chest bone turns in the world (deg/s), and its roll over without the bank (deg, LimbStrokeAnimator.ChestRoll).</summary>
             public float chestSpin, chestOver;
             public Posture posture;
@@ -236,6 +241,8 @@ namespace OtterLocomotion.Testing
         private bool hasPrevChest;
         private static readonly LimbId[] Forepaws = { LimbId.FL, LimbId.FR };
         private readonly Transform[] wrists = new Transform[2];
+        // each wrist from the chest bone last frame (world)
+        private readonly Vector3[] prevWristOff = new Vector3[2];
 
         private void Start()
         {
@@ -499,9 +506,33 @@ namespace OtterLocomotion.Testing
             s.foreRoll = Forepaws.Select(id => animator != null ? animator.ForeRolling(id) : Vector3.zero).ToArray();
             s.foreDepth = wrists.Select(w => water != null && w != null ? water.Depth(w.position) * 100f : float.NaN).ToArray();
             s.chestOver = animator != null ? animator.ChestRoll : 0f;
+            s.foreHelp = new float[Forepaws.Length];
+            s.foreTorque = new float[Forepaws.Length];
             if (chest != null)
             {
                 s.chestSpin = hasPrevChest ? Quaternion.Angle(prevChest, chest.rotation) / dt : 0f;
+                Vector3 spin = Vector3.zero;
+                if (hasPrevChest)
+                {
+                    (chest.rotation * Quaternion.Inverse(prevChest)).ToAngleAxis(out float angle, out Vector3 axis);
+                    if (angle > 180f) angle -= 360f;
+                    if (Mathf.Abs(angle) > 1e-4f) spin = axis.normalized * (angle * Mathf.Deg2Rad / dt);
+                }
+                Vector3 centre = rb != null ? rb.worldCenterOfMass : body.position;
+                for (int k = 0; k < Forepaws.Length; k++)
+                {
+                    if (wrists[k] == null) continue;
+                    Vector3 off = wrists[k].position - chest.position;
+                    Vector3 palm = animator != null ? animator.ForePalm(Forepaws[k]) : Vector3.zero;
+                    if (hasPrevChest && palm != Vector3.zero && s.foreWet[k] > 0.5f && spin != Vector3.zero)
+                    {
+                        Vector3 push = -Vector3.Dot((off - prevWristOff[k]) / dt, palm) * palm;
+                        Vector3 torque = Vector3.Cross(wrists[k].position - centre, push);
+                        s.foreHelp[k] = Vector3.Dot(torque, spin.normalized);
+                        s.foreTorque[k] = torque.magnitude;
+                    }
+                    prevWristOff[k] = off;
+                }
                 prevChest = chest.rotation;
                 hasPrevChest = true;
             }
@@ -682,6 +713,8 @@ namespace OtterLocomotion.Testing
             // the chest's roll over without the bank (deg); each forepaw's share of the roll's stroke, how far over to its rest on the chest, its arm's angle about the chest's length from straight down (deg), and how deep its wrist is (cm)
             sb.Append(",chestOver");
             foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_roll,").Append(id).Append("_over,").Append(id).Append("_arm,").Append(id).Append("_depth");
+            // each forepaw's push on the water turning the body the way the chest turns, and in all (cm²/s)
+            foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_help,").Append(id).Append("_torque");
             // along the back, nose to tail tip: each point's height above the surface and ahead of the chest along the
             // heading (cm), and each piece's pitch (deg, + = the end toward the head up)
             if (backBones != null)
@@ -745,6 +778,8 @@ namespace OtterLocomotion.Testing
                 for (int k = 0; k < s.foreRoll.Length; k++)
                     sb.Append(string.Format(ci, ",{0:F2},{1:F2},{2:F1},", s.foreRoll[k].x, s.foreRoll[k].y, s.foreRoll[k].z))
                         .Append(float.IsNaN(s.foreDepth[k]) ? "" : s.foreDepth[k].ToString("F1", ci));
+                for (int k = 0; k < Forepaws.Length; k++)
+                    sb.Append(string.Format(ci, ",{0:F1},{1:F1}", s.foreHelp[k] * 1e4f, s.foreTorque[k] * 1e4f));
                 if (backBones != null)
                 {
                     foreach (var h in s.backHeight) sb.Append(',').Append(h.ToString("F2", ci));
@@ -881,6 +916,18 @@ namespace OtterLocomotion.Testing
                 paddles.Add($"{Forepaws[k]} {on.Count / (float)idx.Count:P0} of frames: wrist fwd {on.Min(p => p.x):F1}..{on.Max(p => p.x):F1} out {on.Min(p => p.y):F1}..{on.Max(p => p.y):F1} cm from the shoulder at rest, which its blade takes {on.Min(p => p.z):F1}..{on.Max(p => p.z):F1} cm forward");
             }
             sb.AppendLine("  paddle: " + (paddles.Count > 0 ? string.Join(" | ", paddles) : "none"));
+            // of all the paws' pushes on the water turn the body, the share that goes the way the chest turns
+            var pushes = new List<string>();
+            for (int k = 0; k < Forepaws.Length; k++)
+            {
+                var on = idx.Where(i => samples[i].foreTorque[k] > 0f).ToList();
+                float all = on.Sum(i => samples[i].foreTorque[k]);
+                if (all <= 0f) continue;
+                float help = on.Sum(i => samples[i].foreHelp[k]);
+                int pushing = on.Count(i => samples[i].foreTorque[k] > 1e-3f);
+                pushes.Add($"{Forepaws[k]} pushes {pushing / (float)idx.Count:P0} of frames, {(help / all).ToString("+0.00;-0.00", ci)} of its turn the chest's way");
+            }
+            if (pushes.Count > 0) sb.AppendLine("  pushes vs the turn: " + string.Join(" | ", pushes));
             // rolling over: how far and how fast the chest goes over, the leading paw's sweep back through the water against
             // the roll and its reach, and when the other has got to its new rest
             var rolled = idx.Where(i => samples[i].foreRoll.Any(r => r.x > 0.05f)).ToList();
