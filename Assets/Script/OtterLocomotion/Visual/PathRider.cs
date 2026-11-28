@@ -176,20 +176,36 @@ namespace OtterLocomotion
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
         public Vector3 WayAhead(float distance) => path.Sample(distance).position;
 
-        /// <summary>How fast on average, between two whiles from now (s), the way round a roll's coil bends across to
-        /// the sides of its own belly ahead of the chest, the coil and any turn under it as one (deg/s, + toward its
-        /// right); its bend toward the belly or the back left out. Zero off one.</summary>
-        public float SideBendAhead(float from, float to)
+        /// <summary>How the way round a roll's coil turns the body that rides it, on average between two whiles from now
+        /// (s): the coil and any turn under it as one, its roll about its own length too, as the body's own turn (rad/s,
+        /// a rotation vector in the way's frame: x toward its right, y its back, z ahead), to be laid on the body as it
+        /// lies. Zero off one.</summary>
+        public Vector3 TurnAhead(float from, float to)
         {
-            if (Coiling <= 0f || to <= from) return 0f;
+            if (Coiling <= 0f || to <= from) return Vector3.zero;
             const int steps = 8;
-            float ds = Pace * (to - from) / steps, turned = 0f;
-            for (int k = 0; k < steps; k++)
+            float ds = Pace * (to - from) / steps;
+            Vector3 turned = Vector3.zero;
+            Quaternion last = path.Sample(Pace * from).frame;
+            for (int k = 1; k <= steps; k++)
             {
-                PathPoint p = path.Sample(Pace * from + (k + 0.5f) * ds);
-                turned += Vector3.Dot(Vector3.Cross(p.turn, p.Ahead), p.frame * Vector3.right) * ds;
+                Quaternion next = path.Sample(Pace * from + k * ds).frame;
+                (Quaternion.Inverse(last) * next).ToAngleAxis(out float angle, out Vector3 axis);
+                if (angle > 180f) angle -= 360f;
+                if (Mathf.Abs(angle) > 1e-4f) turned += axis * (angle * Mathf.Deg2Rad);
+                last = next;
             }
-            return turned * Mathf.Rad2Deg / (to - from);
+            return turned / (to - from);
+        }
+
+        /// <summary>How the way round a roll's coil carries a point with the chest by a while from now (s): turned about
+        /// where the way has the chest now as the way turns, and taken to where it has it then (world, a rigid move).
+        /// None off one.</summary>
+        public Matrix4x4 CarryAhead(float time)
+        {
+            if (Coiling <= 0f || time <= 0f) return Matrix4x4.identity;
+            PathPoint now = path.Sample(0f), then = path.Sample(Pace * time);
+            return Matrix4x4.TRS(then.position, then.frame * Quaternion.Inverse(now.frame), Vector3.one) * Matrix4x4.Translate(-now.position);
         }
 
         // how fast the chest goes along a maneuver's way (m/s): round the coil as much faster than its pace as the way

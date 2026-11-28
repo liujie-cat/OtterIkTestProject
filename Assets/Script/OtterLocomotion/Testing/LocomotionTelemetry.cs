@@ -172,6 +172,14 @@ namespace OtterLocomotion.Testing
             /// and of that turn this much goes the way the chest turns (m²/s per unit of the water's resistance, - = against
             /// it), out of this much in all.</summary>
             public float[] foreHelp, foreTorque;
+            /// <summary>Per forepaw in the water, the same of its push from its motion on the chest alone, the body's turn
+            /// left out, about the chest's own line (LimbStrokeAnimator.ForeCentre) rather than wherever the bent body's
+            /// centre of mass is: how far its stroke across the body presses the water the way that turns the body the
+            /// way the chest turns (m²/s, - = against it).</summary>
+            public float[] foreStroke;
+            /// <summary>The forepaws' paddle round a roll's coil (LimbStrokeAnimator.CurvePaddle): side, phase, tilt (deg)
+            /// and the help it was reckoned to give (cm²/s).</summary>
+            public Vector4 curvePaddle;
             /// <summary>How fast the chest bone turns in the world (deg/s), and its roll over without the bank (deg, LimbStrokeAnimator.ChestRoll).</summary>
             public float chestSpin, chestOver;
             public Posture posture;
@@ -242,7 +250,7 @@ namespace OtterLocomotion.Testing
         private static readonly LimbId[] Forepaws = { LimbId.FL, LimbId.FR };
         private readonly Transform[] wrists = new Transform[2];
         // each wrist from the chest bone last frame (world)
-        private readonly Vector3[] prevWristOff = new Vector3[2];
+        private readonly Vector3[] prevWristOff = new Vector3[2], prevWristOnChest = new Vector3[2];
 
         private void Start()
         {
@@ -508,6 +516,8 @@ namespace OtterLocomotion.Testing
             s.chestOver = animator != null ? animator.ChestRoll : 0f;
             s.foreHelp = new float[Forepaws.Length];
             s.foreTorque = new float[Forepaws.Length];
+            s.foreStroke = new float[Forepaws.Length];
+            s.curvePaddle = animator != null ? animator.CurvePaddle : Vector4.zero;
             if (chest != null)
             {
                 s.chestSpin = hasPrevChest ? Quaternion.Angle(prevChest, chest.rotation) / dt : 0f;
@@ -519,10 +529,11 @@ namespace OtterLocomotion.Testing
                     if (Mathf.Abs(angle) > 1e-4f) spin = axis.normalized * (angle * Mathf.Deg2Rad / dt);
                 }
                 Vector3 centre = rb != null ? rb.worldCenterOfMass : body.position;
+                Vector3 foreCentre = animator != null ? animator.ForeCentre : centre;
                 for (int k = 0; k < Forepaws.Length; k++)
                 {
                     if (wrists[k] == null) continue;
-                    Vector3 off = wrists[k].position - chest.position;
+                    Vector3 off = wrists[k].position - chest.position, onChest = Quaternion.Inverse(chest.rotation) * off;
                     Vector3 palm = animator != null ? animator.ForePalm(Forepaws[k]) : Vector3.zero;
                     if (hasPrevChest && palm != Vector3.zero && s.foreWet[k] > 0.5f && spin != Vector3.zero)
                     {
@@ -530,8 +541,11 @@ namespace OtterLocomotion.Testing
                         Vector3 torque = Vector3.Cross(wrists[k].position - centre, push);
                         s.foreHelp[k] = Vector3.Dot(torque, spin.normalized);
                         s.foreTorque[k] = torque.magnitude;
+                        Vector3 across = chest.rotation * (onChest - prevWristOnChest[k]) / dt;
+                        s.foreStroke[k] = Vector3.Dot(Vector3.Cross(wrists[k].position - foreCentre, -Vector3.Dot(across, palm) * palm), spin.normalized);
                     }
                     prevWristOff[k] = off;
+                    prevWristOnChest[k] = onChest;
                 }
                 prevChest = chest.rotation;
                 hasPrevChest = true;
@@ -713,8 +727,10 @@ namespace OtterLocomotion.Testing
             // the chest's roll over without the bank (deg); each forepaw's share of the roll's stroke, how far over to its rest on the chest, its arm's angle about the chest's length from straight down (deg), and how deep its wrist is (cm)
             sb.Append(",chestOver");
             foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_roll,").Append(id).Append("_over,").Append(id).Append("_arm,").Append(id).Append("_depth");
-            // each forepaw's push on the water turning the body the way the chest turns, and in all (cm²/s)
-            foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_help,").Append(id).Append("_torque");
+            // each forepaw's push on the water turning the body the way the chest turns, in all, and from its stroke
+            // across the body alone (cm²/s)
+            foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_help,").Append(id).Append("_torque,").Append(id).Append("_stroke");
+            sb.Append(",curveSide,curvePhase,curveTilt,curveHelp");
             // along the back, nose to tail tip: each point's height above the surface and ahead of the chest along the
             // heading (cm), and each piece's pitch (deg, + = the end toward the head up)
             if (backBones != null)
@@ -779,7 +795,8 @@ namespace OtterLocomotion.Testing
                     sb.Append(string.Format(ci, ",{0:F2},{1:F2},{2:F1},", s.foreRoll[k].x, s.foreRoll[k].y, s.foreRoll[k].z))
                         .Append(float.IsNaN(s.foreDepth[k]) ? "" : s.foreDepth[k].ToString("F1", ci));
                 for (int k = 0; k < Forepaws.Length; k++)
-                    sb.Append(string.Format(ci, ",{0:F1},{1:F1}", s.foreHelp[k] * 1e4f, s.foreTorque[k] * 1e4f));
+                    sb.Append(string.Format(ci, ",{0:F1},{1:F1},{2:F1}", s.foreHelp[k] * 1e4f, s.foreTorque[k] * 1e4f, s.foreStroke[k] * 1e4f));
+                sb.Append(string.Format(ci, ",{0:F0},{1:F3},{2:F0},{3:F1}", s.curvePaddle.x, s.curvePaddle.y, s.curvePaddle.z, s.curvePaddle.w));
                 if (backBones != null)
                 {
                     foreach (var h in s.backHeight) sb.Append(',').Append(h.ToString("F2", ci));
