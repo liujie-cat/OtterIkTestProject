@@ -5,6 +5,7 @@ using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace OtterLocomotion.EditorTools
 {
@@ -13,12 +14,29 @@ namespace OtterLocomotion.EditorTools
     /// Logs/WebTestBuild.txt. Gzip with the decompression fallback, so any static server or itch.io can serve it as it
     /// is. Run with the editor closed:
     /// Unity -batchmode -quit -projectPath . -buildTarget WebGL -executeMethod OtterLocomotion.EditorTools.WebTestBuild.Build
+    /// or from the open editor (Tools/Otter Locomotion/Build Web Test), which goes back to its own platform after.
     /// </summary>
     static class WebTestBuild
     {
         const string Scene = "Assets/Scenes/OtterDemo.unity";
         const string Output = "Builds/WebTest";
         const string ResultFile = "Logs/WebTestBuild.txt";
+
+        [MenuItem("Tools/Otter Locomotion/Build Web Test")]
+        static void BuildInEditor()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                Debug.LogWarning("[WebTestBuild] Stop Play before building for the browser.");
+                return;
+            }
+            if (Enumerable.Range(0, SceneManager.sceneCount).Any(i => SceneManager.GetSceneAt(i).isDirty))
+                Debug.LogWarning($"[WebTestBuild] Builds {Scene} as saved; the open scene's unsaved changes are left out.");
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            Build();
+            if (EditorUserBuildSettings.activeBuildTarget != target)
+                EditorUserBuildSettings.SwitchActiveBuildTarget(BuildPipeline.GetBuildTargetGroup(target), target);
+        }
 
         public static void Build()
         {
