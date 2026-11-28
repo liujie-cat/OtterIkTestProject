@@ -676,12 +676,15 @@ namespace OtterLocomotion
         // (WorldRoll), and laid turned back by what that is more than the frame's own roll, which comes to the same, so
         // letting go of the path the joint stays as it lies in the world rather than rolling over with the frame's belly,
         // which over the top of a loop is up. Each segment lies along the path as far as its weight where it lies, when
-        // the body lies along it at all (based)
+        // the body lies along it at all (based). Through a maneuver the physics steps take the chest along its way
+        // (Steer) and the body is shown short of where the last of them took it, so it is laid back along the way by as
+        // far: round the coil frame by frame, not only in the steps
         private void Lay(bool based)
         {
             int n = shadows.Length;
             Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
-            PathPoint present = path.Present;
+            float shownAt = maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : 0f;
+            PathPoint present = path.Sample(shownAt);
             Vector3 chest = present.position, ahead = Vector3.zero;
             Vector3 up = fromRoot * (restBody * Vector3.up), bodyUp = Vector3.ProjectOnPlane(up, present.Ahead);
             // over the top of a loop the frames lie belly up (PathPoint.Level); and the body's roll about a way all but
@@ -691,7 +694,7 @@ namespace OtterLocomotion
             Quaternion roll = bodyUp.sqrMagnitude > 1e-4f && steep < 1f
                 ? Quaternion.Slerp(Quaternion.Inverse(present.Level) * Quaternion.LookRotation(present.Ahead, bodyUp), Quaternion.identity, steep)
                 : Quaternion.identity;
-            float aheadAt = 0f;
+            float aheadAt = shownAt;
             for (int i = n - 2; i >= 0; i--)
             {
                 float length = restSegment[i].magnitude, near = aheadAt, far = aheadAt - 3f * length - 0.05f;
