@@ -172,13 +172,17 @@ namespace OtterLocomotion.Testing
             /// and of that turn this much goes the way the chest turns (m²/s per unit of the water's resistance, - = against
             /// it), out of this much in all.</summary>
             public float[] foreHelp, foreTorque;
-            /// <summary>Per forepaw in the water, the same of its push from its motion on the chest alone, the body's turn
-            /// left out, about the chest's own line (LimbStrokeAnimator.ForeCentre) rather than wherever the bent body's
-            /// centre of mass is: how far its stroke across the body presses the water the way that turns the body the
-            /// way the chest turns (m²/s, - = against it).</summary>
-            public float[] foreStroke;
-            /// <summary>The forepaws' paddle round a roll's coil (LimbStrokeAnimator.CurvePaddle): side, phase, tilt (deg)
-            /// and the help it was reckoned to give (cm²/s).</summary>
+            /// <summary>Per forepaw in the water, the fan its stroke across the body sweeps round its shoulder (the arm crossed
+            /// with its motion on the chest, the body's turn left out) against the way the chest turns, its roll about the
+            /// spine counted the more (LimbStrokeAnimator.CurveAxis): + = the paw goes round against the turn, pressing the
+            /// water the way that turns the body (m²/s).</summary>
+            public float[] foreFan;
+            /// <summary>Per forepaw moving on the chest, how its palm meets its motion there (+1 = the palm square to it and
+            /// leading, 0 = edge-on, -1 = the back of the paw leading; NaN when all but still), and how square the paddle
+            /// means it to be (LimbStrokeAnimator.ForeSquare, 0..1).</summary>
+            public float[] forePalm, foreSquare;
+            /// <summary>The forepaws' paddle round a roll's coil (LimbStrokeAnimator.CurvePaddle): side, phase, how far its arc
+            /// is turned (deg) and the fan it was reckoned to sweep against the turn (cm²/s).</summary>
             public Vector4 curvePaddle;
             /// <summary>How fast the chest bone turns in the world (deg/s), and its roll over without the bank (deg, LimbStrokeAnimator.ChestRoll).</summary>
             public float chestSpin, chestOver;
@@ -516,7 +520,9 @@ namespace OtterLocomotion.Testing
             s.chestOver = animator != null ? animator.ChestRoll : 0f;
             s.foreHelp = new float[Forepaws.Length];
             s.foreTorque = new float[Forepaws.Length];
-            s.foreStroke = new float[Forepaws.Length];
+            s.foreFan = new float[Forepaws.Length];
+            s.forePalm = Enumerable.Repeat(float.NaN, Forepaws.Length).ToArray();
+            s.foreSquare = Forepaws.Select(id => animator != null ? animator.ForeSquare(id) : 0f).ToArray();
             s.curvePaddle = animator != null ? animator.CurvePaddle : Vector4.zero;
             if (chest != null)
             {
@@ -529,20 +535,21 @@ namespace OtterLocomotion.Testing
                     if (Mathf.Abs(angle) > 1e-4f) spin = axis.normalized * (angle * Mathf.Deg2Rad / dt);
                 }
                 Vector3 centre = rb != null ? rb.worldCenterOfMass : body.position;
-                Vector3 foreCentre = animator != null ? animator.ForeCentre : centre;
                 for (int k = 0; k < Forepaws.Length; k++)
                 {
                     if (wrists[k] == null) continue;
                     Vector3 off = wrists[k].position - chest.position, onChest = Quaternion.Inverse(chest.rotation) * off;
                     Vector3 palm = animator != null ? animator.ForePalm(Forepaws[k]) : Vector3.zero;
+                    Vector3 across = chest.rotation * (onChest - prevWristOnChest[k]) / dt;
+                    if (hasPrevChest && palm != Vector3.zero && across.magnitude > 0.05f) s.forePalm[k] = Vector3.Dot(palm, across.normalized);
                     if (hasPrevChest && palm != Vector3.zero && s.foreWet[k] > 0.5f && spin != Vector3.zero)
                     {
                         Vector3 push = -Vector3.Dot((off - prevWristOff[k]) / dt, palm) * palm;
                         Vector3 torque = Vector3.Cross(wrists[k].position - centre, push);
                         s.foreHelp[k] = Vector3.Dot(torque, spin.normalized);
                         s.foreTorque[k] = torque.magnitude;
-                        Vector3 across = chest.rotation * (onChest - prevWristOnChest[k]) / dt;
-                        s.foreStroke[k] = Vector3.Dot(Vector3.Cross(wrists[k].position - foreCentre, -Vector3.Dot(across, palm) * palm), spin.normalized);
+                        Vector3 arm = wrists[k].position - animator.ForeShoulder(Forepaws[k]);
+                        s.foreFan[k] = Vector3.Dot(Vector3.Cross(arm, -across), animator.CurveAxis(spin));
                     }
                     prevWristOff[k] = off;
                     prevWristOnChest[k] = onChest;
@@ -727,10 +734,11 @@ namespace OtterLocomotion.Testing
             // the chest's roll over without the bank (deg); each forepaw's share of the roll's stroke, how far over to its rest on the chest, its arm's angle about the chest's length from straight down (deg), and how deep its wrist is (cm)
             sb.Append(",chestOver");
             foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_roll,").Append(id).Append("_over,").Append(id).Append("_arm,").Append(id).Append("_depth");
-            // each forepaw's push on the water turning the body the way the chest turns, in all, and from its stroke
-            // across the body alone (cm²/s)
-            foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_help,").Append(id).Append("_torque,").Append(id).Append("_stroke");
-            sb.Append(",curveSide,curvePhase,curveTilt,curveHelp");
+            // each forepaw's push on the water turning the body the way the chest turns, and in all (cm²/s); the fan its
+            // stroke sweeps round its shoulder against the turn (cm²/s), how its palm meets its stroke (-1..1) and how
+            // square it is meant to (0..1)
+            foreach (var id in Forepaws) sb.Append(',').Append(id).Append("_help,").Append(id).Append("_torque,").Append(id).Append("_fan,").Append(id).Append("_palm,").Append(id).Append("_sq");
+            sb.Append(",curveSide,curvePhase,curveTurn,curveFan");
             // along the back, nose to tail tip: each point's height above the surface and ahead of the chest along the
             // heading (cm), and each piece's pitch (deg, + = the end toward the head up)
             if (backBones != null)
@@ -795,7 +803,9 @@ namespace OtterLocomotion.Testing
                     sb.Append(string.Format(ci, ",{0:F2},{1:F2},{2:F1},", s.foreRoll[k].x, s.foreRoll[k].y, s.foreRoll[k].z))
                         .Append(float.IsNaN(s.foreDepth[k]) ? "" : s.foreDepth[k].ToString("F1", ci));
                 for (int k = 0; k < Forepaws.Length; k++)
-                    sb.Append(string.Format(ci, ",{0:F1},{1:F1},{2:F1}", s.foreHelp[k] * 1e4f, s.foreTorque[k] * 1e4f, s.foreStroke[k] * 1e4f));
+                    sb.Append(string.Format(ci, ",{0:F1},{1:F1},{2:F1},", s.foreHelp[k] * 1e4f, s.foreTorque[k] * 1e4f, s.foreFan[k] * 1e4f))
+                        .Append(float.IsNaN(s.forePalm[k]) ? "" : s.forePalm[k].ToString("F2", ci))
+                        .Append(',').Append(s.foreSquare[k].ToString("F2", ci));
                 sb.Append(string.Format(ci, ",{0:F0},{1:F3},{2:F0},{3:F1}", s.curvePaddle.x, s.curvePaddle.y, s.curvePaddle.z, s.curvePaddle.w));
                 if (backBones != null)
                 {
@@ -945,6 +955,19 @@ namespace OtterLocomotion.Testing
                 pushes.Add($"{Forepaws[k]} pushes {pushing / (float)idx.Count:P0} of frames, {(help / all).ToString("+0.00;-0.00", ci)} of its turn the chest's way");
             }
             if (pushes.Count > 0) sb.AppendLine("  pushes vs the turn: " + string.Join(" | ", pushes));
+            // of the fan each paw sweeps round its shoulder, the share that goes round against the turn, and how its palm
+            // meets its stroke in the water while it paddles meaning it square
+            var fans = new List<string>();
+            for (int k = 0; k < Forepaws.Length; k++)
+            {
+                float all = idx.Sum(i => Mathf.Abs(samples[i].foreFan[k]));
+                if (all <= 0f) continue;
+                var palms = idx.Where(i => samples[i].forePaddle[k].w > 0.5f && samples[i].foreSquare[k] > 0.5f && samples[i].foreWet[k] > 0.5f && !float.IsNaN(samples[i].forePalm[k]))
+                    .Select(i => samples[i].forePalm[k]).ToList();
+                string palm = palms.Count > 0 ? $", palm on its stroke {palms.Average().ToString("+0.00;-0.00", ci)} (low 10% {P(palms, 0.1f).ToString("+0.00;-0.00", ci)})" : "";
+                fans.Add($"{Forepaws[k]} {(idx.Sum(i => samples[i].foreFan[k]) / all).ToString("+0.00;-0.00", ci)} of its fan against the turn{palm}");
+            }
+            if (fans.Count > 0) sb.AppendLine("  fans vs the turn: " + string.Join(" | ", fans));
             // rolling over: how far and how fast the chest goes over, the leading paw's sweep back through the water against
             // the roll and its reach, and when the other has got to its new rest
             var rolled = idx.Where(i => samples[i].foreRoll.Any(r => r.x > 0.05f)).ToList();
