@@ -195,9 +195,10 @@ namespace OtterLocomotion
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
-            // up, carrying the legs round with them: no stroke of theirs either
+            // up, carrying the legs round with them: no stroke of theirs either, as far as the hips' own turn and travel
+            // below, held to the path as they roll over, do not carry them round already
             float raised = periscope != null && periscope.isActiveAndEnabled ? periscope.Raised : 0f;
-            Quaternion stand = Quaternion.AngleAxis(previousRaised - raised, root.right);
+            Quaternion stand = Quaternion.AngleAxis((previousRaised - raised) * (1f - hipsLying), root.right);
             Vector3 hang = chest != null ? chest.position : pivot;
             // rolling over, the hips turn round the body's length, carrying the legs round with them, and as far as the
             // body is held to the path or the hips still swim a maneuver's way after it (PathRider.HipsOnManeuver),
