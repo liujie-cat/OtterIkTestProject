@@ -175,9 +175,21 @@ namespace OtterLocomotion
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
         public Vector3 WayAhead(float distance) => path.Sample(distance).position;
 
-        /// <summary>How fast the way turns the chest round a roll's coil, toward the inside of its bend (deg/s, in the
-        /// world); zero off one.</summary>
-        public Vector3 Bend => Coiling > 0f ? Vector3.Cross(path.Present.turn, path.Present.Ahead) * (Pace * Mathf.Rad2Deg) : Vector3.zero;
+        /// <summary>How fast on average, between two whiles from now (s), the way round a roll's coil bends across to
+        /// the sides of its own belly ahead of the chest, the coil and any turn under it as one (deg/s, + toward its
+        /// right); its bend toward the belly or the back left out. Zero off one.</summary>
+        public float SideBendAhead(float from, float to)
+        {
+            if (Coiling <= 0f || to <= from) return 0f;
+            const int steps = 8;
+            float ds = Pace * (to - from) / steps, turned = 0f;
+            for (int k = 0; k < steps; k++)
+            {
+                PathPoint p = path.Sample(Pace * from + (k + 0.5f) * ds);
+                turned += Vector3.Dot(Vector3.Cross(p.turn, p.Ahead), p.frame * Vector3.right) * ds;
+            }
+            return turned * Mathf.Rad2Deg / (to - from);
+        }
 
         // how fast the chest goes along a maneuver's way (m/s): round the coil as much faster than its pace as the way
         // there is longer than the base way under it, so the base way goes on at its pace

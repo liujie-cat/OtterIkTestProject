@@ -397,7 +397,8 @@ namespace OtterLocomotion
     }
 
     /// <summary>
-    /// Forepaws in a roll over, paced by how far the chest has rolled, as the spine actually rolls it. The paw on the
+    /// Forepaws in a roll over, paced by how far the chest has rolled, as the spine actually rolls it; round a roll's
+    /// coil the way's paddle takes its place (LimbStrokeAnimator.foreCurve). The paw on the
     /// side the body rolls down onto takes one big stroke across the roll, in the plane the shoulder turns in about the
     /// chest's length: reaching out for the catch toward the side facing down as the roll starts (the belly, rolling
     /// onto the back; the back, rolling onto the belly) and riding round with the chest, it sweeps round the shoulder
@@ -461,8 +462,8 @@ namespace OtterLocomotion
     /// the chest and belly on the back and tucked there in the dolphin wave (ChestRest), and standing up in the water
     /// (Periscope) they are held there and do not paddle; in the water they trail the chest's turning (ForeFollow). Rolling
     /// over, the paw on the side going down sweeps back through the water against the roll and the other settles at its
-    /// new rest, both as far as the chest has actually rolled (ForeRoll); round the roll's coil those in the water
-    /// paddle the way round its bends as round a turn (foreCurve), but for the one taking the roll's stroke. Paths hang
+    /// new rest, both as far as the chest has actually rolled (ForeRoll); round a roll's coil the paw on the outside of
+    /// the way's bend sideways paddles it round instead, as round a turn (foreCurve). Paths hang
     /// off the chest / hip bone, so they follow the spine's bend and roll. After the IK solve the hind flippers are turned at
     /// the ankle and toes (FlipperPose) to paddle, square through the push and trailing in the flow through the draw;
     /// the forepaws are turned square through their sweep and edge-on through the recovery, and on the back laid flat on the chest.
@@ -496,8 +497,10 @@ namespace OtterLocomotion
         public ChestRest chestRest = new ChestRest();
         public ForeFollow foreFollow = new ForeFollow();
         public ForeRoll foreRoll = new ForeRoll();
-        [Tooltip("Round a roll's coil (PathRider.Bend) the forepaws in the water paddle the way round as they do a turn swimming prone: the paw on the outside of the bend sculls out like a single oar, both together where it bends toward the belly or the back, once for so many degrees it turns (the rhythm's foreTurnPerStroke, at its paddling rates). The paw taking the roll's stroke keeps to it.")]
+        [Tooltip("Round a roll's coil the forepaws paddle the way the body swims, the coil and any turn under it as one (PathRider.SideBendAhead), as they do a turn swimming prone: only the paw on the outside of its bend across the sides of the way's belly, sculling out like a single oar, once for so many degrees it turns (the rhythm's foreTurnPerStroke, at its paddling rates), and only in the water; a bend toward the belly or the back paddles neither. The rhythm's paddles and the roll's own stroke (ForeRoll) give way to it.")]
         public bool foreCurve = true;
+        [Tooltip("How far ahead the forepaws read the way round a roll's coil (s): a paw reaches for its catch as a bend comes and sweeps through it, and a bend turning the way through less than half a stroke's worth there is let pass.")]
+        public float curveAhead = 0.5f;
         [Tooltip("Time constant of a stroke growing in when a limb starts and fading out when it rests (s).")]
         public float sizeTime = 0.1f;
         [Tooltip("Time constant of the written IK targets (s); hides the jump when a new stroke changes direction.")]
@@ -536,8 +539,9 @@ namespace OtterLocomotion
             public float length;
             /// <summary>Current stroke size, a fraction of the full stroke: the paddle's arc for a forepaw, the kick loop for a hind foot.</summary>
             public float size;
-            /// <summary>Forepaw: the size of its paddle round a roll's coil (foreCurve), as size is of the rhythm's.</summary>
-            public float curve;
+            /// <summary>Forepaw: the size of its paddle round a roll's coil (foreCurve), as size is of the rhythm's, and how
+            /// far it has taken it up (0..1).</summary>
+            public float curve, curving;
             /// <summary>Hind foot: how far its kick loop swings about the hip's dorso-ventral axis (deg, + = out).</summary>
             public float yaw;
             public AdvancedTwoBoneIK ik;
@@ -607,8 +611,10 @@ namespace OtterLocomotion
         private float rollProgress = 1f;
         private int rollLead;
         private float rolling;
-        /// <summary>The forepaws' paddle round a roll's coil (foreCurve): one stroke for both, each paw taking as much of it as the bend is its own.</summary>
+        /// <summary>The forepaws' paddle round a roll's coil (foreCurve): one stroke, and the side whose paw takes it (-1
+        /// left, +1 right, 0 neither), the one the way bends away from across the chest.</summary>
         private LimbStroke curve;
+        private int curveSide;
 
         public bool HasLimbs => limbs.Any(l => l.valid);
 
@@ -667,7 +673,7 @@ namespace OtterLocomotion
             KickAxes(l, out var joint, out var back, out var outward, out _);
             Vector3 wrist = l.ik.end.bone.position - joint;
             float reached = -Vector3.Dot(l.ik.root.bone.position - joint, back);
-            return new Vector4(-Vector3.Dot(wrist, back) * 100f, Vector3.Dot(wrist, outward) * 100f, reached * 100f, Mathf.Max(PaddleEngagement(l.size), PaddleEngagement(l.curve)));
+            return new Vector4(-Vector3.Dot(wrist, back) * 100f, Vector3.Dot(wrist, outward) * 100f, reached * 100f, Mathf.Max(PaddleEngagement(l.size), l.curving));
         }
 
         /// <summary>A hind flipper's turn from its rest on the shin as the ankle's flex, evert and splay (deg, Angles); zeros for a forepaw.</summary>
@@ -937,7 +943,7 @@ namespace OtterLocomotion
                 ref var l = ref limbs[i];
                 if (!l.valid || l.paw == null) continue;
                 if (!l.ik.alignEndRotation) l.paw.localRotation = l.pawRest;
-                float curving = PaddleEngagement(l.curve), engaged = Mathf.Max(PaddleEngagement(l.size), curving, l.rolling);
+                float curving = l.curving, engaged = Mathf.Max(PaddleEngagement(l.size), curving, l.rolling);
                 if (engaged > 1e-3f && l.sweep.sqrMagnitude > 1e-12f) l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l), engaged);
                 float supine = OnChest(l) * (1f - l.rolling) * (1f - curving);
                 if (supine < 1e-3f) continue;
@@ -1006,7 +1012,7 @@ namespace OtterLocomotion
             treadLift = Mathf.Lerp(treadLift, lift, grow);
             treadPhase = Mathf.Repeat(treadPhase + TreadRate * Time.deltaTime, 1f);
             Roll();
-            Vector3 bend = CurveStroke(Time.deltaTime);
+            float bend = CurveStroke(Time.deltaTime);
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1018,11 +1024,15 @@ namespace OtterLocomotion
                 else
                 {
                     RollOver(i, ref l);
-                    l.curve = Mathf.Lerp(l.curve, CurveSize(l, bend), grow);
+                    l.curve = Mathf.Lerp(l.curve, CurveSize(i, l, bend), grow);
+                    // taken up no faster than the paw reaches from rest for the catch
+                    float taken = PaddleEngagement(l.curve);
+                    l.curving = taken <= l.curving ? taken
+                        : Mathf.MoveTowards(l.curving, taken, Time.deltaTime * curve.rate / Mathf.Max(1e-3f, (1f - curve.powerFraction) * brain.rhythmSettings.resetWindow));
                 }
                 float phase = st.active ? Mathf.Repeat(st.phase + st.rate * ahead, 1f) : 0f;
                 Vector3 goal = RestLocal(i, l) + l.girdle.InverseTransformVector(StrokeOffset(i, l, st, phase));
-                float curving = fore ? PaddleEngagement(l.curve) : 0f;
+                float curving = fore ? l.curving : 0f;
                 if (curving > 0f) goal = Vector3.Lerp(goal, l.girdle.InverseTransformPoint(PaddleWrist(l, curve, curve.phase, l.curve)), curving);
                 // rolling over, the roll takes the forepaws from any paddle: the leading one into its stroke, the other to
                 // its rest unless it paddles round the coil
@@ -1119,7 +1129,7 @@ namespace OtterLocomotion
             if (rollingOver && (progress >= 1f || !brain.Posture.IsFlipping && progress > r.finishAt)) rollingOver = false;
             rollProgress = rollingOver ? progress : 1f;
             if (rollingOver && over > 2f * r.settled && over < 180f - 2f * r.settled) rollLead = ChestRoll > 0f ? 1 : -1;
-            float hold = r.enabled && rollingOver && rollLead != 0 ? r.Hold(rollProgress) : 0f;
+            float hold = r.enabled && rollingOver && rollLead != 0 ? r.Hold(rollProgress) * (1f - Coiling) : 0f;
             rolling = Mathf.Lerp(rolling, hold, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, r.holdTime)));
         }
 
@@ -1135,44 +1145,62 @@ namespace OtterLocomotion
 
         // how far the roll over takes a forepaw from its paddle: the leading paw into the roll's stroke, the other to its
         // rest as far as it is not paddling round the coil
-        private float Rolled(in Limb l) => Mathf.Max(l.rolling, rolling * (1f - PaddleEngagement(l.curve)));
+        private float Rolled(in Limb l) => Mathf.Max(l.rolling, rolling * (1f - l.curving));
 
-        // The forepaws' paddle round a roll's coil (foreCurve), paced as the rhythm paces a turn's: from the catch as the
-        // way starts turning, once for so many degrees it turns, and finishing the stroke under way once it has stopped;
-        // returns the way's turn (PathRider.Bend)
-        private Vector3 CurveStroke(float dt)
+        // how far a roll's coil takes the forepaws' paddling over from the rhythm and from the roll's own stroke (foreCurve)
+        private float Coiling => foreCurve && track != null && track.isActiveAndEnabled ? track.Coiling : 0f;
+
+        // The forepaws' paddle round a roll's coil (foreCurve), paced as the rhythm paces a turn's, by the way the coil and
+        // any turn under it make together just ahead (curveAhead): by how fast it bends across to one side of its belly,
+        // the side of the paw on its outside. A bend still to turn it through half a stroke's worth (foreTurnPerStroke)
+        // once the paw has reached for its catch sets that paw reaching, once for so many degrees it turns, and it
+        // finishes the stroke under way once the bend has eased to foreSteerFrom; the other paw takes it over only once
+        // the first has let go. Returns the bend (deg/s, + toward the way's right).
+        private float CurveStroke(float dt)
         {
-            Vector3 bend = foreCurve && track != null && track.isActiveAndEnabled ? track.Bend : Vector3.zero;
-            float rate = bend.magnitude, from = brain.actuatorSettings.foreSteerFrom;            var r = brain.rhythmSettings;
-            if (!curve.active && rate > from)
-                curve = new LimbStroke { active = true, direction = Vector2.up, powerFraction = r.forePaddle.powerFraction };
+            float bend = Coiling > 0f ? track.SideBendAhead(0f, curveAhead) : 0f;
+            var a = brain.actuatorSettings;
+            var r = brain.rhythmSettings;
+            var p = r.forePaddle;
+            float rate = Mathf.Abs(bend), reachCycles = (1f - p.powerFraction) * r.resetWindow;
+            if (Coiling > 0f && (!curve.active || limbs[(int)(curveSide < 0 ? LimbId.FL : LimbId.FR)].curving < 0.1f))
+            {
+                float reach = reachCycles / Mathf.Clamp(rate / Mathf.Max(1f, r.foreTurnPerStroke), p.minHz, p.maxHz);
+                float coming = track.SideBendAhead(reach, reach + curveAhead);
+                int next = coming > 0f ? -1 : 1;
+                if (next != curveSide && Mathf.Abs(coming) * curveAhead > 0.5f * r.foreTurnPerStroke)
+                {
+                    curveSide = next;
+                    curve = new LimbStroke { active = true, direction = Vector2.up, powerFraction = p.powerFraction, phase = 1f - reachCycles };
+                }
+            }
             if (!curve.active) return bend;
-            curve.rate = Mathf.Clamp(rate / Mathf.Max(1f, r.foreTurnPerStroke), r.forePaddle.minHz, r.forePaddle.maxHz);
+            float own = (bend > 0f ? -1 : 1) == curveSide ? rate : 0f;
+            curve.rate = Mathf.Clamp(own / Mathf.Max(1f, r.foreTurnPerStroke), p.minHz, p.maxHz);
             curve.phase += curve.rate * dt;
             if (curve.phase >= 1f)
             {
-                curve.phase = rate > from ? curve.phase - 1f : 0f;
-                curve.active = rate > from;
+                curve.active = own > a.foreSteerFrom;
+                curve.phase = curve.active ? curve.phase - 1f : 0f;
+                if (!curve.active) curveSide = 0;
             }
             return bend;
         }
 
-        // How big a forepaw's paddle round the coil is: all of it for the paw on the outside of the bend, both where it
-        // bends toward the belly or the back, from the lightest to the full as the way turns from ActuatorSettings'
-        // foreSteerFrom to foreSteerFull, as far as the body lies along it, and only where the middle of its sweep is in the water.
-        private float CurveSize(in Limb l, Vector3 bend)
+        // How big a forepaw's paddle round the coil is: none but for the paw taking the stroke, from the lightest to the
+        // full as the way bends toward its outside from ActuatorSettings' foreSteerFrom to foreSteerFull, as far as the
+        // body lies along it, and only where the middle of its sweep is in the water.
+        private float CurveSize(int i, in Limb l, float bend)
         {
-            float rate = bend.magnitude;
             var a = brain.actuatorSettings;
-            if (!curve.active || rate <= a.foreSteerFrom) return 0f;
+            float rate = Mathf.Max(0f, -OtterRig.Side((LimbId)i) * bend);
+            if (!curve.active || OtterRig.Side((LimbId)i) != curveSide || rate <= a.foreSteerFrom) return 0f;
             var p = forePaddle;
             KickAxes(l, out var joint, out var back, out var outward, out var belly);
-            Vector3 inside = bend / rate;
-            float share = Mathf.Clamp01(Mathf.Max(0f, -Vector3.Dot(inside, outward)) + Mathf.Abs(Vector3.Dot(inside, belly)));
             Vector3 at = p.Point(0.5f * curve.powerFraction, curve.powerFraction, 1f, 0f);
             Vector3 middle = joint + l.length * (-back * at.x + outward * at.y + belly * at.z);
             float wet = water != null ? Mathf.Clamp01(0.5f + water.Depth(middle) / Mathf.Max(1e-4f, foreFollow.wetDepth)) : 1f;
-            return p.Amplitude(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a.foreSteerFrom, a.foreSteerFull, rate))) * share * wet * track.Coiling;
+            return p.Amplitude(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a.foreSteerFrom, a.foreSteerFull, rate))) * wet * Coiling;
         }
 
         // The leading forepaw's wrist in the roll's stroke at a share of the roll (ForeRoll.Point), round its shoulder as
@@ -1190,7 +1218,7 @@ namespace OtterLocomotion
         // its arc, for the paw's set after the IK
         private void Paddle(int i, ref Limb l, in LimbStroke st, float phase)
         {
-            float engaged = PaddleEngagement(l.size), curving = PaddleEngagement(l.curve);
+            float engaged = PaddleEngagement(l.size), curving = l.curving;
             KickAxes(l, out var joint, out var back, out var outward, out var belly);
             // rolling over, the leading paw's shoulder blade reaches it out for the catch and draws it back through the
             // sweep; the other's draws the shoulder back and in, as far as it is not paddling round the coil
@@ -1250,7 +1278,7 @@ namespace OtterLocomotion
             l.hasCarried = true;
             float depth = water != null ? water.Depth(l.target.position) : (0.5f - brain.Posture.SupineFraction) * f.wetDepth;
             l.wet = Mathf.Clamp01(0.5f + depth / Mathf.Max(1e-4f, f.wetDepth));
-            float drag = l.wet * (1f - Mathf.Max(PaddleEngagement(l.size), PaddleEngagement(l.curve))) * (1f - rolling) * (1f - Mathf.Max(Fluke * chestRest.sprintTuck, Upright));
+            float drag = l.wet * (1f - Mathf.Max(PaddleEngagement(l.size), l.curving)) * (1f - rolling) * (1f - Mathf.Max(Fluke * chestRest.sprintTuck, Upright));
             Quaternion ride = chest * Quaternion.Inverse(l.chestBefore) * l.carried;
             Quaternion held = Quaternion.Slerp(ride, l.carried, drag);
             l.carried = Quaternion.Slerp(held, chest, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, f.lagTime)));
@@ -1482,7 +1510,7 @@ namespace OtterLocomotion
             // a limb with nothing left to do shrinks back to rest while its cycle runs out, e.g. forepaws folding as the otter rolls onto its back
             if (!st.active || st.parking) return 0f;
             return OtterRig.IsFore((LimbId)i)
-                ? forePaddle.Amplitude(st.drive) * (1f - Upright)
+                ? forePaddle.Amplitude(st.drive) * (1f - Upright) * (1f - Coiling)
                 : Mathf.Lerp(hindKick.Amplitude(st.drive), backKick.Amplitude(st.drive), brain.Posture.SupineFraction);
         }
 
