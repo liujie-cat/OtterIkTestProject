@@ -669,6 +669,16 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 228881561339161709, guid: af9d7f57704effa45868ed21c66315f0,
+        type: 3}
+      propertyPath: rollBL
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 228881561339161709, guid: af9d7f57704effa45868ed21c66315f0,
+        type: 3}
+      propertyPath: rollSwingBL
+      value: 0.7
+      objectReference: {fileID: 0}
     - target: {fileID: 1153797808283252380, guid: af9d7f57704effa45868ed21c66315f0,
         type: 3}
       propertyPath: m_LocalPosition.x
