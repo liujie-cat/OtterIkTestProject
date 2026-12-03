@@ -346,11 +346,17 @@ namespace OtterLocomotion
         [Range(0f, 1f)] public float ankleShare = 0.5f;
         [Tooltip("Time constant of the web following its hinge (s). The water damps it far more than its weight carries it on, so it eases straight in, never swinging past.")]
         public float turnTime = 0.02f;
+        [Tooltip("Time constant of filtering the ankle and web velocities inferred from consecutive IK poses (s). This removes frame-to-frame IK noise before it can turn the web.")]
+        public float flowFilterTime = 0.05f;
         [Tooltip("Time constant of the web taking up its kicking pose as a kick starts and lying back as it stops (s).")]
         public float standTime = 0.25f;
         [Tooltip("Web width while pushing and while drawing forward, as multiples of its rest width: toes spread wide and drawn together.")]
         public float spread = 1.25f;
         public float fold = 0.75f;
+
+        /// <summary>Follows a measured flow without passing its frame-to-frame finite-difference noise straight on.</summary>
+        public static Vector3 FilterFlow(Vector3 current, Vector3 measured, float timeConstant, float dt) =>
+            Vector3.Lerp(current, measured, 1f - Mathf.Exp(-dt / Mathf.Max(1e-4f, timeConstant)));
     }
 
     /// <summary>
@@ -588,12 +594,14 @@ namespace OtterLocomotion
             /// <summary>The ankle in the world last frame, for its path through the water.</summary>
             public Vector3 lastAnkle;
             public bool hasLastAnkle;
+            public Vector3 ankleFlow;
             /// <summary>In the fluke, which of the web's faces meets the water (±1, kept until the other is clearly nearer), 0 out of it.</summary>
             public float flukeFace;
             /// <summary>The web's middle in the world last frame where the leg carried it, before its turn, and the
             /// web's pitch into that path (deg).</summary>
             public Vector3 lastCarried;
             public bool hasLastCarried;
+            public Vector3 carriedFlow;
             public float flukePitch;
         }
 
@@ -607,6 +615,8 @@ namespace OtterLocomotion
         private bool started;
         /// <summary>The turn the hind kicks follow, -1..1 of a full turn, + = right.</summary>
         private float turn;
+        // the one forepaw allowed to paddle an underwater turn (-1 left, +1 right); zero while changing sides
+        private int underwaterPaddleSide;
         /// <summary>The treading's beat (cycles, the left foot's; the right runs half a cycle on), and how far toward
         /// its full size and pace the lift asked of it takes it (0..1).</summary>
         private float treadPhase, treadLift;
@@ -1063,6 +1073,7 @@ namespace OtterLocomotion
             treadPhase = Mathf.Repeat(treadPhase + TreadRate * Time.deltaTime, 1f);
             Roll();
             float turning = CurveStroke(Time.deltaTime);
+            SelectUnderwaterPaddle();
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1529,12 +1540,14 @@ namespace OtterLocomotion
                 Vector3 water = l.hasLastCarried ? (carried - l.lastCarried) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
                 l.lastCarried = carried;
                 l.hasLastCarried = true;
-                FlukePitch(ref l, water);
+                l.carriedFlow = FlipperPose.FilterFlow(l.carriedFlow, water, f.flowFilterTime, Time.deltaTime);
+                FlukePitch(ref l, l.carriedFlow);
                 Vector3 ankleAt = l.end.position;
                 Vector3 flow = l.hasLastAnkle ? (ankleAt - l.lastAnkle) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
                 l.lastAnkle = ankleAt;
                 l.hasLastAnkle = true;
-                Hinge(i, ref l, flow, turnOut, out var sole, out var toes);
+                l.ankleFlow = FlipperPose.FilterFlow(l.ankleFlow, flow, f.flowFilterTime, Time.deltaTime);
+                Hinge(i, ref l, l.ankleFlow, turnOut, out var sole, out var toes);
                 Vector3 goal = l.stand * Limit(Angles(rest, Quaternion.LookRotation(toes, sole), l.side), l.ankle);
                 Quaternion held = l.girdle.rotation * l.poseLocal;
                 if (Fluke > 1e-3f) goal = Vector3.Lerp(goal, FlukeAngles(ref l, rest, held * Vector3.up), Fluke);
@@ -1709,19 +1722,49 @@ namespace OtterLocomotion
                 l.hinge = 0f;
                 l.stand = 0f;
                 l.hasLastAnkle = false;
+                l.ankleFlow = Vector3.zero;
                 l.flukeFace = 0f;
                 l.hasLastCarried = false;
+                l.carriedFlow = Vector3.zero;
                 l.flukePitch = 0f;
             }
+            underwaterPaddleSide = 0;
         }
 
         private float TargetSize(int i, in Limb l, in LimbStroke st)
         {
             // a limb with nothing left to do shrinks back to rest while its cycle runs out, e.g. forepaws folding as the otter rolls onto its back
             if (!st.active || st.parking) return 0f;
-            return OtterRig.IsFore((LimbId)i)
-                ? forePaddle.Amplitude(st.drive) * (1f - Upright) * (1f - Coiling)
-                : Mathf.Lerp(hindKick.Amplitude(st.drive), backKick.Amplitude(st.drive), brain.Posture.SupineFraction);
+            if (!OtterRig.IsFore((LimbId)i))
+                return Mathf.Lerp(hindKick.Amplitude(st.drive), backKick.Amplitude(st.drive), brain.Posture.SupineFraction);
+            if (dive != null && dive.Weight > 1e-3f && OtterRig.Side((LimbId)i) != underwaterPaddleSide) return 0f;
+            return forePaddle.Amplitude(st.drive) * (1f - Upright) * (1f - Coiling);
+        }
+
+        private void SelectUnderwaterPaddle()
+        {
+            if (dive == null || dive.Weight <= 1e-3f)
+            {
+                underwaterPaddleSide = 0;
+                return;
+            }
+            var left = brain.Rhythm.limbs[(int)LimbId.FL];
+            var right = brain.Rhythm.limbs[(int)LimbId.FR];
+            float threshold = brain.rhythmSettings.engageDrive;
+            int wanted = Mathf.Max(left.targetDrive, right.targetDrive) < threshold ? 0
+                : left.targetDrive >= right.targetDrive ? OtterRig.Side(LimbId.FL) : OtterRig.Side(LimbId.FR);
+            underwaterPaddleSide = NextUnderwaterPaddleSide(
+                underwaterPaddleSide, wanted, limbs[(int)LimbId.FL].size, limbs[(int)LimbId.FR].size);
+        }
+
+        /// <summary>Chooses one underwater steering oar. A requested side waits until the opposite paw has folded,
+        /// so reversing a turn never shows two paws paddling opposite corrections together.</summary>
+        public static int NextUnderwaterPaddleSide(int active, int wanted, float leftSize, float rightSize)
+        {
+            if (wanted == 0) return 0;
+            float other = wanted < 0 ? rightSize : leftSize;
+            if (other > 0.05f || (active != 0 && active != wanted)) return 0;
+            return wanted;
         }
 
         /// <summary>How far a paddle growing in from rest (size 0) or fading out to it has moved onto its arc.</summary>

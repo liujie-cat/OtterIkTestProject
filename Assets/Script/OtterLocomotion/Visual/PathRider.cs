@@ -17,7 +17,7 @@ namespace OtterLocomotion
     /// segment's length from the one ahead of it, as far off the path as it is off the body's line at rest, so the
     /// body passes through the crests and troughs the chest swam, round the curve of a turn, over the dive's crest as the chest plunges; that pose is the spine's base
     /// (SpineComposer.SetBase), each part of it as far as the body was on the track where the chest swam the place it
-    /// lies, so it lets go of a bend only as it swims past. Well into the track the other providers' turns of the spine
+    /// lies, so it lets go of a bend only as it swims past. As the track takes the spine, the other providers' turns of the spine
     /// (the aim's and SpineKickSway's) give way, as does the chain's smoothing, and both give way standing up in the
     /// water too (Periscope); the turns, and the kick's wave packets, give way to a roll's way as well. The head
     /// (NeckLook) rides the track ahead and the tail (TailRudder) the path behind the hips. The hips go over a crest at
@@ -61,6 +61,8 @@ namespace OtterLocomotion
         [Range(0.01f, 1f)] public float waveDamping = 0.01f;
         [Tooltip("How far back the way the chest came is kept (body lengths): past the tail.")]
         public float pastBL = 1.5f;
+        [Tooltip("The tightest ordinary swimming turn recorded into the spine's way (body lengths of radius). The rigid body may turn faster, especially at low speed, without winding the spine round an unnaturally tiny circle.")]
+        [Min(0.1f)] public float turnRadiusBL = 0.75f;
         [Tooltip("How soon (s) the wave standing in the water is drawn onto the fluke's beat while the beat keeps up with the swim.")]
         public float waveCatchUp = 0.25f;
         [Tooltip("How far (strides) the chest swims while its wave comes on or dies away with the fluke, or as the hind feet start or stop beating it.")]
@@ -397,10 +399,12 @@ namespace OtterLocomotion
             float hipsLie = maneuvering || trailing ? Mathf.Max(0f, path.Sample(laidAt[0]).weight - Riding) : 0f;
             if (!maneuvering && hipsLie <= 1e-3f) trailing = false;
             float lies = Mathf.Max(rollLying, maneuvering ? lying : 0f, hipsLie);
-            float giveWay = Mathf.Max(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 1f, w)), standing, lies);
+            // Cross-fade from the same first frame as the path's base pose. Waiting until the raw track weight passed
+            // halfway left both poses driving the hips during a dive or the start of the dolphin wave.
+            float giveWay = Mathf.Max(Riding, standing, lies);
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s] * (1f - giveWay);
-            if (packets != null) packets.globalWeight = packetsWeight * (1f - lies);
+            if (packets != null) packets.globalWeight = packetsWeight * (1f - giveWay);
             laid = path.Present.weight;
             for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
             Lay(laid > 1e-3f);
@@ -461,6 +465,19 @@ namespace OtterLocomotion
             {
                 float slack = (brain.controls != null ? brain.controls.gears.maneuverSpeedBL * BodyLength : Cruise) - speed;
                 if (slack > 0f) path.Settle(180f * slack / (0.5f * Mathf.PI * rollDiameterBL * BodyLength) * dt);
+            }
+            if (!fresh)
+            {
+                Quaternion carry = CarryHeadingTurn(Flat(centreFrame * Vector3.forward), Heading, step, turnRadiusBL * BodyLength);
+                if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
+                {
+                    Vector3 pivot = path.Present.position;
+                    path.RotateAround(pivot, carry);
+                    centre = pivot + carry * (centre - pivot);
+                    centreFrame = carry * centreFrame;
+                    going = carry * going;
+                    rollVelocity = carry * rollVelocity;
+                }
             }
             if (!fresh && step <= 1e-6f)
             {
@@ -751,6 +768,21 @@ namespace OtterLocomotion
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        /// <summary>The share of a heading change that must carry the whole recorded way rigidly. What remains between
+        /// the carried way and the desired heading is no sharper than radius permits over distance.</summary>
+        public static Quaternion CarryHeadingTurn(Vector3 current, Vector3 desired, float distance, float radius)
+        {
+            current = Flat(current);
+            desired = Flat(desired);
+            if (current.sqrMagnitude < 1e-8f) current = desired.sqrMagnitude > 1e-8f ? desired : Vector3.forward;
+            if (desired.sqrMagnitude < 1e-8f || radius <= 0f) return Quaternion.identity;
+            current.Normalize();
+            desired.Normalize();
+            float turn = Vector3.SignedAngle(current, desired, Vector3.up);
+            float bend = Mathf.Clamp(turn, -Mathf.Max(0f, distance) / radius * Mathf.Rad2Deg, Mathf.Max(0f, distance) / radius * Mathf.Rad2Deg);
+            return Quaternion.AngleAxis(turn - bend, Vector3.up);
+        }
 
         // the body held to the track's height at the chest, in the water's place, after Buoyancy has pushed for the step;
         // rolling over where it is, to where the path has the chest, from side to side and up and down, as far as it

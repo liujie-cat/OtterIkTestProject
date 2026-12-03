@@ -21,7 +21,7 @@ namespace OtterLocomotion
         public float slowSpeedBL = 0.8f;
         public float cruiseSpeedBL = 1.2f;
         public float sprintSpeedBL = 2f;
-        [Tooltip("Parked, guided round more than parkDriftAngle (deg) it drifts on at this speed, so it draws a small arc rather than spinning on the spot.")]
+        [Tooltip("Parked, while it still has more than parkDriftAngle (deg) to turn, it drifts on at this speed, so it draws a small arc rather than spinning on the spot; this also lets an unselected body finish a turn already asked for.")]
         public float parkDriftBL = 0.1f;
         public float parkDriftAngle = 20f;
         [Tooltip("Speed it swims at least through a maneuver (rolling over, swum along the way planned for it: PathRider), so it swims the way round however slow its gear; not while braking.")]
@@ -300,7 +300,7 @@ namespace OtterLocomotion
             bool turning = off > s.parkDriftAngle;
             SpeedBL = Gear switch
             {
-                Gear.Park => Selected && turning && !Braking && !waiting ? s.parkDriftBL : 0f,
+                Gear.Park => turning && !Braking && !waiting ? s.parkDriftBL : 0f,
                 Gear.Slow => s.slowSpeedBL,
                 Gear.Cruise => s.cruiseSpeedBL,
                 _ => Accelerating ? s.sprintSpeedBL : s.cruiseSpeedBL,

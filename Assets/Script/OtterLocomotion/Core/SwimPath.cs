@@ -215,6 +215,15 @@ namespace OtterLocomotion
             for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], 0f, offset);
         }
 
+        /// <summary>Turns the whole recorded way rigidly around a point, preserving its shape and distances. Used when
+        /// the body turns more while moving slowly than its spine can express as curvature.</summary>
+        public void RotateAround(Vector3 pivot, Quaternion rotation)
+        {
+            present = RotatedAround(present, pivot, rotation);
+            for (int i = 0; i < past.Count; i++) past[i] = RotatedAround(past[i], pivot, rotation);
+            for (int i = 0; i < future.Count; i++) future[i] = RotatedAround(future[i], pivot, rotation);
+        }
+
         /// <summary>Rolls the whole path over about its own way at every point by an angle (deg, the positive way about
         /// Ahead), past, present and future alike: the body rolling over where it is.</summary>
         public void Roll(float angle)
@@ -295,6 +304,15 @@ namespace OtterLocomotion
         {
             p.frame *= turn;
             p.roll += angle;
+            return p;
+        }
+
+        private static PathPoint RotatedAround(PathPoint p, Vector3 pivot, Quaternion rotation)
+        {
+            p.position = pivot + rotation * (p.position - pivot);
+            p.frame = rotation * p.frame;
+            p.turn = rotation * p.turn;
+            p.turnChange = rotation * p.turnChange;
             return p;
         }
     }

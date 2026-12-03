@@ -217,6 +217,18 @@ namespace OtterLocomotion.Testing
             new Segment("cruise: on the belly at the surface", 1.5f, Action.Idle),
         };
 
+        /// <summary>A turn already under way when the dive starts: steering keeps replanning its horizontal curve while
+        /// the dive retains priority and continues down it.</summary>
+        public static List<Segment> DiveTurnScript() => new List<Segment>
+        {
+            new Segment("parked: idle", 1.0f, Action.Idle),
+            new Segment("parked: pick it up, go, slow", 1.5f, Action.Go, 0f),
+            new Segment("slow: go, cruise", 2.0f, Action.Go, 0f),
+            new Segment("cruise: begin a hard right turn", 0.6f, Action.Steer, 90f),
+            new Segment("turning: dive while the pointer stays right", 4.0f, Action.Dive),
+            new Segment("under: keep following the turn", 3.0f, Action.Idle),
+        };
+
         /// <summary>
         /// Standing up in the water: picked up parked, it stands up and looks about, turning after the pointer a little
         /// and a long way round; the go key lays it back on its back to swim slowly and the back key stands it up again;
@@ -321,6 +333,7 @@ namespace OtterLocomotion.Testing
             "circles" => CircleScript(),
             "dolphin" => DolphinScript(),
             "dive" => DiveScript(),
+            "diveturn" => DiveTurnScript(),
             "periscope" => PeriscopeScript(),
             _ => BaselineScript(),
         };

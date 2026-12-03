@@ -1,6 +1,7 @@
 using System.Linq;
 using OtterLocomotion.Testing;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace OtterLocomotion.EditorTools
@@ -50,6 +51,9 @@ namespace OtterLocomotion.EditorTools
         [MenuItem("Tools/Otter Locomotion/Run Dive Playback")]
         static void RunDive() => Run("dive", "dive");
 
+        [MenuItem("Tools/Otter Locomotion/Run Turning Dive Playback")]
+        static void RunDiveTurn() => Run("diveturn", "diveturn");
+
         [MenuItem("Tools/Otter Locomotion/Run Periscope Playback")]
         static void RunPeriscope() => Run("periscope", "periscope");
 
@@ -65,6 +69,7 @@ namespace OtterLocomotion.EditorTools
         [MenuItem("Tools/Otter Locomotion/Run Circle Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Dolphin Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Dive Playback", true)]
+        [MenuItem("Tools/Otter Locomotion/Run Turning Dive Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Periscope Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Flip Playback", true)]
         [MenuItem("Tools/Otter Locomotion/Run Flip Spam Playback", true)]
@@ -98,6 +103,8 @@ namespace OtterLocomotion.EditorTools
 
         public static void Run(string label, string script)
         {
+            if (Application.isBatchMode)
+                EditorSceneManager.OpenScene("Assets/Scenes/OtterDemo.unity");
             SessionState.SetString(LabelKey, label);
             SessionState.SetString(ScriptKey, script);
             SessionState.SetInt(StateKey, 1);
@@ -201,6 +208,7 @@ namespace OtterLocomotion.EditorTools
             playback = null;
             telemetry = null;
             EditorApplication.isPlaying = false;
+            if (Application.isBatchMode) EditorApplication.Exit(0);
         }
     }
 }

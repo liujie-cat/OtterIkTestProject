@@ -17,7 +17,7 @@ namespace OtterLocomotion.EditorTools
         const float Length = 0.5f, Entry = 0.09f;
 
         [MenuItem("Tools/Otter Locomotion/Self-Test Swim Path")]
-        static void Run()
+        public static void Run()
         {
             var lines = new List<string>();
             int failed = 0;
@@ -311,6 +311,34 @@ namespace OtterLocomotion.EditorTools
                 }
                 Check("逐帧移到实际位置：经过的点在弧上、间距 1 cm", off < 2e-4f && gap < 2e-4f,
                     $"off the circle by at most {off:E1} m, spacing off by at most {gap:E1} m, {past.Count} points kept");
+            }
+
+            // a rigid body's heading can turn much faster than its spine can bend when it is moving slowly. The way
+            // recorded for the spine bends no faster than the distance travelled permits, while the rest of the turn
+            // carries the whole path rigidly so the body still reaches the heading.
+            {
+                const float radius = 0.3f, step = 0.01f;
+                Quaternion carried = PathRider.CarryHeadingTurn(Vector3.forward, Vector3.right, step, radius);
+                Vector3 entering = carried * Vector3.forward;
+                float bent = Vector3.Angle(entering, Vector3.right);
+                float limit = step / radius * Mathf.Rad2Deg;
+                Check("水下低速转向：脊柱路径曲率受身体转弯半径限制",
+                    Vector3.Angle(entering, Vector3.forward) > 0f && bent <= limit + 1e-3f,
+                    $"whole path carried {Vector3.Angle(Vector3.forward, entering):F3}°, then bends {bent:F3}° over {step:F3} m (limit {limit:F3}°, radius {radius:F2} m)");
+
+                carried = PathRider.CarryHeadingTurn(Vector3.forward, Vector3.right, 0f, radius);
+                Check("水下原地转向：整条身体路径随朝向旋转，不会锁住",
+                    Vector3.Angle(carried * Vector3.forward, Vector3.right) < 1e-3f,
+                    $"carried heading ends {Vector3.Angle(carried * Vector3.forward, Vector3.right):F4}° from the target");
+
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, PathPoint.Facing(Vector3.forward, false, Quaternion.identity));
+                Vector3 behind = path.Sample(-0.2f).position;
+                path.RotateAround(path.Present.position, carried);
+                Check("水下原地转向：过去的路径整体刚性旋转，形状和长度不变",
+                    Vector3.Angle(path.Present.Ahead, Vector3.right) < 1e-3f
+                    && (path.Sample(-0.2f).position - carried * behind).magnitude < 1e-5f,
+                    $"present ends {Vector3.Angle(path.Present.Ahead, Vector3.right):F4}° from target, past point off rigid turn by {(path.Sample(-0.2f).position - carried * behind).magnitude:E1} m");
             }
 
             // the body's weight on the path kept where it was swum: off it for 10 cm, then on it, swum on to 30 cm;

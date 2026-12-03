@@ -29,7 +29,7 @@ namespace OtterLocomotion.EditorTools
             /// <summary>The keyboard reports each key going down, as OtterControls reads it; off, only the polled state comes through.</summary>
             public bool keyEvents = true;
             bool wasGo, wasBack, wasDive;
-            public Vector3 point = new Vector3(0f, 0f, 1f), head = Head;
+            public Vector3 point = new Vector3(0f, 0f, 1f), head = Head, forward = Vector3.forward;
             /// <summary>Times it rolled between back and belly, and whether it stood up, since it started.</summary>
             public int Rolls;
             public bool StoodUp;
@@ -43,7 +43,7 @@ namespace OtterLocomotion.EditorTools
 
             GearBody Body => new GearBody
             {
-                position = Vector3.zero, head = head, forward = Vector3.forward, speedBL = speedBL, airborne = airborne,
+                position = Vector3.zero, head = head, forward = forward, speedBL = speedBL, airborne = airborne,
                 underwater = underwater, divingOrSurfacing = divingOrSurfacing,
             };
 
@@ -106,7 +106,7 @@ namespace OtterLocomotion.EditorTools
         }
 
         [MenuItem("Tools/Otter Locomotion/Self-Test Controls")]
-        static void Run()
+        public static void Run()
         {
             var lines = new List<string>();
             int failed = 0;
@@ -251,6 +251,15 @@ namespace OtterLocomotion.EditorTools
 
             s = new Sim().Go().Guide(0.2f, Head + Vector3.left);
             Check("选中停驻时引导大角度转弯：带一点漂移", s.gears.SpeedBL == s.settings.parkDriftBL, s);
+
+            s.Back();
+            Check("灰圈解除选中后若身体尚未转正：保留一点漂移完成自然转向", !s.gears.Selected && s.gears.SpeedBL == s.settings.parkDriftBL, s);
+
+            s = new Sim().Go().Under().Guide(0.2f, Head + Vector3.left);
+            bool greenUnderTurn = s.gears.Selected && s.gears.SpeedBL == s.settings.parkDriftBL;
+            s.Back();
+            Check("水下绿圈和灰圈停驻转向：只保留自然转向所需的小幅移动",
+                greenUnderTurn && !s.gears.Selected && s.gears.SpeedBL == s.settings.parkDriftBL, s);
 
             s = new Sim(Gear.Slow).Run(0.3f, onOtter: true);
             Check("选中后光标在海獭上（光圈内）：不引导，朝向不变", Vector3.Angle(s.gears.Heading, Vector3.forward) < 1f && s.events.Count == 0, s);

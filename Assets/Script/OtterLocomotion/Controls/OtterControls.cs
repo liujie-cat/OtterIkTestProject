@@ -227,12 +227,23 @@ namespace OtterLocomotion
         {
             Vector3 step = Flat(body.position - lastPosition);
             lastPosition = body.position;
-            float moved = step.magnitude > 0.5f ? 0f : Mathf.Max(0f, Vector3.Dot(step, Flat(transform.forward).normalized));
+            float moved = DiveTravelDistance(step, transform.forward, machine.Diving || divePath.Under);
             float floor = water != null ? water.SurfaceY - water.FloorY : float.PositiveInfinity;
             float supine = brain != null ? brain.Posture.SupineFraction : 0f;
             bool held = rider != null && rider.isActiveAndEnabled && rider.Maneuvering;
             if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, Time.deltaTime, held))
                 events.Add(new ControlEvent { kind = ControlEventKind.Kick, time = Time.time, strength = dive.plungeKick });
+        }
+
+        /// <summary>Distance that advances the way through the depth. While diving, every part of the actual horizontal
+        /// arc counts, so steering can reshape the way but cannot stop its descent; afloat, only forward travel counts.</summary>
+        public static float DiveTravelDistance(Vector3 step, Vector3 forward, bool divePriority)
+        {
+            step = Flat(step);
+            if (step.magnitude > 0.5f) return 0f;
+            if (divePriority) return step.magnitude;
+            forward = Flat(forward);
+            return forward.sqrMagnitude > 1e-8f ? Mathf.Max(0f, Vector3.Dot(step, forward.normalized)) : 0f;
         }
 
         private bool TryPointerPoint(Vector2 screen, out Vector3 point)

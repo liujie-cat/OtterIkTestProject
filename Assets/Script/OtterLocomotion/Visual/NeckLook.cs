@@ -17,7 +17,9 @@ namespace OtterLocomotion
     /// with the neck standing up under it, and it is not taken for on its back. In the dolphin wave the head rides the
     /// track the body swims along (PathRider) instead of holding level: the neck pitches to carry the head joint
     /// onto it where it is along the body, and the head pitches to put the nose onto it further on, so the snout
-    /// points along the track and bores in nose first as it dips. The neck is set on the chest every frame from the skin's rest shape, so it keeps its
+    /// points along the track and bores in nose first as it dips. Going under, its look also hands over from the
+    /// pointer to that continuously replanned three-dimensional way; the pointer keeps steering the way's eventual
+    /// heading without turning the neck straight across the dive. The neck is set on the chest every frame from the skin's rest shape, so it keeps its
     /// length whatever moved or regrouped the bones before.
     /// </summary>
     [DefaultExecutionOrder(320)]
@@ -54,8 +56,8 @@ namespace OtterLocomotion
         public float maxBob = 40f;
         public float maxTilt = 30f;
 
-        [Header("Round a roll's coil")]
-        [Tooltip("How far ahead of the chest along the way the body swims (track) the head looks while that way swings round a roll's coil (m), the neck uncurled however far over the chest is.")]
+        [Header("Along a three-dimensional way")]
+        [Tooltip("How far ahead of the chest along the way the body swims (track) the head looks while diving or while that way swings round a roll's coil (m).")]
         public float wayReach = 0.3f;
         [Tooltip("How far through the roll (share) the head starts letting go of the way, to come round to where it looks off the coil, curled over too onto the back, as the roll ends.")]
         [Range(0f, 1f)] public float wayLetGo = 0.5f;
@@ -67,7 +69,7 @@ namespace OtterLocomotion
         [Range(0f, 1f)] public float neckRaise = 0.3f;
 
         /// <summary>Where the neck is told to look (world): ahead along the heading, or at the pointer while guided;
-        /// round a roll's coil, ahead along the way the body swims.</summary>
+        /// diving or round a roll's coil, handed over to the way the body swims.</summary>
         public Vector3 LookPoint { get; private set; }
         /// <summary>How far over on its back the chest is (0 on the front .. 1 on the back), which sets the curl.</summary>
         public float OnBack { get; private set; }
@@ -151,11 +153,13 @@ namespace OtterLocomotion
             float coiling = track != null && track.isActiveAndEnabled
                 ? track.Coiling * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(wayLetGo, 1f, track.CoilRolled)))
                 : 0f;
-            if (coiling > 0f)
+            float diving = controls != null && controls.DivePath != null ? controls.DivePath.Weight : 0f;
+            float pathLook = track != null && track.isActiveAndEnabled ? Mathf.Max(coiling, Mathf.Min(track.Riding, diving)) : 0f;
+            if (pathLook > 0f)
             {
                 Vector3 way = track.WayAhead(wayReach) - neck;
-                if (way.sqrMagnitude > 1e-6f) toward = Vector3.Slerp(toward.normalized, way.normalized, coiling);
-                LookPoint = Vector3.Lerp(LookPoint, neck + way, coiling);
+                toward = BlendPathLook(toward, way, pathLook);
+                LookPoint = Vector3.Lerp(LookPoint, neck + way, pathLook);
             }
             // the chest bone: +Y along the spine toward the head, +Z ventral, +X to the right on the front; stood up, as
             // it would lie level
@@ -222,6 +226,14 @@ namespace OtterLocomotion
         private float HeadOff(Quaternion full) => OffTrack(chest.TransformPoint(HeadAt(full)));
         private float NoseOff(Quaternion full, Quaternion head) => OffTrack(chest.TransformPoint(HeadAt(full) + head * noseRest));
         private float OffTrack(Vector3 point) => -water.Depth(point) - track.Height(point) - rideHeight;
+
+        /// <summary>Hands a pointer look over to the swim path without discarding either direction during the handoff.</summary>
+        public static Vector3 BlendPathLook(Vector3 pointer, Vector3 way, float weight)
+        {
+            if (pointer.sqrMagnitude < 1e-8f) pointer = way.sqrMagnitude > 1e-8f ? way : Vector3.forward;
+            if (way.sqrMagnitude < 1e-8f) return pointer.normalized;
+            return Vector3.Slerp(pointer.normalized, way.normalized, Mathf.Clamp01(weight)).normalized;
+        }
 
         // A direction in the chest's space from angles off the spine (+Y): to the right (+X) and toward the belly (+Z).
         // Side first turns about the belly axis and then dips, so the side angle holds however far it dips; curl first
