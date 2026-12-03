@@ -151,7 +151,11 @@ namespace OtterLocomotion.EditorTools
             telemetry.playback = playback;
             telemetry.controls = controls;
             telemetry.label = SessionState.GetString(LabelKey, "baseline");
-            shots = LocomotionSnapshots.For(SessionState.GetString(ScriptKey, "baseline"));
+            // Camera.Render is not supported reliably by Unity's batch-mode graphics context and can crash the
+            // native render pipeline. Batch playback is for telemetry; interactive editor runs still take pictures.
+            shots = Application.isBatchMode
+                ? new LocomotionSnapshots.Shot[0]
+                : LocomotionSnapshots.For(SessionState.GetString(ScriptKey, "baseline"));
             nextShot = nextFrame = 0;
             LocomotionSnapshots.Release();
             deadline = EditorApplication.timeSinceStartup + TimeoutSeconds;

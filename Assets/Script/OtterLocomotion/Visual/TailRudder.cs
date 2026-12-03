@@ -9,7 +9,9 @@ namespace OtterLocomotion
     /// stiff: it bends at a few joints only and the bones between them hold their shape. Each joint's end is a point
     /// dragged through still water behind the hips and held to the tail's shape by a spring, so the tail trails the
     /// path and follows the hips' swings a little late, without whipping. As a rudder it bends toward the side the
-    /// otter turns to, following the brain's turn rate so it leads the body, and it swings a little away from each hind
+    /// otter turns to, following the brain's turn rate so it leads the body. While a dive or surfacing maneuver owns
+    /// the body's path, it follows the body's continuous turn instead: the heading controller can briefly reverse its
+    /// correction as the path takes over, which must not flick the tail across the body. It swings a little away from each hind
     /// foot as that foot pushes, with the curl of the body (HindBend). It is posed after the legs and keeps out of them
     /// (HindLegColliders): a leg pressed on it turns it aside about its joints, the turn easing in and back out, so a
     /// leg sweeping past nudges it rather than knocking it about. The springs hang the tail as if the legs were not
@@ -71,6 +73,7 @@ namespace OtterLocomotion
         [Tooltip("How far the tail hangs back from straight down (deg), so it sculls behind the treading legs rather than through them.")]
         public float trail = 40f;
         private LimbStrokeAnimator limbs;
+        private Rigidbody body;
 
         private List<Transform> bones = new List<Transform>();
         // the body's dorsal side in the space of the bone the tail hangs from
@@ -111,6 +114,7 @@ namespace OtterLocomotion
             if (legs == null) legs = GetComponent<HindLegColliders>();
             if (periscope == null) periscope = GetComponent<Periscope>();
             limbs = GetComponent<LimbStrokeAnimator>();
+            body = GetComponent<Rigidbody>();
         }
 
         // after SpineDecouplerWithShadows has rebuilt the spine in Awake, and the track may go on after this
@@ -183,13 +187,16 @@ namespace OtterLocomotion
             if (rest == null || dt <= 0f) return;
             int n = knot.Length;
 
-            float turnGoal = brain != null ? Mathf.Clamp(brain.Demand.yawRateTarget / Mathf.Max(1f, fullTurnRate), -1f, 1f) : 0f;
+            bool tracked = track != null && track.isActiveAndEnabled && (track.Maneuvering || track.Laid > 1e-3f);
+            float commandedRate = brain != null ? brain.Demand.yawRateTarget : 0f;
+            float bodyRate = body != null ? body.angularVelocity.y * Mathf.Rad2Deg : commandedRate;
+            float turnGoal = Mathf.Clamp(RudderRate(commandedRate, bodyRate, tracked) / Mathf.Max(1f, fullTurnRate), -1f, 1f);
             turn = Mathf.Lerp(turn, turnGoal, 1f - Mathf.Exp(-dt / Mathf.Max(1e-3f, rudderTime)));
             // + swings the tail to the right, the joints turning the other way round their bend axis (Shape)
             float upright = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
             float stroke = limbs != null ? 0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * limbs.TreadBeat) : 1f;
             float bend = Mathf.Lerp(rudder * turn + kickSway * HindBend.Now(brain, fullMoment), -scull * turn * stroke, upright);
-            Shape(-bend / n, track != null && track.isActiveAndEnabled && track.Laid > 1e-3f, upright);
+            Shape(-bend / n, tracked && track.Laid > 1e-3f, upright);
 
             if (!settled || (goal[n] - point[n]).sqrMagnitude > 1f)
             {
@@ -251,6 +258,13 @@ namespace OtterLocomotion
                         overlap = Mathf.Max(overlap, legs.Depth(Ball(j, k, lane, shown[j - 1], shown[j]), Ball(j)));
             LegOverlap = overlap;
         }
+
+        /// <summary>
+        /// Selects the turn that poses the tail. The command anticipates a free turn; once a maneuver path owns the
+        /// body, its measured turn is the continuous source and ignores transient opposite heading corrections.
+        /// </summary>
+        public static float RudderRate(float commandedRate, float bodyRate, bool pathTracked) =>
+            pathTracked ? bodyRate : commandedRate;
 
         // The legs turn each piece aside about its joint, the pieces below turning with it: the turn eases in while a
         // leg presses on the piece and back out once the piece would be clear without it.

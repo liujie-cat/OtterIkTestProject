@@ -42,6 +42,16 @@ namespace OtterLocomotion.EditorTools
                     $"release {release}, wait {wait}, no-overlap {noOverlap}, take {take}");
             }
 
+            MethodInfo rudder = typeof(TailRudder).GetMethod("RudderRate", BindingFlags.Public | BindingFlags.Static);
+            Check("姿态曲线接管时尾舵跟随实际转率", rudder != null, rudder == null ? "RudderRate is missing" : "rudder handoff rule is available");
+            if (rudder != null)
+            {
+                float free = (float)rudder.Invoke(null, new object[] { -120f, 35f, false });
+                float tracked = (float)rudder.Invoke(null, new object[] { -120f, 35f, true });
+                Check("升潜转向纠偏反号不抽动尾巴", Mathf.Abs(free + 120f) < 1e-4f && Mathf.Abs(tracked - 35f) < 1e-4f,
+                    $"free {free:F1} deg/s, tracked {tracked:F1} deg/s");
+            }
+
             lines.Insert(0, $"# dive priority self-test {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}: {lines.Count - failed}/{lines.Count} pass");
             Directory.CreateDirectory("Logs");
             File.WriteAllLines(Path.Combine("Logs", "DivePriority_SelfTest.txt"), lines);
