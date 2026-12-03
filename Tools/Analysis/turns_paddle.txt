@@ -1,0 +1,292 @@
+# Locomotion playback 'turns', 2538 frames, limbs: FL FR HL HR
+# times in seconds from segment start; 'lead' = body reaction time minus limb reaction time (+ = limbs first); with the stroke rhythm the limb time is the first turning power stroke
+# hind feet at start (body axes): HL web normal (fwd -0.12, right 0.30, up 0.95) toes (fwd 0.06, right -0.95, up 0.31) | HR web normal (fwd 0.11, right 0.34, up -0.94) toes (fwd 0.10, right 0.93, up 0.35)
+# allocator priorities surge 1 sway 0 yaw 4, effort 0.02, change 0.05
+# body: length 42.6 cm, mass 1.00 kg, yaw inertia 0.0152 kg m^2, drag 0.40 + 0.40|v|, angular drag 0.04
+#   FL: joint from centre (fwd 11.3, right -3.8, up -2.9) cm, limb 6.2 cm
+#   FR: joint from centre (fwd 11.3, right 5.2, up -1.7) cm, limb 6.2 cm
+#   HL: joint from centre (fwd -11.3, right -3.7, up 2.3) cm, limb 8.4 cm
+#   HR: joint from centre (fwd -11.3, right 3.8, up 2.4) cm, limb 8.4 cm
+# collision: tail keeps out of the hind legs; tail bends at 2 joints, radius 8.6x5.6/8.5x5.0 cm; legs 4 capsules r 2.4/2.3/2.5/2.3, 2 web boxes 2.0x5.4x8.0/2.0x5.3x8.0 cm
+# web thrust: water push 600 face-on, 800 slicing N/(m^2 (m/s)^2), area x1.40, HL 46.7 cm^2, HR 47.5 cm^2
+
+[0] rest  (Release, 1.5s)
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* 0 deg/s, Mz 0.000 N·m, Fx 0.0 N (mean 0.0), Fy 0.0 N, bank 0 deg at 0.00 s
+  allocation: met yaw -, surge 98 %, sway - | yaw from forepaws -, thrust from hind -, braking 0.00 N avg | peak limb 0.0 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 0 HR 0 | hind kicking together 0 % of frames, L-R phase -, fore L-R - | all limbs resting 100 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back - fwd - peak 0.00 m/s, web push -0.007 N avg | HR back - fwd - peak 0.00 m/s, web push 0.010 N avg | webs closest 12.7 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.91-0.91 travel fwd/out/vent 38/26/36% loop 0.0x0.0x0.0 cm flat 0.00 main (0.58,0.23,0.78) push - deg, loop swung 0 deg | HR reach 0.91-0.91 travel fwd/out/vent 33/28/39% loop 0.0x0.0x0.0 cm flat 0.00 main (0.58,0.23,0.78) push - deg, loop swung 0 deg
+  body (seen from above, + = curled right): waist -1.7..0.0 deg (swing ±0.8) | tail tip -0.2..0.1 deg (swing ±0.2)
+  tail in the hind legs: deepest 0.00 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -0.6..0.0 deg (swing ±0.3)
+
+[1] in ring: small left 20  (Aim, 1.5s)
+  turn -20 deg | first reaction: head 0.02  spine 0.03  limb L/R asymmetry front never hind 0.12  turning stroke 0.03 (HR)  body 0.08 | limb lead +0.05
+  progress: 50% at 0.20  90% at 0.50  overshoot 0.0 deg  settled(±5) 0.32  peak yaw rate 89 deg/s
+  tail: bend toward the turn peak 12 deg at 0.20, mean 3 deg, swing back 0 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* -100 deg/s, Mz -0.212 N·m, Fx -0.5 N (mean 0.0), Fy 0.0 N, bank -5 deg at 0.03 s
+  allocation: met yaw 99 %, surge 97 %, sway - | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.07 N avg | peak limb 0.8 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 0 HR 1 | hind kicking together 0 % of frames, L-R phase 0.52 (spread 0.01, 37% of frames), fore L-R - | all limbs resting 4 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.53 fwd 0.46 peak 0.31 m/s, web push -0.016 N avg | HR back 0.44 fwd 0.76 peak 1.08 m/s, pushing web -0.01 vs body 0.00 m/s, web push -0.055 N avg (-0.157 pushing) | webs closest 10.1 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.73-0.91 travel fwd/out/vent 37/19/44% loop 1.5x0.5x0.1 cm flat 0.24 main (0.71,0.24,0.66) push - deg, loop swung 1 deg | HR reach 0.69-0.91 travel fwd/out/vent 29/24/47% loop 1.8x0.8x0.2 cm flat 0.19 main (0.47,0.41,0.78) push -86 deg, loop swung 17 deg
+  body (seen from above, + = curled right): waist -11.0..0.3 deg (swing ±5.6) | tail tip -10.5..0.0 deg (swing ±5.2) | waist follows the pushes' bend: corr +0.59
+  tail in the hind legs: deepest 0.00 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -4.6..4.7 deg (swing ±4.7)
+
+[2] in ring: small right 20  (Aim, 1.5s)
+  turn +20 deg | first reaction: head 0.08  spine 0.10  limb L/R asymmetry front never hind 0.13  turning stroke 0.03 (HL)  body 0.08 | limb lead +0.05
+  progress: 50% at 0.27  90% at 0.67  overshoot 0.0 deg  settled(±5) 0.43  peak yaw rate 60 deg/s
+  tail: bend toward the turn peak 8 deg at 0.30, mean 3 deg, swing back 0 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* 47 deg/s, Mz 0.045 N·m, Fx -1.3 N (mean 0.0), Fy 0.0 N, bank 2 deg at 0.13 s
+  allocation: met yaw 99 %, surge 97 %, sway - | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.06 N avg | peak limb 0.6 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 1 HR 0 | hind kicking together 0 % of frames, L-R phase 0.49 (spread 0.00, 43% of frames), fore L-R - | all limbs resting 2 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.50 fwd 0.78 peak 1.14 m/s, pushing web -0.08 vs body 0.01 m/s, web push 0.032 N avg (0.098 pushing) | HR back 0.54 fwd 0.48 peak 0.32 m/s, web push 0.001 N avg | webs closest 10.4 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.68-0.91 travel fwd/out/vent 33/21/47% loop 1.8x0.8x0.1 cm flat 0.13 main (0.54,0.36,0.76) push -111 deg, loop swung 16 deg | HR reach 0.73-0.91 travel fwd/out/vent 35/22/43% loop 1.4x0.5x0.1 cm flat 0.24 main (0.73,0.22,0.64) push - deg, loop swung 1 deg
+  body (seen from above, + = curled right): waist 0.0..5.9 deg (swing ±3.0) | tail tip 0.1..7.4 deg (swing ±3.6) | waist follows the pushes' bend: corr +0.48
+  tail in the hind legs: deepest 0.00 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -4.1..4.3 deg (swing ±4.2)
+
+[3] in ring: large right 120  (Aim, 2.5s)
+  turn +120 deg | first reaction: head 0.03  spine 0.05  limb L/R asymmetry front never hind 0.15  turning stroke 0.03 (HR)  body 0.08 | limb lead +0.05
+  progress: 50% at 0.50  90% at 0.90  overshoot 0.0 deg  settled(±5) 1.08  peak yaw rate 208 deg/s
+  tail: bend toward the turn peak 29 deg at 0.50, mean 9 deg, swing back 0 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.19 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* 151 deg/s, Mz 0.273 N·m, Fx -0.7 N (mean 0.0), Fy 0.1 N, bank 8 deg at 0.08 s
+  allocation: met yaw 99 %, surge 97 %, sway -8,506 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.13 N avg | peak limb 1.2 N, limits hit 1 % of frames
+  rhythm: strokes FL 0 FR 0 HL 1 HR 2 | hind kicking together 0 % of frames, L-R phase 0.55 (spread 0.16, 60% of frames), fore L-R - | all limbs resting 5 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.67 fwd 0.97 peak 0.44 m/s, pushing web -0.02 vs body 0.00 m/s, web push -0.038 N avg (-0.201 pushing) | HR back 0.46 fwd 0.20 peak 1.45 m/s, pushing web -0.01 vs body 0.00 m/s, web push 0.075 N avg (0.211 pushing) | webs closest 8.1 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.63-0.91 travel fwd/out/vent 26/38/36% loop 1.9x1.0x0.3 cm flat 0.33 main (0.36,0.60,0.71) push 88 deg, loop swung 35 deg | HR reach 0.58-0.91 travel fwd/out/vent 46/13/41% loop 2.3x0.8x0.4 cm flat 0.42 main (0.77,0.21,0.60) push -23 deg, loop swung 3 deg
+  body (seen from above, + = curled right): waist -1.3..40.7 deg (swing ±21.0) | tail tip 0.1..28.3 deg (swing ±14.1) | waist follows the pushes' bend: corr +0.64
+  tail in the hind legs: deepest 0.00 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -3.5..3.9 deg (swing ±3.7)
+
+[4] in ring: large left 160  (Aim, 3.0s)
+  turn -160 deg | first reaction: head 0.07  spine 0.07  limb L/R asymmetry front never hind 0.12  turning stroke 0.03 (HR)  body 0.08 | limb lead +0.05
+  progress: 50% at 0.65  90% at 1.07  overshoot 0.0 deg  settled(±5) 1.28  peak yaw rate 220 deg/s
+  tail: bend toward the turn peak 28 deg at 0.70, mean 9 deg, swing back 0 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.44 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* -164 deg/s, Mz -0.253 N·m, Fx -1.9 N (mean 0.0), Fy -0.3 N, bank -8 deg at 0.08 s
+  allocation: met yaw 99 %, surge 96 %, sway -2,867 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.15 N avg | peak limb 1.2 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 1 HR 2 | hind kicking together 0 % of frames, L-R phase 0.50 (spread 0.00, 61% of frames), fore L-R - | all limbs resting 12 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.76 fwd 0.29 peak 0.32 m/s, pushing web 0.35 vs body 0.00 m/s, web push 0.073 N avg (0.402 pushing) | HR back 0.71 fwd 0.71 peak 0.72 m/s, pushing web -0.04 vs body 0.00 m/s, web push -0.015 N avg (-0.076 pushing) | webs closest 9.6 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.57-0.91 travel fwd/out/vent 45/15/40% loop 2.4x1.2x0.3 cm flat 0.21 main (0.70,0.22,0.68) push 7 deg, loop swung 3 deg | HR reach 0.63-0.91 travel fwd/out/vent 24/36/40% loop 2.0x0.9x0.5 cm flat 0.60 main (0.39,0.63,0.68) push 69 deg, loop swung 34 deg
+  body (seen from above, + = curled right): waist -38.2..1.4 deg (swing ±19.8) | tail tip -27.1..0.1 deg (swing ±13.6) | waist follows the pushes' bend: corr +0.43
+  tail in the hind legs: deepest 0.11 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -3.1..5.3 deg (swing ±4.2)
+
+[5] release  (Release, 1.0s)
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* 0 deg/s, Mz 0.000 N·m, Fx 0.0 N (mean 0.0), Fy 0.0 N, bank 0 deg at 0.00 s
+  allocation: met yaw -, surge -, sway - | yaw from forepaws -, thrust from hind 100 %, braking 0.00 N avg | peak limb 0.0 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 0 HR 0 | hind kicking together 0 % of frames, L-R phase -, fore L-R - | all limbs resting 100 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back - fwd - peak 0.00 m/s, web push 0.000 N avg | HR back - fwd - peak 0.00 m/s, web push 0.000 N avg | webs closest 12.7 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.91-0.91 travel fwd/out/vent 30/29/41% loop 0.0x0.0x0.0 cm flat 0.00 main (0.58,0.23,0.78) push - deg, loop swung 0 deg | HR reach 0.91-0.91 travel fwd/out/vent 33/27/41% loop 0.0x0.0x0.0 cm flat 0.00 main (0.58,0.23,0.78) push - deg, loop swung 0 deg
+  body (seen from above, + = curled right): waist 0.1..0.1 deg (swing ±0.0) | tail tip 0.0..0.0 deg (swing ±0.0)
+  tail in the hind legs: deepest 0.00 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -1.4..-1.4 deg (swing ±0.0)
+
+[6] swim: straight  (Swim, 2.5s)
+  kicks 4
+  speed: target 0.34 m/s, 90% at 1.20 s, first push (>30% of target) at 0.43 s, last 1 s mean 0.36 (min 0.30, max 0.40) m/s, kick interval 0.79 s
+  targets: ok mean within ±10 % of target (105 %) | ok ripple <= ±25 % (±14 %)
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 0 deg/s, Mz 0.000 N·m, Fx 5.6 N (mean 3.2), Fy 0.0 N, bank 0 deg at 0.03 s
+  allocation: met yaw -, surge 99 %, sway - | yaw from forepaws -, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.7 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 4 HR 4 | hind kicking together 0 % of frames, L-R phase 0.50 (spread 0.02, 98% of frames), fore L-R - | all limbs resting 2 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.77 fwd 0.16 peak 0.62 m/s, pushing web 0.00 vs body 0.20 m/s, web push 0.115 N avg (0.292 pushing) | HR back 0.77 fwd 0.08 peak 0.59 m/s, pushing web 0.04 vs body 0.28 m/s, web push 0.170 N avg (0.393 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.51-0.94 travel fwd/out/vent 62/2/36% loop 3.4x1.3x0.2 cm flat 0.17 main (0.92,0.01,0.39) push -3 deg, loop swung 0 deg | HR reach 0.50-0.94 travel fwd/out/vent 62/2/36% loop 3.4x1.4x0.2 cm flat 0.13 main (0.92,0.00,0.40) push 0 deg, loop swung 0 deg
+  body (seen from above, + = curled right): waist -8.0..6.7 deg (swing ±7.4) | tail tip -3.5..3.1 deg (swing ±3.3) | waist follows the pushes' bend: corr +0.34
+  tail in the hind legs: deepest 0.06 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -0.9..3.6 deg (swing ±2.2)
+
+[7] swim: small left 20  (Swim, 2.0s)
+  kicks 2
+  turn -20 deg | first reaction: head 0.07  spine 0.03  limb L/R asymmetry front never hind 0.15  turning stroke 0.03 (HL)  body 0.08 | limb lead +0.05
+  progress: 50% at 0.28  90% at 0.68  overshoot 0.0 deg  settled(±5) 0.45  peak yaw rate 61 deg/s
+  tail: bend toward the turn peak 9 deg at 0.20, mean 2 deg, swing back 3 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* -46 deg/s, Mz -0.044 N·m, Fx 5.0 N (mean 3.9), Fy -0.3 N, bank -1 deg at 0.15 s
+  allocation: met yaw 99 %, surge 99 %, sway -45 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.5 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 4 HR 3 | hind kicking together 0 % of frames, L-R phase 0.51 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.75 fwd 0.04 peak 0.52 m/s, pushing web 0.04 vs body 0.34 m/s, web push 0.102 N avg (0.288 pushing) | HR back 0.77 fwd 0.05 peak 0.52 m/s, pushing web 0.06 vs body 0.34 m/s, web push 0.077 N avg (0.250 pushing) | webs closest 9.7 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.50-0.95 travel fwd/out/vent 64/1/35% loop 3.7x1.4x0.0 cm flat 0.04 main (0.92,0.02,0.39) push 1 deg, loop swung 1 deg | HR reach 0.50-0.94 travel fwd/out/vent 62/5/34% loop 3.6x1.4x0.3 cm flat 0.19 main (0.92,0.06,0.39) push 5 deg, loop swung 5 deg
+  body (seen from above, + = curled right): waist -7.5..6.4 deg (swing ±7.0) | tail tip -8.4..2.7 deg (swing ±5.5) | waist follows the pushes' bend: corr +0.26
+  tail in the hind legs: deepest 0.23 cm, in them 1 % of frames (over 2 mm) | tip lift (+ = up) 0.9..3.2 deg (swing ±1.1)
+
+[8] swim: small right 20  (Swim, 2.0s)
+  kicks 3
+  turn +20 deg | first reaction: head 0.07  spine 0.03  limb L/R asymmetry front never hind 0.17  turning stroke 0.03 (HR)  body 0.08 | limb lead +0.05
+  progress: 50% at 0.28  90% at 0.68  overshoot 0.0 deg  settled(±5) 0.45  peak yaw rate 60 deg/s
+  tail: bend toward the turn peak 9 deg at 0.37, mean 2 deg, swing back 3 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 45 deg/s, Mz 0.041 N·m, Fx 4.9 N (mean 3.9), Fy 0.3 N, bank 1 deg at 0.15 s
+  allocation: met yaw 99 %, surge 99 %, sway -46 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.4 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 3 HR 4 | hind kicking together 0 % of frames, L-R phase 0.50 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.77 fwd 0.07 peak 0.52 m/s, pushing web -0.04 vs body 0.33 m/s, web push 0.070 N avg (0.339 pushing) | HR back 0.75 fwd 0.03 peak 0.52 m/s, pushing web 0.06 vs body 0.35 m/s, web push 0.111 N avg (0.295 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.50-0.95 travel fwd/out/vent 62/5/33% loop 3.6x1.4x0.3 cm flat 0.19 main (0.92,0.07,0.39) push 5 deg, loop swung 5 deg | HR reach 0.49-0.95 travel fwd/out/vent 64/1/35% loop 3.7x1.4x0.0 cm flat 0.03 main (0.92,0.01,0.39) push 0 deg, loop swung 1 deg
+  body (seen from above, + = curled right): waist -6.2..7.5 deg (swing ±6.9) | tail tip -2.7..8.3 deg (swing ±5.5) | waist follows the pushes' bend: corr +0.26
+  tail in the hind legs: deepest 0.20 cm, in them 1 % of frames (over 2 mm) | tip lift (+ = up) 0.8..3.2 deg (swing ±1.2)
+
+[9] swim: large right 120  (Swim, 3.0s)
+  kicks 3
+  turn +120 deg | first reaction: head 0.03  spine 0.05  limb L/R asymmetry front never hind 0.17  turning stroke 0.30 (HR)  body 0.08 | limb lead -0.22
+  progress: 50% at 0.53  90% at 0.90  overshoot 0.0 deg  settled(±5) 1.07  peak yaw rate 226 deg/s
+  tail: bend toward the turn peak 31 deg at 0.47, mean 7 deg, swing back 3 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.19 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 180 deg/s, Mz 0.333 N·m, Fx 6.6 N (mean 4.3), Fy 1.1 N, bank 5 deg at 0.18 s
+  allocation: met yaw 98 %, surge 98 %, sway -102 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 3.0 N, limits hit 21 % of frames
+  rhythm: strokes FL 0 FR 0 HL 6 HR 5 | hind kicking together 0 % of frames, L-R phase 0.49 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.77 fwd 0.15 peak 0.52 m/s, pushing web 0.06 vs body 0.32 m/s, web push 0.078 N avg (0.180 pushing) | HR back 0.76 fwd 0.04 peak 0.58 m/s, pushing web 0.11 vs body 0.33 m/s, web push 0.128 N avg (0.385 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.50-0.95 travel fwd/out/vent 54/14/32% loop 3.6x1.4x0.9 cm flat 0.65 main (0.89,0.21,0.41) push 12 deg, loop swung 15 deg | HR reach 0.48-0.95 travel fwd/out/vent 63/3/34% loop 3.8x1.4x0.2 cm flat 0.11 main (0.92,0.04,0.39) push 2 deg, loop swung 3 deg
+  body (seen from above, + = curled right): waist -8.3..35.5 deg (swing ±21.9) | tail tip -2.6..28.1 deg (swing ±15.3) | waist follows the pushes' bend: corr +0.21
+  tail in the hind legs: deepest 0.54 cm, in them 4 % of frames (over 2 mm) | tip lift (+ = up) 0.4..4.1 deg (swing ±1.9)
+
+[10] swim: large left 160  (Swim, 3.5s)
+  kicks 5
+  turn -160 deg | first reaction: head 0.05  spine 0.03  limb L/R asymmetry front never hind 0.17  turning stroke 0.30 (HL)  body 0.08 | limb lead -0.22
+  progress: 50% at 0.65  90% at 1.05  overshoot 0.0 deg  settled(±5) 1.27  peak yaw rate 250 deg/s
+  tail: bend toward the turn peak 32 deg at 0.47, mean 8 deg, swing back 3 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.44 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* -180 deg/s, Mz -0.318 N·m, Fx 6.8 N (mean 4.4), Fy -1.2 N, bank -5 deg at 0.18 s
+  allocation: met yaw 99 %, surge 98 %, sway -98 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 3.0 N, limits hit 21 % of frames
+  rhythm: strokes FL 0 FR 0 HL 6 HR 7 | hind kicking together 0 % of frames, L-R phase 0.51 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.75 fwd 0.06 peak 0.58 m/s, pushing web 0.11 vs body 0.32 m/s, web push 0.125 N avg (0.416 pushing) | HR back 0.77 fwd 0.14 peak 0.53 m/s, pushing web 0.01 vs body 0.33 m/s, web push 0.087 N avg (0.306 pushing) | webs closest 9.6 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.49-0.95 travel fwd/out/vent 63/3/34% loop 3.8x1.4x0.2 cm flat 0.12 main (0.92,0.05,0.39) push 3 deg, loop swung 3 deg | HR reach 0.50-0.95 travel fwd/out/vent 54/13/32% loop 3.5x1.4x0.9 cm flat 0.65 main (0.88,0.20,0.43) push 12 deg, loop swung 16 deg
+  body (seen from above, + = curled right): waist -37.4..7.5 deg (swing ±22.5) | tail tip -29.0..2.7 deg (swing ±15.9) | waist follows the pushes' bend: corr +0.18
+  tail in the hind legs: deepest 0.51 cm, in them 6 % of frames (over 2 mm) | tip lift (+ = up) 0.7..5.0 deg (swing ±2.2)
+
+[11] swim: sweep right 15 (1/4)  (Swim, 0.7s)
+  kicks 1
+  speed: target 0.34 m/s, 90% at 0.00 s, last 1 s mean 0.35 (min 0.31, max 0.38) m/s, kick interval n/a
+  targets: ok mean within ±10 % of target (102 %) | ok ripple <= ±25 % (±9 %)
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 35 deg/s, Mz 0.037 N·m, Fx 4.3 N (mean 3.5), Fy 0.2 N, bank 1 deg at 0.13 s
+  allocation: met yaw 99 %, surge 99 %, sway -43 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.2 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 1 HR 1 | hind kicking together 0 % of frames, L-R phase 0.49 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.77 fwd 0.10 peak 0.46 m/s, pushing web -0.02 vs body 0.35 m/s, web push 0.036 N avg (0.226 pushing) | HR back 0.72 fwd 0.02 peak 0.49 m/s, pushing web 0.09 vs body 0.36 m/s, web push 0.043 N avg (0.170 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.51-0.93 travel fwd/out/vent 57/9/34% loop 3.6x1.3x0.2 cm flat 0.13 main (0.92,0.12,0.38) push 7 deg, loop swung 9 deg | HR reach 0.51-0.94 travel fwd/out/vent 62/1/36% loop 3.7x1.3x0.0 cm flat 0.02 main (0.93,0.02,0.38) push 1 deg, loop swung 2 deg
+  body (seen from above, + = curled right): waist -5.7..7.8 deg (swing ±6.7) | tail tip 0.8..6.9 deg (swing ±3.0) | waist follows the pushes' bend: corr +0.33
+  tail in the hind legs: deepest 0.08 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) 0.8..3.2 deg (swing ±1.2)
+
+[12] swim: sweep right 15 (2/4)  (Swim, 0.7s)
+  turn +16 deg | first reaction: head 0.10  spine 0.03  limb L/R asymmetry front never hind 0.17  turning stroke 0.33 (HR)  body 0.08 | limb lead -0.25
+  progress: 50% at 0.27  90% at 0.68  overshoot 0.0 deg  settled(±5) 0.38  peak yaw rate 48 deg/s
+  tail: bend toward the turn peak 6 deg at 0.50, mean 4 deg, swing back 0 deg
+  targets: MISS head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 38 deg/s, Mz 0.038 N·m, Fx 4.5 N (mean 3.7), Fy 0.3 N, bank 1 deg at 0.15 s
+  allocation: met yaw 99 %, surge 99 %, sway -42 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.3 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 2 HR 1 | hind kicking together 0 % of frames, L-R phase 0.49 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.79 fwd 0.12 peak 0.48 m/s, pushing web -0.02 vs body 0.33 m/s, web push 0.051 N avg (0.292 pushing) | HR back 0.75 fwd 0.02 peak 0.50 m/s, pushing web 0.01 vs body 0.36 m/s, web push 0.087 N avg (0.378 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.50-0.94 travel fwd/out/vent 58/10/32% loop 3.6x1.3x0.1 cm flat 0.07 main (0.90,0.15,0.41) push 9 deg, loop swung 11 deg | HR reach 0.50-0.94 travel fwd/out/vent 65/2/33% loop 3.7x1.3x0.0 cm flat 0.01 main (0.91,0.02,0.42) push 2 deg, loop swung 2 deg
+  body (seen from above, + = curled right): waist -5.7..8.0 deg (swing ±6.9) | tail tip 1.7..6.2 deg (swing ±2.3) | waist follows the pushes' bend: corr +0.36
+  tail in the hind legs: deepest 0.12 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) 1.0..3.2 deg (swing ±1.1)
+
+[13] swim: sweep right 15 (3/4)  (Swim, 0.7s)
+  kicks 1
+  turn +16 deg | first reaction: head 0.10  spine 0.05  limb L/R asymmetry front never hind 0.05  turning stroke 0.23 (HR)  body 0.08 | limb lead -0.15
+  progress: 50% at 0.28  90% at 0.67  overshoot 0.0 deg  settled(±5) 0.37  peak yaw rate 40 deg/s
+  tail: bend toward the turn peak 7 deg at 0.40, mean 4 deg, swing back 1 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 38 deg/s, Mz 0.036 N·m, Fx 4.6 N (mean 3.7), Fy 0.3 N, bank 1 deg at 0.13 s
+  allocation: met yaw 99 %, surge 99 %, sway -41 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.3 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 1 HR 1 | hind kicking together 0 % of frames, L-R phase 0.49 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.80 fwd 0.12 peak 0.49 m/s, pushing web -0.01 vs body 0.34 m/s, web push 0.123 N avg (0.246 pushing) | HR back 0.76 fwd 0.02 peak 0.49 m/s, pushing web 0.04 vs body 0.35 m/s, web push 0.059 N avg (0.283 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.51-0.93 travel fwd/out/vent 59/10/31% loop 3.2x1.3x0.1 cm flat 0.08 main (0.91,0.15,0.38) push 7 deg, loop swung 11 deg | HR reach 0.51-0.94 travel fwd/out/vent 64/2/34% loop 3.3x1.4x0.0 cm flat 0.01 main (0.93,0.02,0.37) push 2 deg, loop swung 2 deg
+  body (seen from above, + = curled right): waist -6.7..8.2 deg (swing ±7.4) | tail tip 0.7..6.7 deg (swing ±3.0) | waist follows the pushes' bend: corr +0.39
+  tail in the hind legs: deepest 0.17 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) 0.8..3.1 deg (swing ±1.2)
+
+[14] swim: sweep right 15 (4/4)  (Swim, 0.7s)
+  kicks 1
+  turn +16 deg | first reaction: head 0.10  spine 0.07  limb L/R asymmetry front never hind 0.10  turning stroke 0.12 (HR)  body 0.08 | limb lead -0.03
+  progress: 50% at 0.27  90% at 0.67  overshoot 0.0 deg  settled(±5) 0.40  peak yaw rate 48 deg/s
+  tail: bend toward the turn peak 8 deg at 0.28, mean 3 deg, swing back 1 deg
+  targets: MISS head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Supine (supine 1.00), speed target 0.34 cap 0.34; peak r* 38 deg/s, Mz 0.040 N·m, Fx 4.3 N (mean 3.6), Fy 0.3 N, bank 1 deg at 0.22 s
+  allocation: met yaw 99 %, surge 99 %, sway -41 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 2.2 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 1 HR 1 | hind kicking together 0 % of frames, L-R phase 0.49 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.75 fwd 0.12 peak 0.47 m/s, pushing web 0.03 vs body 0.33 m/s, web push 0.019 N avg (0.134 pushing) | HR back 0.75 fwd 0.02 peak 0.49 m/s, pushing web 0.05 vs body 0.36 m/s, web push 0.085 N avg (0.340 pushing) | webs closest 9.8 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.51-0.94 travel fwd/out/vent 57/9/34% loop 3.6x1.3x0.1 cm flat 0.07 main (0.91,0.15,0.38) push 9 deg, loop swung 11 deg | HR reach 0.50-0.94 travel fwd/out/vent 61/2/37% loop 3.7x1.3x0.0 cm flat 0.01 main (0.92,0.02,0.38) push 1 deg, loop swung 2 deg
+  body (seen from above, + = curled right): waist -5.9..8.1 deg (swing ±7.0) | tail tip -0.5..7.6 deg (swing ±4.1) | waist follows the pushes' bend: corr +0.22
+  tail in the hind legs: deepest 0.16 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) 0.8..3.1 deg (swing ±1.2)
+
+[15] sprint: straight  (Sprint, 2.5s)
+  kicks 5
+  speed: target 0.85 m/s, 90% at 1.65 s, last 1 s mean 0.81 (min 0.61, max 0.92) m/s, kick interval 0.50 s
+  targets: ok mean within ±10 % of target (95 %) | ok ripple <= ±25 % (±20 %)
+  posture -> Prone at 0.58 s (sprint built up to 56% of sprint speed)
+  demand: end Prone (supine 0.00), speed target 0.85 cap 0.85; peak r* 7 deg/s, Mz 0.006 N·m, Fx 8.1 N (mean 5.8), Fy 0.1 N, bank 0 deg at 0.00 s
+  allocation: met yaw 92 %, surge 97 %, sway -527 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 4.0 N, limits hit 13 % of frames
+  rhythm: strokes FL 0 FR 0 HL 7 HR 7 | hind kicking together 85 % of frames, L-R phase 0.97 (spread 0.40, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.71 fwd 0.37 peak 1.12 m/s, pushing web 0.50 vs body 0.62 m/s, web push 0.373 N avg (0.409 pushing) | HR back 0.73 fwd 0.37 peak 0.99 m/s, pushing web 0.49 vs body 0.58 m/s, web push 0.254 N avg (0.627 pushing) | webs closest 8.3 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.52-0.94 travel fwd/out/vent 38/3/59% loop 6.4x3.1x1.9 cm flat 0.60 main (0.45,0.31,0.84) push 166 deg, loop swung 1 deg | HR reach 0.51-0.95 travel fwd/out/vent 37/3/60% loop 6.3x3.1x1.9 cm flat 0.63 main (0.44,0.29,0.85) push 157 deg, loop swung 0 deg
+  fluke (84 frames): beat 2.89 Hz | pitch hips -36.8..4.5 chest -16.5..4.9 deg | HL heave -6.7..0.7 cm reach 0.89 behind hips 0.04 s | HR heave -4.4..6.1 cm reach 0.89 behind hips 0.06 s
+  body (seen from above, + = curled right): waist -4.2..5.5 deg (swing ±4.9) | tail tip -5.6..3.2 deg (swing ±4.4) | waist follows the pushes' bend: corr +0.24
+  tail in the hind legs: deepest 0.95 cm, in them 5 % of frames (over 2 mm) | tip lift (+ = up) -4.6..9.1 deg (swing ±6.8)
+
+[16] sprint: small left 20  (Sprint, 2.0s)
+  kicks 4
+  turn -20 deg | first reaction: head 0.13  spine 0.15  limb L/R asymmetry front never hind never  turning stroke 0.12 (HR)  body 0.08 | limb lead -0.03
+  progress: 50% at 0.28  90% at 0.68  overshoot 0.0 deg  settled(±5) 0.45  peak yaw rate 75 deg/s
+  tail: bend toward the turn peak 6 deg at 0.28, mean 1 deg, swing back 1 deg
+  targets: MISS head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Prone (supine 0.00), speed target 0.85 cap 0.85; peak r* -45 deg/s, Mz -0.049 N·m, Fx 7.6 N (mean 6.4), Fy -0.8 N, bank -3 deg at 0.13 s
+  allocation: met yaw 99 %, surge 99 %, sway -18 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 3.8 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 6 HR 6 | hind kicking together 100 % of frames, L-R phase 1.00 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.87 fwd 0.69 peak 0.31 m/s, pushing web 1.11 vs body 0.82 m/s, web push 0.281 N avg (0.137 pushing) | HR back 0.91 fwd 0.69 peak 0.31 m/s, pushing web 1.16 vs body 0.82 m/s, web push 0.289 N avg (0.181 pushing) | webs closest 16.7 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.92-0.95 travel fwd/out/vent 33/1/66% loop 7.1x1.1x0.0 cm flat 0.01 main (0.43,0.01,0.90) push 179 deg, loop swung 5 deg | HR reach 0.92-0.95 travel fwd/out/vent 33/1/66% loop 7.1x1.1x0.0 cm flat 0.01 main (0.43,0.01,0.90) push -179 deg, loop swung 1 deg
+  fluke (120 frames): beat 3.03 Hz | pitch hips -11.7..10.0 chest -6.9..5.8 deg | HL heave -6.2..1.8 cm reach 0.94 behind hips 0.06 s | HR heave -5.9..2.0 cm reach 0.94 behind hips 0.06 s
+  body (seen from above, + = curled right): waist -4.3..0.1 deg (swing ±2.2) | tail tip -5.6..0.4 deg (swing ±3.0) | waist follows the pushes' bend: corr -0.06
+  tail in the hind legs: deepest 1.03 cm, in them 27 % of frames (over 2 mm) | tip lift (+ = up) -6.3..10.0 deg (swing ±8.1)
+
+[17] sprint: small right 20  (Sprint, 2.0s)
+  kicks 4
+  turn +20 deg | first reaction: head 0.13  spine 0.15  limb L/R asymmetry front never hind never  turning stroke 0.12 (HL)  body 0.08 | limb lead -0.03
+  progress: 50% at 0.28  90% at 0.68  overshoot 0.0 deg  settled(±5) 0.45  peak yaw rate 75 deg/s
+  tail: bend toward the turn peak 6 deg at 0.28, mean 1 deg, swing back 0 deg
+  targets: MISS head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.00 | ok overshoot <= 8
+  demand: end Prone (supine 0.00), speed target 0.85 cap 0.85; peak r* 45 deg/s, Mz 0.049 N·m, Fx 7.7 N (mean 6.7), Fy 0.7 N, bank 3 deg at 0.13 s
+  allocation: met yaw 99 %, surge 99 %, sway -18 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 3.9 N, limits hit 0 % of frames
+  rhythm: strokes FL 0 FR 0 HL 6 HR 6 | hind kicking together 100 % of frames, L-R phase 1.00 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.89 fwd 0.69 peak 0.31 m/s, pushing web 1.14 vs body 0.81 m/s, web push 0.292 N avg (0.160 pushing) | HR back 0.89 fwd 0.69 peak 0.31 m/s, pushing web 1.10 vs body 0.81 m/s, web push 0.277 N avg (0.154 pushing) | webs closest 16.7 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.92-0.95 travel fwd/out/vent 33/1/66% loop 7.1x1.2x0.0 cm flat 0.00 main (0.43,0.01,0.90) push 179 deg, loop swung 1 deg | HR reach 0.92-0.95 travel fwd/out/vent 33/1/66% loop 7.1x1.2x0.0 cm flat 0.00 main (0.43,0.01,0.90) push -179 deg, loop swung 5 deg
+  fluke (119 frames): beat 3.05 Hz | pitch hips -11.7..10.1 chest -7.0..5.6 deg | HL heave -6.1..1.8 cm reach 0.94 behind hips 0.06 s | HR heave -6.1..1.9 cm reach 0.94 behind hips 0.06 s
+  body (seen from above, + = curled right): waist -0.2..4.3 deg (swing ±2.2) | tail tip 0.1..5.5 deg (swing ±2.7) | waist follows the pushes' bend: corr +0.05
+  tail in the hind legs: deepest 0.97 cm, in them 30 % of frames (over 2 mm) | tip lift (+ = up) -6.5..9.9 deg (swing ±8.2)
+
+[18] sprint: large right 120  (Sprint, 3.0s)
+  kicks 6
+  turn +120 deg | first reaction: head 0.07  spine 0.07  limb L/R asymmetry front never hind never  turning stroke 0.13 (HL)  body 0.08 | limb lead -0.05
+  progress: 50% at 0.55  90% at 0.93  overshoot 0.0 deg  settled(±5) 1.12  peak yaw rate 279 deg/s
+  tail: bend toward the turn peak 26 deg at 0.60, mean 5 deg, swing back 0 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.19 | ok overshoot <= 8
+  demand: end Prone (supine 0.00), speed target 0.85 cap 0.85; peak r* 180 deg/s, Mz 0.337 N·m, Fx 8.0 N (mean 6.9), Fy 3.0 N, bank 13 deg at 0.07 s
+  allocation: met yaw 99 %, surge 99 %, sway -32 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 4.0 N, limits hit 13 % of frames
+  rhythm: strokes FL 0 FR 0 HL 9 HR 9 | hind kicking together 100 % of frames, L-R phase 0.00 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.87 fwd 0.69 peak 0.32 m/s, pushing web 1.29 vs body 0.79 m/s, web push 0.312 N avg (0.199 pushing) | HR back 0.89 fwd 0.68 peak 0.32 m/s, pushing web 1.12 vs body 0.79 m/s, web push 0.305 N avg (0.182 pushing) | webs closest 16.6 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.92-0.95 travel fwd/out/vent 33/1/66% loop 7.1x1.2x0.0 cm flat 0.00 main (0.42,0.01,0.91) push 179 deg, loop swung 3 deg | HR reach 0.92-0.95 travel fwd/out/vent 33/1/66% loop 7.1x1.2x0.0 cm flat 0.00 main (0.42,0.01,0.91) push -179 deg, loop swung 15 deg
+  fluke (180 frames): beat 3.02 Hz | pitch hips -11.2..10.4 chest -6.0..8.3 deg | HL heave -6.0..1.9 cm reach 0.94 behind hips 0.06 s | HR heave -6.2..1.7 cm reach 0.94 behind hips 0.06 s
+  body (seen from above, + = curled right): waist -4.6..59.3 deg (swing ±32.0) | tail tip 0.0..23.5 deg (swing ±11.8) | waist follows the pushes' bend: corr -0.02
+  tail in the hind legs: deepest 0.98 cm, in them 32 % of frames (over 2 mm) | tip lift (+ = up) -6.7..9.9 deg (swing ±8.3)
+
+[19] sprint: large left 160  (Sprint, 3.5s)
+  kicks 7
+  turn -160 deg | first reaction: head 0.08  spine 0.08  limb L/R asymmetry front never hind never  turning stroke 0.13 (HR)  body 0.08 | limb lead -0.05
+  progress: 50% at 0.68  90% at 1.13  overshoot 0.0 deg  settled(±5) 1.33  peak yaw rate 308 deg/s
+  tail: bend toward the turn peak 27 deg at 0.90, mean 5 deg, swing back 1 deg
+  targets: ok head <= 0.10 | MISS limb lead >= +0.10 | ok 90% <= 1.44 | ok overshoot <= 8
+  demand: end Prone (supine 0.00), speed target 0.85 cap 0.85; peak r* -180 deg/s, Mz -0.324 N·m, Fx 8.0 N (mean 6.8), Fy -3.1 N, bank -12 deg at 0.08 s
+  allocation: met yaw 99 %, surge 99 %, sway -30 % | yaw from forepaws 0 %, thrust from hind 100 %, braking 0.00 N avg | peak limb 4.0 N, limits hit 14 % of frames
+  rhythm: strokes FL 0 FR 0 HL 11 HR 11 | hind kicking together 100 % of frames, L-R phase 1.00 (spread 0.00, 100% of frames), fore L-R - | all limbs resting 0 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.90 fwd 0.69 peak 0.31 m/s, pushing web 1.16 vs body 0.79 m/s, web push 0.323 N avg (0.184 pushing) | HR back 0.88 fwd 0.69 peak 0.31 m/s, pushing web 1.35 vs body 0.79 m/s, web push 0.321 N avg (0.206 pushing) | webs closest 16.6 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.92-0.95 travel fwd/out/vent 32/1/67% loop 7.1x1.2x0.0 cm flat 0.00 main (0.42,0.01,0.91) push 179 deg, loop swung 16 deg | HR reach 0.92-0.95 travel fwd/out/vent 32/1/67% loop 7.1x1.2x0.0 cm flat 0.00 main (0.42,0.01,0.91) push -179 deg, loop swung 3 deg
+  fluke (210 frames): beat 3.16 Hz | pitch hips -11.2..10.5 chest -6.1..6.8 deg | HL heave -6.0..1.9 cm reach 0.94 behind hips 0.06 s | HR heave -6.2..1.7 cm reach 0.94 behind hips 0.06 s
+  body (seen from above, + = curled right): waist -63.4..5.5 deg (swing ±34.5) | tail tip -25.5..0.5 deg (swing ±13.0) | waist follows the pushes' bend: corr -0.02
+  tail in the hind legs: deepest 1.37 cm, in them 31 % of frames (over 2 mm) | tip lift (+ = up) -7.4..9.9 deg (swing ±8.6)
+
+[20] release, coast  (Release, 2.5s)
+  stop: from 0.80 m/s, below 0.02 at 0.10 s, coasted 0.05 m
+  posture -> Supine at 1.12 s (came to a stop)
+  demand: end Supine (supine 1.00), speed target 0.00 cap 0.00; peak r* 0 deg/s, Mz 0.000 N·m, Fx 6.6 N (mean 0.1), Fy 0.0 N, bank 0 deg at 0.00 s
+  allocation: met yaw -, surge 98 %, sway - | yaw from forepaws -, thrust from hind 100 %, braking 0.01 N avg | peak limb 3.3 N, limits hit 0 % of frames
+  rhythm: strokes FL 1 FR 1 HL 0 HR 0 | hind kicking together 5 % of frames, L-R phase 0.23 (spread 0.49, 18% of frames), fore L-R 0.51 (spread 0.00, 23% of frames) | all limbs resting 53 % of frames
+  feet (web facing its motion, 1 = flat-on push, 0 = edge-on): HL back 0.93 fwd 0.64 peak 0.28 m/s, pushing web 0.81 vs body 0.67 m/s, web push 0.003 N avg (-0.268 pushing) | HR back 0.93 fwd 0.75 peak 0.30 m/s, pushing web 0.83 vs body 0.67 m/s, web push 0.001 N avg (-0.247 pushing) | webs closest 11.5 cm
+  hind paths (ankle from hip joint; travel and main axis in fwd/out/vent; push heading from straight back, + = out): HL reach 0.87-0.93 travel fwd/out/vent 37/17/46% loop 3.7x2.4x0.5 cm flat 0.22 main (0.67,0.05,0.74) push 180 deg, loop swung 0 deg | HR reach 0.89-0.93 travel fwd/out/vent 38/16/46% loop 3.8x2.3x0.4 cm flat 0.19 main (0.69,0.07,0.72) push -180 deg, loop swung 0 deg
+  fluke (20 frames): beat 0.00 Hz | pitch hips -8.0..5.3 chest -6.1..1.8 deg | HL heave -6.2..-2.2 cm reach 0.92 behind hips 0.02 s | HR heave -6.0..-2.1 cm reach 0.92 behind hips 0.02 s
+  body (seen from above, + = curled right): waist -1.5..0.0 deg (swing ±0.8) | tail tip -0.2..0.1 deg (swing ±0.2)
+  tail in the hind legs: deepest 0.00 cm, in them 0 % of frames (over 2 mm) | tip lift (+ = up) -1.9..1.4 deg (swing ±1.6)
+
+feel targets met: 47/66
+
+csv: C:\Users\shenx\Documents\Projects\Unity\Demo\OtterIKDemo\OtterIk\Logs\Locomotion_turns_20261117_172920.csv

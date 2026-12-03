@@ -1,0 +1,319 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace OtterLocomotion
+{
+    /// <summary>
+    /// A point along the swim path: where it is, which way the body faces there and which way its belly is (frame:
+    /// +Z ahead along the path, +Y the back), how fast that frame turns along the path, and how far the body lies
+    /// along the path there.
+    /// </summary>
+    public struct PathPoint
+    {
+        /// <summary>Distance along the path from the present (m): behind it negative, ahead positive.</summary>
+        public float s;
+        public Vector3 position;
+        /// <summary>LookRotation(ahead, -belly).</summary>
+        public Quaternion frame;
+        /// <summary>How fast the frame turns along the path (rad/m), a rotation vector in the world.</summary>
+        public Vector3 turn;
+        /// <summary>How fast that turn changes along the path (rad/m², in the world).</summary>
+        public Vector3 turnChange;
+        /// <summary>How far the body passing here lies along the path rather than as it would off it (0..1).</summary>
+        public float weight;
+        /// <summary>How far the frame is rolled over about the way on from lying on its belly (deg, the positive way
+        /// about Ahead; ±180 on the back), told apart from the belly carried round a steep way.</summary>
+        public float roll;
+
+        public Vector3 Ahead => frame * Vector3.forward;
+        /// <summary>The frame lying on its belly, its roll taken out: over the top of a loop, the way it came over,
+        /// belly up in the world.</summary>
+        public Quaternion Level => frame * Quaternion.Euler(0f, 0f, -roll);
+        public Vector3 Belly => frame * Vector3.down;
+        /// <summary>How sharply the path bends here (1/m).</summary>
+        public float Curvature => Vector3.Cross(turn, Ahead).magnitude;
+        /// <summary>How fast the body rolls about the way it goes (rad/m).</summary>
+        public float Twist => Vector3.Dot(turn, Ahead);
+        /// <summary>-1 lying on the belly .. 1 on the back.</summary>
+        public float BellyUp => Belly.y;
+
+        /// <summary>The same point carried straight on (or back) along the way it faces, no longer turning.</summary>
+        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame, weight = weight, roll = roll };
+
+        /// <summary>Between two points, t of the way from a to b: the position along a curve leaving and reaching
+        /// each the way it faces there, so the path stays smooth between its samples.</summary>
+        public static PathPoint Lerp(PathPoint a, PathPoint b, float t)
+        {
+            float h = b.s - a.s, t2 = t * t, t3 = t2 * t;
+            return new PathPoint
+            {
+                s = a.s + h * t,
+                position = (2f * t3 - 3f * t2 + 1f) * a.position + (t3 - 2f * t2 + t) * h * a.Ahead
+                    + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
+                frame = Quaternion.Slerp(a.frame, b.frame, t),
+                turn = Vector3.Lerp(a.turn, b.turn, t),
+                turnChange = Vector3.Lerp(a.turnChange, b.turnChange, t),
+                weight = Mathf.Lerp(a.weight, b.weight, t),
+                roll = Mathf.LerpAngle(a.roll, b.roll, t),
+            };
+        }
+
+        /// <summary>
+        /// The frame facing a way with the belly down (or up on the back) as near as it can be across it. Facing nearly
+        /// straight up or down, where that is all but undefined, the belly goes over instead to where it was in the frame
+        /// before (previous), turned the least that faces the new way.
+        /// </summary>
+        public static Quaternion Facing(Vector3 ahead, bool supine, Quaternion previous)
+        {
+            Vector3 t = ahead.normalized;
+            Vector3 carried = Quaternion.FromToRotation(previous * Vector3.forward, t) * (previous * Vector3.down);
+            Vector3 belly = carried;
+            float steep = Mathf.InverseLerp(0.8f, 0.95f, Mathf.Abs(t.y));
+            if (steep < 1f)
+            {
+                Vector3 level = Vector3.ProjectOnPlane(supine ? Vector3.up : Vector3.down, t).normalized;
+                belly = steep > 0f ? Vector3.Slerp(level, Vector3.ProjectOnPlane(carried, t).normalized, steep) : level;
+            }
+            return Quaternion.LookRotation(t, -Vector3.ProjectOnPlane(belly, t));
+        }
+    }
+
+    /// <summary>
+    /// The way the body's chest goes through the water: where it has been, held as it was (the past), where it is (the
+    /// present), and where it is about to go, planned afresh as the controls change (the future). The past keeps a
+    /// point every Spacing, as far back as pastLength, so what is behind the chest follows the way the chest really
+    /// came; each step on the present moves along the future, and what it passes is locked into the past, so
+    /// re-planning never moves what is behind. Distances along it (s) count from the present.
+    /// </summary>
+    public sealed class SwimPath
+    {
+        /// <summary>How far apart its points are (m).</summary>
+        public const float Spacing = 0.01f;
+
+        private readonly List<PathPoint> past = new List<PathPoint>();
+        private readonly List<PathPoint> future = new List<PathPoint>();
+        private PathPoint present;
+        // how far the present is on from the last point the past keeps a point at (m, 0 .. Spacing)
+        private float onGrid;
+
+        public SwimPath(float pastLength) => PastLength = Mathf.Max(Spacing, pastLength);
+
+        /// <summary>How far back the past is kept (m).</summary>
+        public float PastLength { get; }
+        public PathPoint Present => present;
+        /// <summary>Oldest first, each behind the present (s &lt; 0).</summary>
+        public IReadOnlyList<PathPoint> Past => past;
+        /// <summary>Nearest first, each ahead of the present (s &gt; 0).</summary>
+        public IReadOnlyList<PathPoint> Future => future;
+        /// <summary>How far ahead the future is planned (m).</summary>
+        public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
+        /// <summary>How far the present has come along the path since it started afresh (m): a point s along the path
+        /// is Travelled + s from its start, which re-planning never changes behind the present.</summary>
+        public float Travelled { get; private set; }
+
+        /// <summary>Starts afresh at a point and frame, rolled over by roll (deg), having come straight along the way it
+        /// faces, the body lying along it by weight.</summary>
+        public void Reset(Vector3 position, Quaternion frame, float weight = 0f, float roll = 0f)
+        {
+            past.Clear();
+            future.Clear();
+            onGrid = 0f;
+            Travelled = 0f;
+            present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
+            for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
+        }
+
+        /// <summary>Replaces the future with a screw solved from the present, as far ahead as length (m) along the
+        /// screw, swung round a coil laid over it if one is on (Coil.Fill; the screw solved from the base way under the
+        /// present then, each point's distance along the screw kept in along if given), the body lying along it as it
+        /// does at the present. Each point's roll is its frame's from the present's frame on its belly carried along,
+        /// which over the top of a loop lies the other way up in the world, as it came over, so the roll is only the
+        /// screw's own about the way.</summary>
+        public void Plan(Screw screw, float length, Coil coil = default, List<float> along = null)
+        {
+            future.Clear();
+            along?.Clear();
+            coil.Fill(screw, future, along, Spacing - onGrid, Spacing, length);
+            float roll = present.roll;
+            Quaternion level = present.Level;
+            for (int i = 0; i < future.Count; i++)
+            {
+                PathPoint p = future[i];
+                p.weight = present.weight;
+                Vector3 carried = Quaternion.FromToRotation(level * Vector3.forward, p.Ahead) * (level * Vector3.down);
+                level = PathPoint.Facing(p.Ahead, carried.y > 0f, level);
+                roll += Mathf.DeltaAngle(roll, Vector3.SignedAngle(level * Vector3.up, p.frame * Vector3.up, p.Ahead));
+                p.roll = roll;
+                future[i] = p;
+            }
+        }
+
+        /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
+        /// into the past.</summary>
+        public void Advance(float distance)
+        {
+            if (distance <= 0f) return;
+            const float Eps = 1e-6f;
+            if (onGrid < Eps) past.Add(present);
+            PathPoint next = Ahead(distance);
+            int used = 0;
+            for (float at = Spacing - onGrid; at < distance - Eps; at += Spacing)
+            {
+                while (used < future.Count && future[used].s < at - 1e-5f) used++;
+                past.Add(used < future.Count && future[used].s <= at + 1e-5f ? future[used++] : Ahead(at));
+            }
+            while (future.Count > 0 && future[0].s <= distance + Eps) future.RemoveAt(0);
+            onGrid = Mathf.Repeat(onGrid + distance, Spacing);
+            if (onGrid > Spacing - Eps) onGrid = 0f;
+
+            for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], -distance);
+            for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], -distance);
+            present = Moved(next, -distance);
+            Travelled += distance;
+            while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
+        }
+
+        /// <summary>Moves the present on to a point, the path running there from where it was, locking what it passes;
+        /// the future goes. The point turns as fast as its frame has turned from the present's over the way there.</summary>
+        public void MoveTo(PathPoint next)
+        {
+            float distance = Vector3.Distance(present.position, next.position);
+            future.Clear();
+            if (distance <= 1e-6f)
+            {
+                present.position = next.position;
+                present.frame = next.frame;
+                present.weight = next.weight;
+                present.roll = next.roll;
+                return;
+            }
+            (next.frame * Quaternion.Inverse(present.frame)).ToAngleAxis(out float angle, out Vector3 axis);
+            if (angle > 180f) angle -= 360f;
+            next.turn = Mathf.Abs(angle) > 1e-4f ? axis * (angle * Mathf.Deg2Rad / distance) : Vector3.zero;
+            next.s = distance;
+            future.Add(next);
+            Advance(distance);
+        }
+
+        /// <summary>How far the body lies along the path from the present on (0..1), until planned or moved on afresh.</summary>
+        public void Weigh(float weight)
+        {
+            present.weight = weight;
+            for (int i = 0; i < future.Count; i++)
+            {
+                PathPoint p = future[i];
+                p.weight = weight;
+                future[i] = p;
+            }
+        }
+
+        /// <summary>Moves the whole path in the world, past, present and future alike.</summary>
+        public void Shift(Vector3 offset)
+        {
+            present.position += offset;
+            for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], 0f, offset);
+            for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], 0f, offset);
+        }
+
+        /// <summary>Turns the whole recorded way rigidly around a point, preserving its shape and distances. Used when
+        /// the body turns more while moving slowly than its spine can express as curvature.</summary>
+        public void RotateAround(Vector3 pivot, Quaternion rotation)
+        {
+            present = RotatedAround(present, pivot, rotation);
+            for (int i = 0; i < past.Count; i++) past[i] = RotatedAround(past[i], pivot, rotation);
+            for (int i = 0; i < future.Count; i++) future[i] = RotatedAround(future[i], pivot, rotation);
+        }
+
+        /// <summary>Rolls the whole path over about its own way at every point by an angle (deg, the positive way about
+        /// Ahead), past, present and future alike: the body rolling over where it is.</summary>
+        public void Roll(float angle)
+        {
+            if (Mathf.Abs(angle) < 1e-6f) return;
+            Quaternion turn = Quaternion.Euler(0f, 0f, angle);
+            present = Rolled(present, turn, angle);
+            for (int i = 0; i < past.Count; i++) past[i] = Rolled(past[i], turn, angle);
+            for (int i = 0; i < future.Count; i++) future[i] = Rolled(future[i], turn, angle);
+        }
+
+        /// <summary>Rolls each point of the past over about its own way toward the present's roll, by no more than an
+        /// angle (deg): the rest of the body rolling over where it is after the chest.</summary>
+        public void Settle(float angle)
+        {
+            for (int i = 0; i < past.Count; i++)
+            {
+                float by = Mathf.Clamp(present.roll - past[i].roll, -angle, angle);
+                if (Mathf.Abs(by) > 1e-6f) past[i] = Rolled(past[i], Quaternion.Euler(0f, 0f, by), by);
+            }
+        }
+
+        /// <summary>Lowers the weight of each point of the past that lies above a floor by no more than an amount, to no
+        /// less than the floor: the body letting go of the way it came where it is.</summary>
+        public void Fade(float floor, float by)
+        {
+            for (int i = 0; i < past.Count; i++)
+            {
+                PathPoint p = past[i];
+                if (p.weight <= floor) continue;
+                p.weight = Mathf.Max(floor, p.weight - by);
+                past[i] = p;
+            }
+        }
+
+        /// <summary>The path a distance from the present (m; behind it negative), straight on past either end.</summary>
+        public PathPoint Sample(float s) => s >= 0f ? Ahead(s) : Behind(s);
+
+        private PathPoint Ahead(float s)
+        {
+            if (future.Count == 0 || s <= 0f) return s <= 0f ? present : present.Straight(s);
+            if (s >= future[future.Count - 1].s) return future[future.Count - 1].Straight(s - future[future.Count - 1].s);
+            int hi = Find(future, s);
+            PathPoint a = hi == 0 ? present : future[hi - 1], b = future[hi];
+            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
+        }
+
+        private PathPoint Behind(float s)
+        {
+            if (past.Count == 0) return present.Straight(s);
+            if (s <= past[0].s) return past[0].Straight(s - past[0].s);
+            int hi = Find(past, s);
+            PathPoint a = past[hi - 1], b = hi < past.Count ? past[hi] : present;
+            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
+        }
+
+        // the first point at or past s (the count if none)
+        private static int Find(List<PathPoint> points, float s)
+        {
+            int lo = 0, hi = points.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (points[mid].s < s) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+
+        private static PathPoint Moved(PathPoint p, float ds, Vector3 offset = default)
+        {
+            p.s += ds;
+            p.position += offset;
+            return p;
+        }
+
+        private static PathPoint Rolled(PathPoint p, Quaternion turn, float angle)
+        {
+            p.frame *= turn;
+            p.roll += angle;
+            return p;
+        }
+
+        private static PathPoint RotatedAround(PathPoint p, Vector3 pivot, Quaternion rotation)
+        {
+            p.position = pivot + rotation * (p.position - pivot);
+            p.frame = rotation * p.frame;
+            p.turn = rotation * p.turn;
+            p.turnChange = rotation * p.turnChange;
+            return p;
+        }
+    }
+}

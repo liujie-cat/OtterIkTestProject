@@ -1,0 +1,846 @@
+using System.Linq;
+using OtterIK.Neo.Experiment;
+using UnityEngine;
+
+namespace OtterLocomotion
+{
+    /// <summary>
+    /// In the dolphin wave (LimbStrokeAnimator.Fluke) and under water (DivePath) the body swims along a track through
+    /// the water, and each part of it passes where the chest went. The track rises and falls about the surface, still
+    /// in the water, a stride (LimbRhythm's dolphinStrideBL) from crest to crest, the fluke beating once each time the
+    /// body swims over one, and runs along the dive's way through the depth. The chest is held on it, the body heaving
+    /// to its height against the water's lift (Buoyancy). The way the chest goes is kept as a path (SwimPath): each
+    /// frame it goes on by as far as the body is shown to have swum, along the way the body faces, to the track's
+    /// middle height there and its wave across the way the middle goes (as far as the fluke is on and the hind feet beat
+    /// it, coming on and dying away over a stretch swum, standing in the water), the whole path carried along with the
+    /// chest when the body slides sideways. Behind the chest each joint lies on the path a
+    /// segment's length from the one ahead of it, as far off the path as it is off the body's line at rest, so the
+    /// body passes through the crests and troughs the chest swam, round the curve of a turn, over the dive's crest as the chest plunges; that pose is the spine's base
+    /// (SpineComposer.SetBase), each part of it as far as the body was on the track where the chest swam the place it
+    /// lies, so it lets go of a bend only as it swims past. As the track takes the spine, the other providers' turns of the spine
+    /// (the aim's and SpineKickSway's) give way, as does the chain's smoothing, and both give way standing up in the
+    /// water too (Periscope); the turns, and the kick's wave packets, give way to a roll's way as well. The head
+    /// (NeckLook) rides the track ahead and the tail (TailRudder) the path behind the hips. The hips go over a crest at
+    /// a set point of the fluke's beat. The path keeps the posture (PathPoint.roll). Rolling over between the back and
+    /// the belly swimming at the surface is a maneuver (ManeuverPlanner): the way ahead is planned afresh every physics
+    /// step toward the posture asked for and where the body is headed (GearMachine.BodyHeading), pitched back to the
+    /// height the chest floated at, the way swinging round it in a coil under the water as the body rolls over
+    /// (ManeuverPlanner), a bulge kept below where the chest floated and clear of the floor; the base way under the coil goes on at the gear's speed, at least the gears' maneuver speed, the chest
+    /// round the coil as much faster as its way is longer, the body held to it every way and round its bends and facing the way it goes, coming to lie along it over lieInBL
+    /// swum and letting go over the last letGoDeg of its roll and pitch (and of a big turn's heading), the other providers giving way until the hips
+    /// have swum through; the way it is still to turn toward the heading then is the swim's own (the brain's turning
+    /// speeding up into it no faster than handOverYawAccel), from the height the maneuver left the chest at onto the
+    /// track's over settleBL swum. Sent under as it swims (onto its belly for the
+    /// dive), the maneuver's way makes for the depth the dive levels off at instead, and the dive's way goes on from
+    /// where it leaves the chest (DivePath.Join). Standing up, sent under parked or on its way through the depth it
+    /// rolls over where it is instead, in the time it takes to swim half round a circle rollDiameterBL wide at cruising
+    /// speed or faster and at rest the forepaws' slowest stroke, eased in and out, as much of the roll laid on the
+    /// chest's way on as the body swims near cruising and the rest turning the whole body at once. Each joint rolls over where it lies
+    /// (RollAt, through PostureFlipSync), so the roll goes down the body as it swims through it; rolling where it is,
+    /// once the chest is over the rest of the body rolls the rest of the way where it is.
+    /// </summary>
+    [DefaultExecutionOrder(910)]
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(Rigidbody))]
+    public class PathRider : MonoBehaviour
+    {
+        [Tooltip("Found on this object when empty.")]
+        public LimbStrokeAnimator animator;
+        [Tooltip("Found in the scene when empty.")]
+        public SpineComposer composer;
+        [Tooltip("The track's middle height above the water's surface along the spine (m): below it, so the back breaks the surface over the crests and goes under in the troughs; and how far it rises and falls about that (m).")]
+        public float middle = -0.035f;
+        public float rise = 0.065f;
+        [Tooltip("Where in the fluke's beat the hips go over a crest (cycles), which sets when the legs push on the wave.")]
+        [Range(0f, 1f)] public float hipsCrest = 0.4f;
+        [Tooltip("How stiffly the body is held to the track's height: the frequency (Hz) and damping (share of critical) it settles onto it with.")]
+        public float holdFrequency = 4f;
+        public float holdDamping = 1f;
+        [Tooltip("The composer's chain flexibility and damping half-life (s) while the wave is on: next to none, so the other providers' turns do not trail down the chain.")]
+        [Range(0f, 1f)] public float waveFlexibility = 0f;
+        [Range(0.01f, 1f)] public float waveDamping = 0.01f;
+        [Tooltip("How far back the way the chest came is kept (body lengths): past the tail.")]
+        public float pastBL = 1.5f;
+        [Tooltip("The tightest ordinary swimming turn recorded into the spine's way (body lengths of radius). The rigid body may turn faster, especially at low speed, without winding the spine round an unnaturally tiny circle.")]
+        [Min(0.1f)] public float turnRadiusBL = 0.75f;
+        [Tooltip("How soon (s) the wave standing in the water is drawn onto the fluke's beat while the beat keeps up with the swim.")]
+        public float waveCatchUp = 0.25f;
+        [Tooltip("How far (strides) the chest swims while its wave comes on or dies away with the fluke, or as the hind feet start or stop beating it.")]
+        public float waveRamp = 0.5f;
+        [Header("Maneuvers")]
+        [Tooltip("How the way is planned through a maneuver: rolling over between the back and the belly swimming at the surface.")]
+        public ManeuverSettings maneuver = new ManeuverSettings { doneWithin = 1f };
+        [Tooltip("How far the chest swims into a maneuver (body lengths) while the body comes to lie along its way, and over how much of the roll and pitch still to come at its end (deg) it lets go.")]
+        public float lieInBL = 0.3f;
+        public float letGoDeg = 20f;
+        [Tooltip("How steeply the way back to the height the chest floated at pitches at most (deg).")]
+        public float maneuverPitch = 45f;
+        [Tooltip("How far the chest swims on after a maneuver (body lengths) while its way eases from the height the maneuver left it at onto the track's.")]
+        public float settleBL = 1f;
+        [Tooltip("How fast the body turns at most to face its way through a maneuver (deg/s): where the way's heading comes back the other way over the top.")]
+        public float maneuverYawRate = 720f;
+        [Tooltip("How fast the brain's turning may speed up once a maneuver hands the heading back to it (deg/s²), until it turns the body as fast as the brain asks: what the heading ran on while the maneuver held the body comes round without a jolt. Slowing down is the brain's own.")]
+        public float handOverYawAccel = 240f;
+        [Header("Rolling over where it is")]
+        [Tooltip("Standing up or on its way through the depth the body rolls over where it is, in the time it takes to swim half round a circle this wide (body lengths) at cruising speed or faster.")]
+        public float rollDiameterBL = 1f;
+        [Tooltip("How much longer or shorter each such roll takes at random, either way (share).")]
+        [Range(0f, 0.3f)] public float rollVariance = 0.12f;
+        [Tooltip("The rolls' and the maneuvers' chance starts from this each time the body is enabled, so a playback runs alike every time.")]
+        public int seed = 1;
+        [Tooltip("How far into such a roll the body has come to lie along its way, and how far before its end it starts to let go (shares of the roll).")]
+        [Range(0.05f, 0.5f)] public float rollEase = 0.2f;
+        [Tooltip("How much of the forepaws' slowest stroke the body takes to roll over where it stands up: over before it is up.")]
+        [Range(0.1f, 1f)] public float standingRollShare = 0.27f;
+
+        private OtterLocomotionBrain brain;
+        private DivePath dive;
+        private Buoyancy buoyancy;
+        private Rigidbody body;
+        private Water water;
+        private Periscope periscope;
+        private SwimPath path;
+        private bool recording;
+        // the wave's phase at the chest (cycles), how much of it the chest swims, and how far the hind feet beat it:
+        // dying away once they stop, so the body glides on straight rather than swimming a wave nothing beats
+        private float wavePhase, waveSize, waving;
+        private Vector3 lastPosition, lastShown, going = Vector3.forward;
+        // the track's middle line where the chest is, which the wave rises and falls about across the way it goes
+        private Vector3 centre;
+        private Quaternion centreFrame = Quaternion.identity;
+        // how far above the track's middle height the chest's way runs, where a maneuver left it (m)
+        private float offTrack;
+        private float laid;
+        // the spine's shadows, hips (0) to chest; each one's segment from the joint ahead of it at rest, in the shadows'
+        // root space, and that segment's frame (along it toward the chest, the back up) turned back; how far each joint
+        // is off the body's line through the chest at rest, in the body's frame; the body's frame at rest in root space;
+        // and how far behind the chest the hips are (m)
+        private Transform[] shadows;
+        private Vector3[] restSegment, restOff;
+        private Quaternion[] restSegmentFrame;
+        private Quaternion restBody;
+        private float hipsAlong;
+        // where along the path each joint lies (m from the chest; behind it, so negative), and how far it is rolled over
+        // there (deg about the shadows' own length, which runs the body's way or against it: rollSign)
+        private float[] laidAt = new float[0], rollAt = new float[0];
+        private float rollSign = 1f;
+        // the posture the path has rolled over to and its roll there (deg, PathPoint.roll); whether the chest is on its
+        // way over and whether it stands up as it goes, how far through the roll it is (0..1), the roll it goes from, the
+        // share its circle is drawn at by chance and by the speed it began at (of cruising), how fast it goes through
+        // (/s), and how fast the path's present moved the last frame (m/s)
+        private Posture rolledTo;
+        private float rolledOver;
+        private bool rolling, rollStanding;
+        private float rollThrough, rollFrom, rollSize = 1f, rollReach, rollPace;
+        private Vector3 rollVelocity;
+        // how far the body lies along the roll's way now, and how far it is twisted from the chest to the hips (deg)
+        private float rollLying, twist;
+        private System.Random chance;
+        // the way planned through a maneuver; whether the chest is on it, whether the other providers still give way
+        // until the hips have swum through it, and whether it has swung round a coil; where along the path (Travelled)
+        // it started and the last one ended, the height above the water the chest floated at then (m), and how far the
+        // body lies along it (0..1); the frame it is planned toward
+        private ManeuverPlanner planner;
+        private bool maneuvering, trailing, coiled;
+        private float maneuverFrom, maneuverEnded = float.NegativeInfinity, floatHeight, lying, maneuverPace;
+        private Quaternion target = Quaternion.identity;
+        // whether the heading is still being handed back to the brain's turning, and how fast the body was left
+        // turning the step before (rad/s)
+        private bool handingOver;
+        private float yawWas;
+        private float restFlexibility, restDamping;
+        // the other providers that turn the spine, and their weights; and the kick's wave packets
+        private ExpSpinePoseProviderBase[] steering = new ExpSpinePoseProviderBase[0];
+        private float[] steeringWeight = new float[0];
+        private ExpSpineKickWavePacketProvider packets;
+        private float packetsWeight;
+
+        /// <summary>How far the body has gone over to swimming along the track (0..1): the dolphin wave's or the dive's.</summary>
+        public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled ? Mathf.Max(animator.Fluke, Diving) : 0f;
+
+        /// <summary>How far the spine's own give and bends and the head go over to the track (0..1): its weight
+        /// (Weight), coming on no faster than the dive's blendTime, so a way that takes the body at once
+        /// (DivePath.Join, from a maneuver's) is ridden into rather than jumped onto.</summary>
+        public float Riding { get; private set; }
+
+        /// <summary>Swimming a maneuver along the way planned for it (ManeuverPlanner).</summary>
+        public bool Maneuvering => maneuvering;
+
+        /// <summary>How far the body lies along a maneuver's way that swings round a roll's coil (0..1): coming to lie
+        /// along it as the maneuver begins and letting go as it ends.</summary>
+        public float Coiling => maneuvering && coiled ? lying : 0f;
+
+        /// <summary>How far through its roll a maneuver's coil is (0..1): all of it once the coil is through, none off
+        /// one.</summary>
+        public float CoilRolled => !(maneuvering && coiled) ? 0f : !planner.Coil.On ? 1f
+            : 1f - Mathf.Abs(planner.Coil.roll.left) / Mathf.Max(1e-4f, Mathf.Abs(planner.Coil.roll.total));
+
+        /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
+        public Vector3 WayAhead(float distance) => path.Sample(distance).position;
+
+        /// <summary>How the way round a roll's coil turns the body that rides it, on average between two whiles from now
+        /// (s): the coil and any turn under it as one, its roll about its own length too, as the body's own turn (rad/s,
+        /// a rotation vector in the way's frame: x toward its right, y its back, z ahead), to be laid on the body as it
+        /// lies. Zero off one.</summary>
+        public Vector3 TurnAhead(float from, float to)
+        {
+            if (Coiling <= 0f || to <= from) return Vector3.zero;
+            const int steps = 8;
+            float ds = Pace * (to - from) / steps;
+            Vector3 turned = Vector3.zero;
+            Quaternion last = path.Sample(Pace * from).frame;
+            for (int k = 1; k <= steps; k++)
+            {
+                Quaternion next = path.Sample(Pace * from + k * ds).frame;
+                (Quaternion.Inverse(last) * next).ToAngleAxis(out float angle, out Vector3 axis);
+                if (angle > 180f) angle -= 360f;
+                if (Mathf.Abs(angle) > 1e-4f) turned += axis * (angle * Mathf.Deg2Rad);
+                last = next;
+            }
+            return turned / (to - from);
+        }
+
+        /// <summary>How the way round a roll's coil carries a point with the chest by a while from now (s): turned about
+        /// where the way has the chest now as the way turns, and taken to where it has it then (world, a rigid move).
+        /// None off one.</summary>
+        public Matrix4x4 CarryAhead(float time)
+        {
+            if (Coiling <= 0f || time <= 0f) return Matrix4x4.identity;
+            PathPoint now = path.Sample(0f), then = path.Sample(Pace * time);
+            return Matrix4x4.TRS(then.position, then.frame * Quaternion.Inverse(now.frame), Vector3.one) * Matrix4x4.Translate(-now.position);
+        }
+
+        // how fast the chest goes along a maneuver's way (m/s): round the coil as much faster than its pace as the way
+        // there is longer than the base way under it, so the base way goes on at its pace
+        private float Pace => maneuverPace * planner.Stretch(path);
+
+        /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
+        /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
+        public float Held => maneuvering ? 1f : rollLying;
+
+        /// <summary>How far the hips still swim along a maneuver's way (0..1): all of it through the maneuver, and after
+        /// it until they have swum on past where it ended, letting go over lieInBL further.</summary>
+        public float HipsOnManeuver => maneuvering ? 1f : path == null || laidAt.Length == 0 ? 0f
+            : 1f - Mathf.SmoothStep(0f, 1f, (path.Travelled + laidAt[0] - maneuverEnded) / Mathf.Max(1e-3f, lieInBL * BodyLength));
+
+        /// <summary>The track's length from crest to crest (m).</summary>
+        public float Stride => brain.rhythmSettings.dolphinStrideBL * BodyLength;
+
+        /// <summary>The way the chest has come and is going.</summary>
+        public SwimPath Path => path;
+
+        /// <summary>The most that any of the body, the tail too, still lies along the way the chest came (0..1): the
+        /// track's weight where the chest swam it, the body letting go of it only as it swims past.</summary>
+        public float Laid => laid;
+
+        /// <summary>How far a spine joint (hips 0 to chest) is rolled over as the path has it where the joint lies (deg
+        /// about the joint's own length as the SpineComposer rolls it; ±180 on the back), so a roll goes down the body
+        /// as it swims through it.</summary>
+        public float RollAt(int index) => index >= 0 && index < rollAt.Length ? rollAt[index] : 0f;
+
+        /// <summary>How high above the water's surface the track runs (m) where a point is along the body, now.</summary>
+        public float Height(Vector3 point) =>
+            middle + Track(Vector3.Dot(point - shadows[shadows.Length - 1].position, Heading) + Lead, wavePhase);
+
+        /// <summary>How far the way the hips came rises above the line straight back from them along their slope (m)
+        /// where a point is behind them, as far as the hips lie along it: what trails straight back from the hips lies
+        /// on the way they came once lifted by this much.</summary>
+        public float AboveHipsLine(Vector3 point)
+        {
+            if (laid <= 0f || path == null) return 0f;
+            Vector3 heading = Heading;
+            PathPoint hips = path.Sample(laidAt[0]);
+            float w = hips.weight;
+            float behind = Vector3.Dot(point - shadows[0].position, heading);
+            if (behind >= 0f) return 0f;
+            Vector3 hipsWay = hips.Ahead;
+            float slope = hipsWay.y / Mathf.Max(1e-4f, Flat(hipsWay).magnitude);
+            // the point on the way back from the hips as far behind them along the body
+            float near = laidAt[0], far = laidAt[0] + 3f * behind - 0.05f, y = hips.position.y;
+            for (int k = 0; k < 14; k++)
+            {
+                float mid = 0.5f * (near + far);
+                PathPoint p = path.Sample(mid);
+                y = p.position.y;
+                if (Vector3.Dot(p.position - hips.position, heading) > behind) near = mid;
+                else far = mid;
+            }
+            return w * (y - hips.position.y - slope * behind);
+        }
+
+        private Vector3 Heading => Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+
+        private float BodyLength => Mathf.Max(0.1f, brain.Parameters.bodyLength);
+
+        // cruising speed (m/s), at which a roll's circle is drawn at its full size
+        private float Cruise => Mathf.Max(0.01f, (brain.controls != null ? brain.controls.gears.cruiseSpeedBL : 1f) * BodyLength);
+
+        // how far ahead the body is shown of where the physics has it (m), the dive's way and the wave being the physics'
+        private float Lead => Vector3.Dot(Flat(transform.position - body.position), Heading);
+
+        private float Diving => dive != null ? dive.Weight : 0f;
+
+        private float Standing => periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
+
+        // the wave's share of the track: all of it on the surface, as far as the fluke is in under water; as far as the
+        // hind feet beat it
+        private float WaveShare
+        {
+            get
+            {
+                float w = Mathf.Max(animator.Fluke, Diving);
+                return (w > 1e-4f ? animator.Fluke / w : 1f) * waving;
+            }
+        }
+
+        // whether the hind feet beat the fluke (LimbStrokeAnimator.FlukePhaseAt)
+        private bool Beating => brain.Rhythm.limbs[(int)LimbId.HL].active || brain.Rhythm.limbs[(int)LimbId.HR].active;
+
+        // the track's phase at the chest (cycles): the hips, behind it, on a crest at hipsCrest
+        private float Phase(float time) => animator.FlukePhaseAt(time) - hipsCrest - hipsAlong / Stride;
+
+        // the track's middle height in the world at a place along the body (m ahead of the chest): the dive's way
+        private float Middle(float along) => water.SurfaceY + middle + (dive != null ? dive.Height(along) : 0f);
+
+        // how far above its middle the track runs at a place along the body (m ahead of the chest), at a phase: the
+        // dive's way and the wave about it
+        private float Track(float along, float phase) => (dive != null ? dive.Height(along) : 0f) + WaveShare * Wave(along, phase);
+
+        private float Wave(float along, float phase) => rise * Mathf.Cos(2f * Mathf.PI * (phase + along / Stride));
+
+        private void Awake()
+        {
+            if (animator == null) animator = GetComponent<LimbStrokeAnimator>();
+            if (composer == null)
+                composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
+            body = GetComponent<Rigidbody>();
+            buoyancy = GetComponent<Buoyancy>();
+            periscope = GetComponent<Periscope>();
+        }
+
+        // after SpineDecouplerWithShadows has made the shadows in Awake
+        private void Start()
+        {
+            brain = animator != null ? animator.brain : null;
+            dive = brain != null && brain.controls != null ? brain.controls.DivePath : null;
+            water = FindFirstObjectByType<Water>();
+            var decoupler = composer != null ? composer.decoupler : null;
+            if (brain == null || water == null || decoupler == null || decoupler.shadowNodes.Count < 2)
+            {
+                Debug.LogWarning($"[PathRider] Needs a LimbStrokeAnimator and its brain on '{name}', a Water, and a SpineComposer with its shadows; the body does not swim along its track.", this);
+                enabled = false;
+                return;
+            }
+            shadows = decoupler.shadowNodes.ToArray();
+            int n = shadows.Length;
+            Transform root = shadows[0].parent;
+            restBody = Quaternion.LookRotation(root.InverseTransformDirection(Heading), root.InverseTransformDirection(Vector3.up));
+            Vector3 line = restBody * Vector3.forward, up = restBody * Vector3.up;
+            restSegment = new Vector3[n];
+            restSegmentFrame = new Quaternion[n];
+            restOff = new Vector3[n];
+            laidAt = new float[n];
+            rollAt = new float[n];
+            rollSign = Vector3.Dot(root.forward, Heading) >= 0f ? 1f : -1f;
+            // the composer sets each shadow off the one ahead by its segment turned with that one, which it may have done already
+            Vector3 fromChest = Vector3.zero;
+            for (int i = n - 2; i >= 0; i--)
+            {
+                restSegment[i] = Quaternion.Inverse(shadows[i + 1].rotation) * (shadows[i].position - shadows[i + 1].position);
+                restSegmentFrame[i] = Quaternion.Inverse(Quaternion.LookRotation(-restSegment[i], up));
+                fromChest += restSegment[i];
+                restOff[i] = Quaternion.Inverse(restBody) * (fromChest - line * Vector3.Dot(fromChest, line));
+            }
+            hipsAlong = Vector3.Dot(fromChest, line);
+            restFlexibility = composer.flexibility;
+            restDamping = composer.dampingHalfLife;
+            steering = composer.providers.OfType<ExpShadowAimProvider>().Cast<ExpSpinePoseProviderBase>()
+                .Append(GetComponent<SpineKickSway>()).Where(p => p != null).Distinct().ToArray();
+            steeringWeight = steering.Select(p => p.globalWeight).ToArray();
+            packets = composer.providers.OfType<ExpSpineKickWavePacketProvider>().FirstOrDefault(p => p != null);
+            if (packets != null) packetsWeight = packets.globalWeight;
+            brain.Posture.Tracked = true;
+        }
+
+        private void OnEnable()
+        {
+            chance = new System.Random(seed);
+            planner = new ManeuverPlanner(seed);
+            if (brain != null && shadows != null) brain.Posture.Tracked = true;
+        }
+
+        private void OnDisable()
+        {
+            recording = maneuvering = trailing = false;
+            if (shadows == null) return;
+            brain.Posture.Tracked = false;
+            composer.flexibility = restFlexibility;
+            composer.dampingHalfLife = restDamping;
+            composer.ExactRoll = false;
+            composer.ClearBase();
+            for (int s = 0; s < steering.Length; s++)
+                if (steering[s] != null) steering[s].globalWeight = steeringWeight[s];
+            if (packets != null) packets.globalWeight = packetsWeight;
+        }
+
+        // the spine along the path, before the composer lays it in its LateUpdate
+        private void Update()
+        {
+            if (shadows == null) return;
+            float w = Weight, standing = Standing;
+            var controls = brain.controls;
+            Riding = controls != null ? Mathf.Min(w, Riding + Time.deltaTime / Mathf.Max(1e-3f, controls.dive.blendTime)) : w;
+            composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(Riding, standing));
+            composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(Riding, standing));
+            Record(w);
+            // the kick's packets bend the spine one way only, which a roll would turn up out of the water; and through a
+            // maneuver the body lies along its way, as it does after it until the hips have swum through or the track
+            // takes them
+            float hipsLie = maneuvering || trailing ? Mathf.Max(0f, path.Sample(laidAt[0]).weight - Riding) : 0f;
+            if (!maneuvering && hipsLie <= 1e-3f) trailing = false;
+            float lies = Mathf.Max(rollLying, maneuvering ? lying : 0f, hipsLie);
+            // Cross-fade from the same first frame as the path's base pose. Waiting until the raw track weight passed
+            // halfway left both poses driving the hips during a dive or the start of the dolphin wave.
+            float giveWay = Mathf.Max(Riding, standing, lies);
+            for (int s = 0; s < steering.Length; s++)
+                if (steering[s] != null) steering[s].globalWeight = steeringWeight[s] * (1f - giveWay);
+            if (packets != null) packets.globalWeight = packetsWeight * (1f - giveWay);
+            laid = path.Present.weight;
+            for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
+            Lay(laid > 1e-3f);
+            // the posture as far over as the hips are, which carry the legs: held to the path as its frames have it, over
+            // the top of a loop as well, and let go as they lie in the world
+            PathPoint hipsAt = path.Sample(laidAt[0]);
+            brain.Posture.Roll(-Mathf.Lerp(WorldRoll(hipsAt), hipsAt.roll, hipsAt.weight));
+            // the roll goes down the body as the path has it, not trailing down the chain or after it as well
+            twist = 0f;
+            for (int i = 0; i < rollAt.Length; i++) twist = Mathf.Max(twist, Mathf.Abs(Mathf.DeltaAngle(rollAt[i], rollAt[rollAt.Length - 1])));
+            composer.ExactRoll = rolling || maneuvering || twist > 0.5f;
+        }
+
+        // the chest's way on: as far as the body is shown to have swum, any way, along the way the body faces, to the
+        // track's height where it is shown (after a maneuver from the height it left the chest at, easing onto it over
+        // settleBL swum), the wave as far as the fluke is on and the hind feet beat it, coming on and dying away over
+        // waveRamp swum; so a bend it swam lets go however it
+        // goes on. The dive's way and the wave go on in the physics' steps, as far as the body swam then, and are read
+        // as far ahead of that as the body is shown. Only sideways with the chest while it goes nowhere, and afresh
+        // after a jump. The wave stands in the water, its phase on by a stride's cycle each stride swum, drawn onto the
+        // beat's as long as the beat keeps up with the swim, by no more than a quarter of the way swum so the wave's
+        // length holds; and the beat's own while the body is off the track. Through a maneuver the physics steps take
+        // the chest along its way instead (Steer), until it is over, or the body stands up or goes under
+        private void Record(float w)
+        {
+            rollLying = 0f;
+            Vector3 chest = shadows[shadows.Length - 1].position, shown = transform.position;
+            Vector3 moved = Flat(body.position - lastPosition), went = Flat(shown - lastShown);
+            lastPosition = body.position;
+            lastShown = shown;
+            bool fresh = !recording || moved.magnitude > 0.5f || went.magnitude > 0.5f;
+            float travel = fresh ? 0f : moved.magnitude / Stride, t = Time.time, dt = Mathf.Max(1e-4f, Time.deltaTime);
+            float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
+            float slip = Mathf.Abs(Mathf.Log(Mathf.Max(1e-3f, beat * Stride) / Mathf.Max(1e-3f, Vector3.Dot(Flat(body.velocity), Heading))));
+            float behind = Mathf.Repeat(Phase(t) - wavePhase - travel + 0.5f, 1f) - 0.5f;
+            float pull = Mathf.Clamp(Mathf.InverseLerp(0.4f, 0.2f, slip) * behind * (1f - Mathf.Exp(-dt / waveCatchUp)), -0.25f * travel, 0.25f * travel);
+            wavePhase = w <= 1e-3f || fresh ? Mathf.Repeat(Phase(t), 1f) : Mathf.Repeat(wavePhase + travel + pull, 1f);
+            waveSize = w <= 1e-3f || fresh ? animator.Fluke : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
+            float beating = Beating ? 1f : 0f;
+            waving = w <= 1e-3f || fresh ? beating : Mathf.MoveTowards(waving, beating, travel / Mathf.Max(1e-3f, waveRamp));
+            float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
+            var gears = brain.controls != null ? brain.controls.Gears : null;
+            bool sentUnderParked = gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering;
+            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under) || sentUnderParked;
+            if (maneuvering && (fresh || inPlace)) Resume();
+            if (!fresh && brain.Posture.Current != rolledTo)
+            {
+                if (inPlace) BeginRoll(speed);
+                else BeginManeuver(chest);
+            }
+            if (maneuvering) return;
+            float roll = rolledOver;
+            if (!fresh && rolling) roll = RollOn(step, w, dt);
+            // what is still on its way down the body from a maneuver's roll rolls over where it lies, as fast as a roll
+            // over where it is would at the gears' maneuver speed, as much as the body swims slower than that, so the
+            // body keeps no twist where it stops
+            else if (!fresh)
+            {
+                float slack = (brain.controls != null ? brain.controls.gears.maneuverSpeedBL * BodyLength : Cruise) - speed;
+                if (slack > 0f) path.Settle(180f * slack / (0.5f * Mathf.PI * rollDiameterBL * BodyLength) * dt);
+            }
+            if (!fresh)
+            {
+                Quaternion carry = CarryHeadingTurn(Flat(centreFrame * Vector3.forward), Heading, step, turnRadiusBL * BodyLength);
+                if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
+                {
+                    Vector3 pivot = path.Present.position;
+                    path.RotateAround(pivot, carry);
+                    centre = pivot + carry * (centre - pivot);
+                    centreFrame = carry * centreFrame;
+                    going = carry * going;
+                    rollVelocity = carry * rollVelocity;
+                }
+            }
+            if (!fresh && step <= 1e-6f)
+            {
+                Vector3 aside = Flat(chest - path.Present.position);
+                path.Shift(aside);
+                centre += aside;
+                rollVelocity = body.velocity;
+                return;
+            }
+            float lead = Lead;
+            offTrack = fresh ? 0f : offTrack * Mathf.Exp(-step / Mathf.Max(1e-3f, settleBL * BodyLength));
+            float height = Middle(lead) + offTrack, size = waveSize * waving * Wave(lead, wavePhase);
+            if (fresh)
+            {
+                recording = true;
+                rolling = false;
+                maneuverEnded = float.NegativeInfinity;
+                rolledTo = brain.Posture.Current;
+                rolledOver = rolledTo == Posture.Supine ? -180f * brain.Posture.RollSide : 0f;
+                going = Heading;
+                // the body's length is known only once the brain has run
+                float past = pastBL * BodyLength;
+                if (path == null || !Mathf.Approximately(path.PastLength, past)) path = new SwimPath(past);
+                centre = new Vector3(chest.x, height, chest.z);
+                centreFrame = PathPoint.Facing(going, false, Quaternion.identity);
+                path.Reset(centre + centreFrame * Vector3.up * size, centreFrame * Quaternion.Euler(0f, 0f, rolledOver), w, rolledOver);
+                return;
+            }
+            Vector3 onCentre = centre + Heading * step;
+            onCentre.y = height;
+            if ((onCentre - centre).sqrMagnitude > 1e-10f) centreFrame = PathPoint.Facing(onCentre - centre, false, centreFrame);
+            centre = onCentre;
+            PathPoint present = path.Present;
+            float weight = Mathf.Max(w, rollLying);
+            Vector3 next = centre + centreFrame * Vector3.up * size;
+            if ((next - present.position).sqrMagnitude > 1e-10f) going = (next - present.position).normalized;
+            Quaternion frame = PathPoint.Facing(going, false, present.Level) * Quaternion.Euler(0f, 0f, roll);
+            path.MoveTo(new PathPoint { position = next, frame = frame, weight = weight, roll = roll });
+            // rolling over, the path holds its place across the way and the chest is held to it (FixedUpdate)
+            Vector3 offset = Flat(chest - next);
+            if (rolling) offset = Heading * Vector3.Dot(offset, Heading);
+            path.Shift(offset);
+            centre += offset;
+            rollVelocity = (path.Present.position - present.position) / dt;
+        }
+
+        // a roll over where the body is (standing up, or on its way through the depth) between the back and the belly,
+        // from the roll the path has now onto the posture asked for, or back from partway if the brain turns back: over
+        // the side the body is turning toward, or either at random going straight. It takes the time it takes to swim
+        // half round its circle cruising (longer or shorter at random), however much slower the body swims, sooner as
+        // it swims faster; and from rest the pace of the forepaws' slowest stroke (or its share standing up)
+        private void BeginRoll(float speed)
+        {
+            rolledTo = brain.Posture.Current;
+            bool supine = rolledTo == Posture.Supine;
+            rollFrom = path.Present.roll;
+            float turn = brain.Demand.yawRateTarget;
+            int side = turn > 1f ? 1 : turn < -1f ? -1 : chance.NextDouble() < 0.5 ? -1 : 1;
+            float change = Mathf.DeltaAngle(rollFrom, supine ? -180f * side : 0f);
+            // onto the back over the right side (side +1) is the negative way about the way on
+            if (Mathf.Abs(change) > 179f) change = 180f * (supine ? -side : side);
+            rolledOver = rollFrom + change;
+            rollSize = 1f + rollVariance * (2f * (float)chance.NextDouble() - 1f);
+            rollReach = Mathf.Clamp01(speed / Cruise);
+            rollStanding = periscope != null && periscope.isActiveAndEnabled && periscope.Up;
+            var paddle = brain.rhythmSettings.forePaddle;
+            float stroke = paddle.powerFraction / Mathf.Max(0.05f, paddle.minHz) * (rollStanding ? standingRollShare : 1f);
+            float circle = Mathf.Abs(change) * Mathf.Deg2Rad * 0.5f * rollDiameterBL * BodyLength * rollSize;
+            rollPace = Mathf.Max(Mathf.Max(speed, Cruise) / Mathf.Max(1e-4f, circle), (1f - rollReach) / stroke);
+            rollThrough = 0f;
+            rolling = true;
+        }
+
+        // a step further through the roll, the turn eased in and out (Screw.Ease): as much of it all along the body at
+        // once as the body went slower than cruising as it began (all of it going nowhere), the rest laid on the chest's
+        // way on to go down the body as it swims through; and once the chest is over, what is still on its way down
+        // rolls over where it lies at the roll's own pace. The body comes to lie along the way over the first share of
+        // the roll and lets go over the last, or once it is over to the hips; and then lets go of the way it lay along
+        // where it is, as fast as it let go at the chest, down to the track's weight (w), so it does not hold the
+        // circle's bend where it goes slow. The roll at the chest
+        private float RollOn(float step, float w, float dt)
+        {
+            rollThrough = Mathf.Min(1f, rollThrough + rollPace * dt);
+            float roll = Mathf.Lerp(rollFrom, rolledOver, Screw.Ease(rollThrough));
+            float whole = step > 1e-6f ? 1f - rollReach : 1f;
+            path.Roll(whole * (roll - path.Present.roll));
+            if (rollThrough >= 1f)
+            {
+                path.Settle(Mathf.Abs(rolledOver - rollFrom) * rollPace * dt);
+                path.Fade(w, rollPace / rollEase * dt);
+            }
+            float lying = rollStanding ? 0f : 1f - Standing;
+            float letGo = Mathf.Max(Mathf.SmoothStep(0f, 1f, (1f - rollThrough) / rollEase), Mathf.SmoothStep(0f, 1f, twist / (180f * rollEase)));
+            rollLying = lying * Mathf.SmoothStep(0f, 1f, rollThrough / rollEase) * letGo;
+            if (rollThrough >= 1f && twist < 0.5f && laid <= w + 1e-3f) rolling = false;
+            return roll;
+        }
+
+        // a maneuver from where the chest is, up and down too rather than at the track's height the path keeps: the
+        // way planned toward the posture asked for from the next physics step on (Steer); asked to turn back meanwhile,
+        // the planner sees the target the other way up and starts afresh from where the way has brought the chest
+        private void BeginManeuver(Vector3 chest)
+        {
+            rolledTo = brain.Posture.Current;
+            rolling = false;
+            if (maneuvering) return;
+            maneuvering = true;
+            coiled = false;
+            lying = 0f;
+            path.Shift(chest - path.Present.position);
+            maneuverFrom = path.Travelled;
+            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, Heading));
+            floatHeight = chest.y - water.SurfaceY;
+            target = path.Present.frame;
+            planner.Release(Mathf.Abs(Mathf.DeltaAngle(0f, WorldRoll(path.Present))) > 90f);
+        }
+
+        // a physics step through the maneuver: the body held to where the way has the chest now, going along it and
+        // round its bends at a pace from the speed it came in at onto the gear's (at least the gears' maneuver speed),
+        // there within a second from rest, the chest round the coil as much faster as its way is longer than the base
+        // way under it (ManeuverPlanner.Stretch); then the chest on along the
+        // way as far as that takes it in the step, and the way planned afresh from there toward the posture asked for
+        // and where the body is headed, pitched back to the height the chest floated at (sent under, to the depth the
+        // dive levels off at) from the base way under the coil. The body comes to lie along it over lieInBL swum, all of
+        // it while its coil is under way, and lets go over the last letGoDeg of the roll and pitch still to come, and
+        // through a big turn (ManeuverPlanner.Turning) of the heading too; and it faces the base way's heading as far
+        // as it lies along it, turned onto it within the step (no faster than maneuverYawRate) and held as it is where
+        // the way runs all but straight up or down, the brain's turning taking it back as it lets go. The maneuver is
+        // over once the chest is within doneWithin of the target's roll and pitch, its coil through and a big turn come
+        // round, however far the heading has turned on meanwhile otherwise
+        private void Steer(float dt)
+        {
+            var controls = brain.controls;
+            float k = 2f * Mathf.PI * holdFrequency;
+            float swim = controls != null ? Mathf.Max(controls.gears.maneuverSpeedBL, controls.Gears.SpeedBL) * BodyLength : Cruise;
+            maneuverPace = Mathf.MoveTowards(maneuverPace, swim, swim * dt);
+            float pace = Pace;
+            PathPoint present = path.Present;
+            Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
+            Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
+                + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - body.velocity);
+            body.AddForce(Flat(accel) * body.mass, ForceMode.Force);
+            if (buoyancy != null && buoyancy.isActiveAndEnabled)
+                body.AddForce(Vector3.up * (body.mass * (accel.y - Physics.gravity.y) - buoyancy.Push), ForceMode.Force);
+
+            path.Advance(pace * dt);
+            present = planner.Base(path);
+            Vector3 heading = controls != null ? Flat(controls.Gears.BodyHeading) : Vector3.zero;
+            heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Heading;
+            float home = SentUnder ? water.SurfaceY + middle - dive.LevelsAt : water.SurfaceY + floatHeight;
+            float half = 0.5f * planner.Screw.Length, steepest = maneuverPitch * Mathf.Deg2Rad;
+            float pitch = Mathf.Clamp(Mathf.Atan2(home - present.position.y - half * present.Ahead.y, BodyLength + half), -steepest, steepest);
+            bool supine = brain.Posture.Current == Posture.Supine;
+            target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
+            Vector3 aim = present.position + heading * (2f * BodyLength);
+            aim.y = home;
+            float off = Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(WorldRoll(present), supine ? 180f : 0f)),
+                Mathf.Abs(Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)) - pitch) * Mathf.Rad2Deg);
+            if (planner.Turning) off = Mathf.Max(off, Vector3.Angle(Flat(present.Ahead), heading));
+            float into = Mathf.SmoothStep(0f, 1f, (path.Travelled - maneuverFrom) / Mathf.Max(1e-3f, lieInBL * BodyLength));
+            float left = planner.Coil.On ? 1f : Mathf.SmoothStep(0f, 1f, (off - maneuver.doneWithin) / Mathf.Max(1e-3f, letGoDeg));
+            lying = into * left;
+            path.Weigh(lying);
+            Vector3 w = body.angularVelocity;
+            float onto = Mathf.Abs(present.Ahead.y) < 0.95f
+                ? Mathf.Clamp(Vector3.SignedAngle(Flat(body.rotation * Vector3.forward), Flat(present.Ahead), Vector3.up) / dt, -maneuverYawRate, maneuverYawRate) * Mathf.Deg2Rad
+                : 0f;
+            w.y = Mathf.Lerp(w.y, onto, lying);
+            body.angularVelocity = w;
+            yawWas = w.y;
+            planner.settings = maneuver;
+            float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
+            float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
+            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor);
+            coiled |= planner.Coil.On;
+            if (!planner.Maneuvering || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
+        }
+
+        // sent under (diving) while not under yet: a maneuver then makes for the depth the dive levels off at
+        private bool SentUnder => dive != null && !dive.Under && brain.controls != null && brain.controls.Gears != null && brain.controls.Gears.Diving;
+
+        // the maneuver over: the roll put exactly onto the posture's (no more than doneWithin off it) and the chest
+        // followed again as it swims, the other providers giving way until the hips have swum through; sent under, the
+        // dive's way going on from where the maneuver has brought the chest
+        private void EndManeuver()
+        {
+            path.Roll(Mathf.DeltaAngle(WorldRoll(path.Present), brain.Posture.Current == Posture.Supine ? 180f : 0f));
+            if (SentUnder) JoinDive();
+            Resume();
+            trailing = true;
+        }
+
+        private void JoinDive()
+        {
+            PathPoint present = path.Present;
+            dive.Join(present.position.y - water.SurfaceY - middle, Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)));
+        }
+
+        // back to following the chest from where the maneuver's way has brought it, rolled over as it lies there, the
+        // heading handed back to the brain's turning (HandOver)
+        private void Resume()
+        {
+            maneuvering = false;
+            handingOver = true;
+            maneuverEnded = path.Travelled;
+            lying = 0f;
+            PathPoint present = path.Present;
+            rolledOver = WorldRoll(present);
+            going = present.Ahead;
+            float lead = Lead;
+            offTrack = present.position.y - Middle(lead) - waveSize * waving * Wave(lead, wavePhase);
+            centre = present.position;
+            centreFrame = PathPoint.Facing(Heading, false, centreFrame);
+        }
+
+        // how far a point's frame is rolled over from lying on its belly in the world (deg, wound on from its own
+        // roll), which over the top of a loop is not its own roll (PathPoint.Level)
+        private static float WorldRoll(PathPoint p)
+        {
+            Vector3 level = Vector3.ProjectOnPlane(Vector3.up, p.Ahead);
+            if (level.sqrMagnitude < 1e-4f) return p.roll;
+            return p.roll + Mathf.DeltaAngle(p.roll, Vector3.SignedAngle(level, p.frame * Vector3.up, p.Ahead));
+        }
+
+        // from the chest back, each joint on the path a segment's length from the one ahead of it, as far off the path
+        // as off the body's line at rest; found by halving, the path being as steep as a plunge. Each joint is rolled
+        // over as the path is where it lies, through the providers (RollAt), so the path's frames are laid belly down,
+        // all rolled about the way on as the body is at the chest; rolled as far as its frame is in the world
+        // (WorldRoll), and laid turned back by what that is more than the frame's own roll, which comes to the same, so
+        // letting go of the path the joint stays as it lies in the world rather than rolling over with the frame's belly,
+        // which over the top of a loop is up. Each segment lies along the path as far as its weight where it lies, when
+        // the body lies along it at all (based). Through a maneuver the physics steps take the chest along its way
+        // (Steer) and the body is shown short of where the last of them took it, so it is laid back along the way by as
+        // far: round the coil frame by frame, not only in the steps
+        private void Lay(bool based)
+        {
+            int n = shadows.Length;
+            Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
+            float shownAt = maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : 0f;
+            PathPoint present = path.Sample(shownAt);
+            Vector3 chest = present.position, ahead = Vector3.zero;
+            Vector3 up = fromRoot * (restBody * Vector3.up), bodyUp = Vector3.ProjectOnPlane(up, present.Ahead);
+            // over the top of a loop the frames lie belly up (PathPoint.Level); and the body's roll about a way all but
+            // straight up or down is no roll at all, as the frames' belly is not
+            if (Vector3.Dot(present.Level * Vector3.up, bodyUp) < 0f) bodyUp = -bodyUp;
+            float steep = Mathf.InverseLerp(0.8f, 0.95f, Mathf.Abs(Vector3.Dot(present.Ahead, up)));
+            Quaternion roll = bodyUp.sqrMagnitude > 1e-4f && steep < 1f
+                ? Quaternion.Slerp(Quaternion.Inverse(present.Level) * Quaternion.LookRotation(present.Ahead, bodyUp), Quaternion.identity, steep)
+                : Quaternion.identity;
+            float aheadAt = shownAt;
+            for (int i = n - 2; i >= 0; i--)
+            {
+                float length = restSegment[i].magnitude, near = aheadAt, far = aheadAt - 3f * length - 0.05f;
+                Vector3 at = ahead;
+                for (int k = 0; k < 16; k++)
+                {
+                    float mid = 0.5f * (near + far);
+                    PathPoint p = path.Sample(mid);
+                    at = toRoot * (p.position - chest + p.Level * (roll * restOff[i]));
+                    if ((at - ahead).sqrMagnitude < length * length) near = mid;
+                    else far = mid;
+                }
+                laidAt[i] = 0.5f * (near + far);
+                Vector3 joint = ahead + (at - ahead).normalized * length;
+                PathPoint along = path.Sample(0.5f * (aheadAt + laidAt[i]));
+                float over = WorldRoll(along);
+                rollAt[i + 1] = rollSign * over;
+                if (based)
+                {
+                    Vector3 back = toRoot * (along.Level * (roll * Vector3.up));
+                    Quaternion turn = Quaternion.LookRotation(ahead - joint, back) * restSegmentFrame[i] * Quaternion.Euler(0f, 0f, rollSign * (along.roll - over));
+                    composer.SetBase(i + 1, Quaternion.Slerp(Quaternion.identity, turn, along.weight));
+                }
+                ahead = joint;
+                aheadAt = laidAt[i];
+            }
+            // the hips' own bone, which carries the tail and legs, along the path there
+            PathPoint hipsAt = path.Sample(laidAt[0]);
+            float hipsOver = WorldRoll(hipsAt);
+            rollAt[0] = rollSign * hipsOver;
+            if (!based)
+            {
+                composer.ClearBase();
+                return;
+            }
+            Quaternion hips = toRoot * hipsAt.Level * roll * Quaternion.Inverse(restBody) * Quaternion.Euler(0f, 0f, rollSign * (hipsAt.roll - hipsOver));
+            composer.SetBase(0, Quaternion.Slerp(Quaternion.identity, hips, hipsAt.weight));
+        }
+
+        private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        /// <summary>The share of a heading change that must carry the whole recorded way rigidly. What remains between
+        /// the carried way and the desired heading is no sharper than radius permits over distance.</summary>
+        public static Quaternion CarryHeadingTurn(Vector3 current, Vector3 desired, float distance, float radius)
+        {
+            current = Flat(current);
+            desired = Flat(desired);
+            if (current.sqrMagnitude < 1e-8f) current = desired.sqrMagnitude > 1e-8f ? desired : Vector3.forward;
+            if (desired.sqrMagnitude < 1e-8f || radius <= 0f) return Quaternion.identity;
+            current.Normalize();
+            desired.Normalize();
+            float turn = Vector3.SignedAngle(current, desired, Vector3.up);
+            float bend = Mathf.Clamp(turn, -Mathf.Max(0f, distance) / radius * Mathf.Rad2Deg, Mathf.Max(0f, distance) / radius * Mathf.Rad2Deg);
+            return Quaternion.AngleAxis(turn - bend, Vector3.up);
+        }
+
+        // the body held to the track's height at the chest, in the water's place, after Buoyancy has pushed for the step;
+        // rolling over where it is, to where the path has the chest, from side to side and up and down, as far as it
+        // lies along it and is not standing up; through a maneuver, along the way planned for it (Steer); and after
+        // one, turned by the brain as the heading is handed back to it (HandOver)
+        private void FixedUpdate()
+        {
+            HandOver(Time.fixedDeltaTime);
+            if (maneuvering)
+            {
+                Steer(Time.fixedDeltaTime);
+                return;
+            }
+            float k = 2f * Mathf.PI * holdFrequency, rolled = rollLying, rollAccel = 0f;
+            if (rolled > 1e-3f)
+            {
+                PathPoint present = path.Present;
+                Vector3 across = Vector3.Cross(Vector3.up, Heading);
+                Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
+                float off = Vector3.Dot(there - body.position, across), slip = Vector3.Dot(rollVelocity - body.velocity, across);
+                body.AddForce(across * (rolled * body.mass * (k * k * off + 2f * holdDamping * k * slip)), ForceMode.Force);
+                rollAccel = k * k * (there.y - body.position.y) + 2f * holdDamping * k * (rollVelocity.y - body.velocity.y);
+            }
+            float w = Weight, held = Mathf.Max(w, rolled);
+            if (held <= 1e-3f || buoyancy == null || !buoyancy.isActiveAndEnabled) return;
+            float trackAccel = 0f;
+            if (w > 1e-3f)
+            {
+                float t = Time.time, phase = Phase(t), share = WaveShare;
+                float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
+                float p = 2f * Mathf.PI * phase, omega = 2f * Mathf.PI * beat;
+                float way = dive != null ? dive.Height(0f) : 0f, climb = dive != null ? dive.ClimbRate : 0f;
+                float goal = water.SurfaceY + middle + way + share * rise * Mathf.Cos(p) - (shadows[shadows.Length - 1].position.y - transform.position.y);
+                float goalSpeed = climb - share * rise * omega * Mathf.Sin(p), goalAccel = -share * rise * omega * omega * Mathf.Cos(p);
+                trackAccel = goalAccel + k * k * (goal - body.position.y) + 2f * holdDamping * k * (goalSpeed - body.velocity.y);
+            }
+            float accel = (w * trackAccel + rolled * rollAccel) / (w + rolled);
+            float hold = body.mass * (accel - Physics.gravity.y) - buoyancy.Push;
+            body.AddForce(Vector3.up * (held * hold), ForceMode.Force);
+        }
+
+        // the brain's turning speeding the body up no faster than handOverYawAccel, from how fast it was left turning
+        // (from rest, turning the other way round), until it speeds up no faster by itself the way the brain asks;
+        // slowing down as the brain has it, even toward turning the other way
+        private void HandOver(float dt)
+        {
+            Vector3 w = body.angularVelocity;
+            if (handingOver)
+            {
+                float most = handOverYawAccel * Mathf.Deg2Rad * dt, from = yawWas * w.y > 0f ? yawWas : 0f;
+                if (Mathf.Abs(w.y) > Mathf.Abs(from) + most)
+                {
+                    w.y = from + Mathf.Sign(w.y) * most;
+                    body.angularVelocity = w;
+                }
+                else if (brain.Demand.yawRateTarget * w.y >= 0f) handingOver = false;
+            }
+            yawWas = w.y;
+        }
+    }
+}
