@@ -24,7 +24,11 @@ namespace OtterLocomotion.EditorTools
             void Check(string name, bool ok, string detail)
             {
                 lines.Add($"{(ok ? "PASS" : "FAIL")}  {name}: {detail}");
-                if (!ok) failed++;
+                if (!ok)
+                {
+                    failed++;
+                    Debug.LogError($"[SwimPathSelfTest] {lines[lines.Count - 1]}");
+                }
             }
 
             // a half turn level, back to belly, turning round: a half loop about the body's side, head down first
@@ -288,6 +292,34 @@ namespace OtterLocomotion.EditorTools
                     $"locked as planned {locked}, spacing off by at most {worstGap:E1} m, kept {path.PastLength} m back {kept}, across the present {worstJump:E1} m over 0.2 mm");
             }
 
+            // a boundary knot can be a few micrometres beyond both the grid sample and this step's end
+            {
+                var path = new SwimPath(2f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                const float Knot = 1.120005f, FirstAdvance = 1.120001f;
+                var point = At(Vector3.forward * Knot, Quaternion.identity);
+                point.s = Knot;
+                var further = At(Vector3.forward * (Knot + 0.01f), Quaternion.identity);
+                further.s = Knot + 0.01f;
+                typeof(SwimPath).GetMethod("ReplaceFuture", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(path, new object[] { new[] { point, further } });
+
+                path.Advance(FirstAdvance);
+                float lastBeforeKnot = path.Past[path.Past.Count - 1].s;
+                bool strictlyBehind = lastBeforeKnot < 0f && path.Future[0].s == Knot - FirstAdvance;
+                path.Advance(path.Future[0].s);
+                path.Advance(0.021f);
+                bool ordered = true;
+                int copies = 0;
+                for (int i = 0; i < path.Past.Count; i++)
+                {
+                    ordered &= path.Past[i].s < 0f && (i == 0 || path.Past[i - 1].s < path.Past[i].s);
+                    if (path.Past[i].position.z == Knot) copies++;
+                }
+                Check("Advance never appends an untravelled near-grid knot or a duplicate", strictlyBehind && ordered && copies <= 1,
+                    $"last Past at {FirstAdvance:F6} m was {lastBeforeKnot * 1e6:F2} µm from Present; ordered {ordered}, exact {Knot:F6} m knot copies {copies}");
+            }
+
             // moved on point to point round a circle, as where the chest really is each frame: the points it passes lie
             // on the circle, a centimetre apart
             {
@@ -375,6 +407,7 @@ namespace OtterLocomotion.EditorTools
             Directory.CreateDirectory("Logs");
             File.WriteAllLines(Path.Combine("Logs", "SwimPath_SelfTest.txt"), lines);
             Debug.Log($"[SwimPathSelfTest] {lines.Count - 1 - failed}/{lines.Count - 1} pass, see Logs/SwimPath_SelfTest.txt");
+            if (Application.isBatchMode) EditorApplication.Exit(failed == 0 ? 0 : 1);
         }
 
         // facing a heading (deg, from +Z toward +X) pitched down (deg), on the belly or the back

@@ -82,6 +82,20 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 - 对未来段做确定性的障碍查询结果处理，选择平滑绕行、重新并入或缩短安全入水；
 - 输出阶段边界弧长和每段的目标路径权重，不接触 `Rigidbody`。
 
+纯规划 API：
+
+- `Begin(path, waterSurfaceY, ordinaryTrack)` 快照水平水面和设置。`ordinaryTrack` 是纯回调，接收
+  **`SwimPath` 起点起算的累计米数**、本次接受的水平航向和 `Recovery` 起点位置。用冻结的起跳相位和波长
+  计算该距离的普通轨道 `PathPoint`（世界位置、标架、`turn`）；若水平轨道是局部生成的，可以用恢复起点作锚。
+  规划器可能反复求值以匹配恢复曲线的实际弧长，不会把返回点旋转、移高或吸附到曲线端点。
+  `AirborneEnd` 是下行穿越水面的位置，`ReentryEnd` 是水面以下 `reentryDepthBL * bodyLength` 的位置。
+- 阶段和 `ApexS` 从本次起跳起算；实时前进使用 `SplitAdvance` 给出的 `Future` 精确节点距离，
+  包括不足 1 µm 的剩余距离。转向保留已批准的 look-ahead 段；不合格的计划不改动当前路径或阶段。
+- 接触后调用 `TryCreateRejoinCandidate`（可以给绕障 waypoint）或 `TryCreateSafeEntryCandidate`，
+  传入尚未消耗的标架修正距离和目标标架。协调者用候选的 `Start`、`Samples` / `Sample(s)` 扫掠和检查净空，
+  然后才调用 `TryCommitCollisionCandidate`。放弃预览不改变路径；推进路径、修改路径或提交另一候选后，
+  旧候选不能提交。重并入优先保留原路线，只有终点的累计距离使普通轨道目标发生变化时才重求恢复并入。
+
 普通转弯/翻身仍由 `ManeuverPlanner` 负责；跃水期间它暂停拥有未来段，不能与
 `DolphinJumpPlanner` 同步调用 `SwimPath.Plan`。跃水结束后从当前 `PathPoint`（包括当前曲率）把所有权交还，
 不得从水平直线重新初始化。

@@ -4,35 +4,19 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
-    /// <summary>
-    /// Pure, deterministic planning for the chest path of a dolphin jump. The planner owns only SwimPath.Future:
-    /// callers advance ordinary travel and record factual contact motion before asking for a replacement future.
-    /// </summary>
+    /// <summary>Pure chest-path planning. Only publishing a validated route replaces SwimPath.Future.</summary>
     public sealed class DolphinJumpPlanner
     {
-        const int ApexIntegrationSteps = 512;
-        const int ConnectorArcSteps = 512;
-        const float KnotMergeDistance = 1e-4f;
-        const float PlannerSpacing = 0.5f * SwimPath.Spacing;
+        const float Spacing = 0.5f * SwimPath.Spacing;
+        const double PitchLimit = 85.0 * Math.PI / 180.0;
+        const double Rad = Math.PI / 180.0;
 
         readonly DolphinJumpSettings sourceSettings;
         readonly float bodyLength;
         readonly float dolphinPhase;
-        readonly List<StageInterval> stageHistory = new List<StageInterval>();
-
-        DolphinJumpSettings settings;
-        Vector3 baseHeading;
-        Vector3 beginPosition;
-        float beginTravelled;
-        float apexPitch, initialPitch, initialPitchRate;
-        float recoveryLift;
-        float recoveryTargetHeight;
+        Jump jump;
+        Route live;
         float steeringAngle;
-        float activeRouteFrom;
-        DolphinJumpStage activeRouteFloor;
-        ConnectorCurve customRecovery;
-        PathPoint unsteeredRecoveryTarget;
-        bool begun, alternateRoute, usesCustomRecovery;
 
         public DolphinJumpPlanner(DolphinJumpSettings settings, float bodyLength, float dolphinPhase)
         {
@@ -41,1139 +25,1286 @@ namespace OtterLocomotion
             this.dolphinPhase = dolphinPhase;
         }
 
-        /// <summary>Distance from jump start at which the chest reaches its one normal apex.</summary>
-        public float ApexS { get; private set; }
-        /// <summary>World-space chest height at the normal apex.</summary>
-        public float ApexHeight { get; private set; }
-        public float LaunchEnd { get; private set; }
-        public float AirborneEnd { get; private set; }
-        public float ReentryEnd { get; private set; }
-        public float RecoveryEnd { get; private set; }
-        /// <summary>Distance from jump start at which a collision connector reaches its safe entry.</summary>
-        public float CollisionConnectorEnd { get; private set; }
-        public Vector3 SteeringHeading { get; private set; }
-        public bool ApexAbandoned { get; private set; }
-        /// <summary>The surface-track point and frame the recovery curve ends on.</summary>
-        public PathPoint RecoveryTarget { get; private set; }
-        /// <summary>Collision geometry is planned here; world-clearance validation remains the coordinator's job.</summary>
-        public bool RequiresCollisionClearanceCheck => true;
-        /// <summary>The dolphin-wave phase captured for the jump.</summary>
+        public float ApexS => live?.apex ?? 0f;
+        public float ApexHeight => jump?.pitch.ApexHeight ?? 0f;
+        public float LaunchEnd => live?.launch ?? 0f;
+        public float AirborneEnd => live?.airborne ?? 0f;
+        public float ReentryEnd => live?.reentry ?? 0f;
+        public float RecoveryEnd => live?.end ?? 0f;
+        public float CollisionConnectorEnd => live?.connectorEnd ?? 0f;
+        public Vector3 SteeringHeading => jump == null ? Vector3.forward : jump.Heading(steeringAngle);
+        public bool ApexAbandoned => live?.apexAbandoned ?? false;
+        public PathPoint RecoveryTarget => live?.target ?? default;
         public float DolphinPhase => dolphinPhase;
-
-        /// <summary>Begins a jump with recovery returning to a level point on the launch-height track.</summary>
-        public bool Begin(SwimPath path) => Begin(path, default, false);
-
-        /// <summary>Begins a jump ending exactly on a caller-supplied dolphin-phase recovery point.</summary>
-        public bool Begin(SwimPath path, PathPoint recoveryTarget) => Begin(path, recoveryTarget, true);
-
-        bool Begin(SwimPath path, PathPoint suppliedRecoveryTarget, bool hasRecoveryTarget)
-        {
-            if (path == null) throw new ArgumentNullException(nameof(path));
-            if (bodyLength <= 1e-4f || float.IsNaN(bodyLength) || float.IsInfinity(bodyLength)) return false;
-            PathPoint start = path.Present;
-
-            settings = sourceSettings.Sanitized();
-            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
-            if (start.Curvature > curvatureLimit * 0.98f) return false;
-            beginPosition = start.position;
-            baseHeading = Horizontal(start.Ahead, start.frame * Vector3.up);
-            initialPitch = Mathf.Asin(Mathf.Clamp(start.Ahead.y, -1f, 1f));
-            Vector3 pitchNormal = -Mathf.Sin(initialPitch) * baseHeading + Mathf.Cos(initialPitch) * Vector3.up;
-            initialPitchRate = Vector3.Dot(Vector3.Cross(start.turn, start.Ahead), pitchNormal);
-            float launch = settings.launchLengthBL * bodyLength;
-            float airborne = settings.airborneLengthBL * bodyLength;
-            float entryAngle = settings.reentryAngleDeg * Mathf.Deg2Rad;
-
-            LaunchEnd = launch;
-            ApexS = launch + 0.5f * airborne;
-            AirborneEnd = launch + airborne;
-            float reentryLength = settings.reentryDepthBL * bodyLength / Mathf.Sin(entryAngle);
-            ReentryEnd = AirborneEnd + reentryLength;
-
-            if (!SolveApexPitch(out apexPitch)) return false;
-            recoveryTargetHeight = start.position.y;
-            float heightAtRecovery = recoveryTargetHeight + settings.apexHeightBL * bodyLength
-                + AirborneDescent(entryAngle, AirborneEnd - ApexS)
-                + Mathf.Sin(-entryAngle) * reentryLength;
-            float recoveryLength = settings.recoveryLengthBL * bodyLength;
-            bool recoverySolved = false;
-            for (int attempt = 0; attempt < 12 && !recoverySolved; attempt++)
-            {
-                RecoveryEnd = ReentryEnd + recoveryLength;
-                recoverySolved = TrySolveRecovery(
-                    -entryAngle, recoveryLength, recoveryTargetHeight - heightAtRecovery, out recoveryLift);
-                if (!recoverySolved) recoveryLength *= 1.25f;
-            }
-            if (!recoverySolved) return false;
-            if (!NormalCurvatureFits()) return false;
-
-            beginTravelled = path.Travelled;
-            ApexHeight = start.position.y + settings.apexHeightBL * bodyLength;
-            SteeringHeading = baseHeading;
-            steeringAngle = 0f;
-            CollisionConnectorEnd = 0f;
-            ApexAbandoned = false;
-            alternateRoute = false;
-            customRecovery = null;
-            usesCustomRecovery = hasRecoveryTarget;
-            stageHistory.Clear();
-            activeRouteFrom = 0f;
-            activeRouteFloor = DolphinJumpStage.Launch;
-            if (hasRecoveryTarget)
-            {
-                PathPoint recoveryStart = RecoveryStart(start);
-                if (!ConnectorCurve.TryCreate(recoveryStart, suppliedRecoveryTarget, curvatureLimit,
-                    settings.recoveryLengthBL * bodyLength, out customRecovery))
-                    return false;
-                RecoveryEnd = ReentryEnd + customRecovery.Length;
-                unsteeredRecoveryTarget = suppliedRecoveryTarget;
-                RecoveryTarget = suppliedRecoveryTarget;
-            }
-            begun = true;
-            if (!BuildNormalFuture(path))
-            {
-                begun = false;
-                return false;
-            }
-            if (!hasRecoveryTarget) RecoveryTarget = path.Sample(RecoveryEnd);
-            return path.Future.Count > 0;
-        }
-
-        /// <summary>Accepts a rate- and angle-limited horizontal heading and replaces only the untravelled future.</summary>
-        public bool Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
-        {
-            RequireBegun(path);
-            if (alternateRoute) return false;
-            Vector3 requested = Horizontal(requestedHeading, SteeringHeading);
-            float requestedAngle = Mathf.Clamp(
-                Vector3.SignedAngle(baseHeading, requested, Vector3.up),
-                -settings.steerAngleDeg,
-                settings.steerAngleDeg);
-            float by = settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime);
-            float accepted = Mathf.MoveTowardsAngle(steeringAngle, requestedAngle, by);
-            accepted = Mathf.Clamp(accepted, -settings.steerAngleDeg, settings.steerAngleDeg);
-            if (Mathf.Abs(Mathf.DeltaAngle(steeringAngle, accepted)) < 1e-6f) return true;
-
-            float at = path.Travelled - beginTravelled;
-            float left = RecoveryEnd - at;
-            if (!TryYawPlan(path, at, left, accepted, out _, out _, out _, out float lookAhead, out float yawLength)
-                || left + 1e-6f < lookAhead + yawLength)
-                return false;
-
-            float oldAngle = steeringAngle;
-            Vector3 oldHeading = SteeringHeading;
-            ConnectorCurve oldRecovery = customRecovery;
-            PathPoint oldTarget = RecoveryTarget;
-            float oldRecoveryEnd = RecoveryEnd;
-            steeringAngle = accepted;
-            SteeringHeading = Quaternion.AngleAxis(steeringAngle, Vector3.up) * baseHeading;
-            if (usesCustomRecovery && !TryRetargetCustomRecovery(path, accepted))
-            {
-                steeringAngle = oldAngle;
-                SteeringHeading = oldHeading;
-                customRecovery = oldRecovery;
-                RecoveryTarget = oldTarget;
-                RecoveryEnd = oldRecoveryEnd;
-                return false;
-            }
-            if (!ApexAbandoned && BuildNormalFuture(path)) return true;
-
-            steeringAngle = oldAngle;
-            SteeringHeading = oldHeading;
-            customRecovery = oldRecovery;
-            RecoveryTarget = oldTarget;
-            RecoveryEnd = oldRecoveryEnd;
-            return false;
-        }
+        /// <summary>Snapshotted transport budget in metres; subtract any contact motion already spent blending.</summary>
+        public float ContactFrameBlendDistance => jump == null ? 0f : jump.settings.contactFrameBlendBL * bodyLength;
 
         /// <summary>
-        /// Limits one requested path advance to the next exact apex or stage knot. The caller advances the returned
-        /// distance and may call again in the same fixed step with any remainder.
+        /// Snapshots the water plane and settings. The pure track callback receives total SwimPath metres
+        /// (not metres since takeoff), accepted horizontal heading, and the world position where Recovery
+        /// starts. Use the travelled metres with the frozen wave phase/stride to evaluate ordinary-track
+        /// position, frame and turn. The recovery origin is available to position a track that is local in XZ.
+        /// The callback may be evaluated several times while solving the endpoint's arc length.
+        /// A missing/infeasible intersection returns false without replacing the path or the active jump.
         /// </summary>
+        public bool Begin(SwimPath path, float waterSurfaceY, Func<float, Vector3, Vector3, PathPoint> ordinaryTrack)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (ordinaryTrack == null) throw new ArgumentNullException(nameof(ordinaryTrack));
+            if (!Finite(bodyLength) || bodyLength <= 1e-4f || !Finite(waterSurfaceY) || !Finite(dolphinPhase)) return false;
+            DolphinJumpSettings settings = sourceSettings.Sanitized();
+            PathPoint start = path.Present;
+            Vector3 heading = Horizontal(start.Ahead, Vector3.forward);
+            float limit = 1f / (settings.minRadiusBL * bodyLength);
+            if (!PointFits(start, limit) || !PitchProfile.TryCreate(start, heading, waterSurfaceY, settings,
+                bodyLength, limit, out PitchProfile pitch))
+                return false;
+
+            var proposed = new Jump(path, settings, bodyLength, waterSurfaceY, heading, pitch, ordinaryTrack);
+            if (!TryNormal(proposed, path, 0f, false, out Route route)) return false;
+            path.ReplaceFuture(route.points);
+            jump = proposed;
+            live = route;
+            steeringAngle = 0f;
+            return true;
+        }
+
+        /// <summary>Rate-limits the target and leaves the already-planned look-ahead prefix intact.</summary>
+        public bool Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
+        {
+            RequirePath(path);
+            if (live.collision || !Finite(fixedDeltaTime) || !Finite(requestedHeading)) return false;
+            float requested = Vector3.SignedAngle(jump.heading, Horizontal(requestedHeading, SteeringHeading), Vector3.up);
+            float limit = jump.settings.steerAngleDeg;
+            float accepted = Mathf.MoveTowards(steeringAngle, Mathf.Clamp(requested, -limit, limit),
+                jump.settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime));
+            if (accepted == steeringAngle) return true;
+            if (!TryNormal(jump, path, accepted, true, out Route route)) return false;
+            path.ReplaceFuture(route.points);
+            live = route;
+            steeringAngle = accepted;
+            return true;
+        }
+
+        public DolphinJumpStage StageAt(float travelled)
+        {
+            if (travelled < LaunchEnd) return DolphinJumpStage.Launch;
+            if (travelled < AirborneEnd) return DolphinJumpStage.Airborne;
+            if (travelled < ReentryEnd) return DolphinJumpStage.Reentry;
+            return DolphinJumpStage.Recovery;
+        }
+
         public float ClampAdvance(SwimPath path, float requestedDistance)
         {
             float[] steps = SplitAdvance(path, requestedDistance);
-            return steps.Length > 0 ? steps[0] : 0f;
+            return steps.Length == 0 ? 0f : steps[0];
         }
 
-        /// <summary>
-        /// Splits one fixed-step distance budget at every exact apex/stage knot. Advancing every returned positive
-        /// substep, in order, consumes the original budget without dropping its remainder.
-        /// </summary>
+        /// <summary>Splits a budget at exact travelled knots; the caller advances each returned substep.</summary>
         public float[] SplitAdvance(SwimPath path, float distanceBudget)
         {
-            RequireBegun(path);
-            if (distanceBudget <= 0f) return Array.Empty<float>();
-            float at = path.Travelled - beginTravelled;
-            float remaining = distanceBudget;
-            var result = new List<float>(6);
-            float[] knots = ApexAbandoned
-                ? new[] { LaunchEnd, AirborneEnd, ReentryEnd, RecoveryEnd }
-                : new[] { LaunchEnd, ApexS, AirborneEnd, ReentryEnd, RecoveryEnd };
-            for (int i = 0; i < knots.Length; i++)
+            RequirePath(path);
+            if (!(distanceBudget > 0f) || !Finite(distanceBudget)) return Array.Empty<float>();
+            float consumed = 0f;
+            var steps = new List<float>(6);
+            // Distances here are the actual live knot offsets, including a representable sub-micrometre remainder.
+            foreach (PathPoint point in path.Future)
             {
-                float toKnot = knots[i] - at;
-                if (toKnot <= 1e-8f || toKnot >= remaining - 1e-8f) continue;
-                result.Add(toKnot);
-                at += toKnot;
-                remaining -= toKnot;
+                if (point.s >= distanceBudget) break;
+                if (!point.jumpKnot || point.s <= consumed) continue;
+                steps.Add(point.s - consumed);
+                consumed = point.s;
             }
-            if (remaining > 0f) result.Add(distanceBudget - Sum(result));
-            return result.ToArray();
+            steps.Add(distanceBudget - consumed);
+            return steps.ToArray();
+        }
+
+        /// <summary>An immutable route to sweep from Start. Discarding it has no effect on live state.</summary>
+        public sealed class CollisionCandidate
+        {
+            internal readonly DolphinJumpPlanner owner;
+            internal readonly int revision;
+            internal readonly Route basis, proposed;
+
+            internal CollisionCandidate(DolphinJumpPlanner owner, int revision, Route basis, Route proposed)
+            {
+                this.owner = owner;
+                this.revision = revision;
+                this.basis = basis;
+                this.proposed = proposed;
+                Samples = proposed.points.AsReadOnly();
+            }
+
+            public PathPoint Start => proposed.start;
+            public IReadOnlyList<PathPoint> Samples { get; }
+            public float ApexS => proposed.apex;
+            public bool ApexAbandoned => proposed.apexAbandoned;
+            public float LaunchEnd => proposed.launch;
+            public float AirborneEnd => proposed.airborne;
+            public float ReentryEnd => proposed.reentry;
+            public float RecoveryEnd => proposed.end;
+            public float CollisionConnectorEnd => proposed.connectorEnd;
+            public float ContactBlendEnd => proposed.blendEnd;
+            public PathPoint RecoveryTarget => proposed.target;
+            /// <summary>Sample at metres ahead of Start, clamped to the candidate extent.</summary>
+            public PathPoint Sample(float distance) => SamplePoints(Start, Samples, distance);
         }
 
         /// <summary>
-        /// Replaces stale collision future from the caller-recorded actual Present with a curvature-limited connector
-        /// to a supplied safe entry, followed by reentry and recovery. False leaves path and planner state unchanged.
+        /// Previews a return to the last committed route, even if recording contact cleared its live Future.
+        /// rejoinAt is measured from Begin on that route; choose it past the obstacle. remainingFrameBlend is
+        /// the unspent contact transport distance in metres (zero without outstanding correction).
         /// </summary>
-        public bool TryRejoinAfterCollision(SwimPath path, PathPoint safeEntry)
-        {
-            RequireBegun(path);
-            return TryBuildSafeEntryFuture(path, safeEntry, true);
-        }
+        public bool TryCreateRejoinCandidate(SwimPath path, float rejoinAt, float remainingFrameBlend,
+            Quaternion contactFrame, out CollisionCandidate candidate) =>
+            TryCreateRejoinCandidate(path, rejoinAt, null, remainingFrameBlend, contactFrame, out candidate);
 
-        /// <summary>
-        /// Tries to abandon an unvisited apex and replace the remaining future with an earlier safe entry. False
-        /// leaves path and planner state unchanged.
-        /// </summary>
-        public bool TryShortenForSafeEntry(SwimPath path, PathPoint safeEntry)
+        /// <summary>Adds a caller-chosen clearance waypoint before rejoining (for example before actual contact).</summary>
+        public bool TryCreateRejoinCandidate(SwimPath path, float rejoinAt, PathPoint? clearanceWaypoint,
+            float remainingFrameBlend, Quaternion contactFrame, out CollisionCandidate candidate)
         {
-            RequireBegun(path);
-            return TryBuildSafeEntryFuture(path, safeEntry, false);
-        }
-
-        /// <summary>The path-owned stage at a cumulative distance from Begin.</summary>
-        public DolphinJumpStage StageAt(float travelled)
-        {
-            for (int i = 0; i < stageHistory.Count; i++)
-            {
-                StageInterval interval = stageHistory[i];
-                if (travelled >= interval.from && travelled < interval.to)
-                    return StageAt(travelled, interval.launchEnd, interval.airborneEnd,
-                        interval.reentryEnd, interval.floor);
-            }
-            return StageAt(travelled, LaunchEnd, AirborneEnd, ReentryEnd, activeRouteFloor);
-        }
-
-        static DolphinJumpStage StageAt(float travelled, float launchEnd, float airborneEnd, float reentryEnd,
-            DolphinJumpStage floor = DolphinJumpStage.Launch)
-        {
-            DolphinJumpStage stage;
-            if (travelled < launchEnd) stage = DolphinJumpStage.Launch;
-            else if (travelled < airborneEnd) stage = DolphinJumpStage.Airborne;
-            else if (travelled < reentryEnd) stage = DolphinJumpStage.Reentry;
-            else stage = DolphinJumpStage.Recovery;
-            return stage < floor ? floor : stage;
-        }
-
-        bool BuildNormalFuture(SwimPath path)
-        {
-            float at = path.Travelled - beginTravelled;
-            float left = RecoveryEnd - at;
-            if (left <= 1e-6f)
-            {
-                path.ReplaceFuture(Array.Empty<PathPoint>());
-                return true;
-            }
-
-            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
-            if (!TryYawPlan(path, at, left, steeringAngle,
-                out float yawFrom, out float yawRateFrom, out float yawChange, out float lookAhead, out float yawLength))
+            RequirePath(path);
+            candidate = null;
+            double at = jump.Distance(path);
+            float stageAt = (float)at;
+            bool viaApex = !live.apexAbandoned && stageAt < live.apex && rejoinAt > live.apex;
+            if (!(rejoinAt > at) || !(rejoinAt < live.end) || rejoinAt <= live.from
+                || (viaApex && (!clearanceWaypoint.HasValue || clearanceWaypoint.Value.position.y != ApexHeight
+                    || Mathf.Abs(clearanceWaypoint.Value.Ahead.y) > 1e-6f)))
                 return false;
-            var targets = Targets(path, left,
-                LaunchEnd - at, ApexS - at, AirborneEnd - at, ReentryEnd - at, RecoveryEnd - at);
-            var points = new List<PathPoint>(targets.Count);
-            Vector3 position = path.Present.position;
-            Quaternion previousFrame = path.Present.frame;
-            float previous = 0f;
 
-            for (int i = 0; i < targets.Count; i++)
+            var builder = new RouteBuilder(path.Present, at);
+            if (!AppendContactBlend(builder, remainingFrameBlend, contactFrame, out float blendEnd)) return false;
+            float? ceiling = live.apexAbandoned ? (float?)null : ApexHeight;
+            bool fromApex = !live.apexAbandoned && stageAt == live.apex && remainingFrameBlend == 0f;
+            float waypointAt = 0f;
+            if (clearanceWaypoint is PathPoint waypoint)
             {
-                float s = targets[i];
-                float absolute = at + s;
-                Vector3 tangent, bend;
-                Quaternion frame;
-                Vector3 turn;
-                if (usesCustomRecovery && absolute > ReentryEnd + 1e-6f)
-                {
-                    customRecovery.AtDistance(absolute - ReentryEnd, out position, out tangent, out bend);
-                    frame = PathPoint.Facing(tangent, false, previousFrame);
-                    turn = Vector3.Cross(tangent, bend);
-                    if (Mathf.Abs(absolute - RecoveryEnd) < 1e-5f)
-                    {
-                        position = RecoveryTarget.position;
-                        frame = RecoveryTarget.frame;
-                        tangent = RecoveryTarget.Ahead;
-                        turn = RecoveryTarget.turn;
-                    }
-                }
-                else
-                {
-                    position += IntegrateNormal(
-                        at + previous, at + s, previous, s,
-                        yawFrom, yawRateFrom, yawChange, lookAhead, yawLength);
-                    NormalWay(absolute, s, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength,
-                        out tangent, out bend);
-                    frame = PathPoint.Facing(tangent, false, previousFrame);
-                    turn = Vector3.Cross(tangent, bend);
-                }
-                points.Add(new PathPoint
-                {
-                    s = s,
-                    position = position,
-                    frame = frame,
-                    turn = turn,
-                    turnChange = usesCustomRecovery && absolute > ReentryEnd
-                        ? Vector3.zero
-                        : NormalTurnChange(absolute, s, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength),
-                    weight = path.Present.weight,
-                    roll = path.Present.roll,
-                });
-                previous = s;
-                previousFrame = frame;
+                if (!PointFits(waypoint, jump.limit)
+                    || !TryConnector(builder.End, waypoint, jump.limit, 0, out Connector bypass, ceiling, fromApex, viaApex))
+                    return false;
+                builder.Append(bypass, viaApex);
+                waypointAt = (float)builder.At;
             }
-            if (!GeneratedGeometryFits(path.Present, points, left, curvatureLimit)) return false;
-            path.ReplaceFuture(points);
+            PathPoint join = live.At(rejoinAt);
+            double minimum = jump.settings.rejoinLengthBL * bodyLength;
+            if (!TryConnector(builder.End, join, jump.limit, minimum, out Connector connector, ceiling,
+                viaApex || (fromApex && !clearanceWaypoint.HasValue), rejoinAt == live.apex))
+                return false;
+            builder.Append(connector, rejoinAt == live.apex || rejoinAt == live.airborne || rejoinAt == live.reentry);
+            float connectorEnd = (float)builder.At;
+
+            double shift = builder.At - rejoinAt;
+            float MoveKnot(float knot) => knot <= stageAt ? knot : knot >= rejoinAt ? (float)(knot + shift)
+                : (float)(at + (knot - at) * (connectorEnd - at) / (rejoinAt - at));
+            float launch = MoveKnot(live.launch), airborne = MoveKnot(live.airborne);
+            float reentry = MoveKnot(live.reentry), apex = live.apexAbandoned ? live.apex : MoveKnot(live.apex);
+            if (viaApex) apex = waypointAt;
+            if (stageAt < live.airborne && rejoinAt > live.airborne)
+            {
+                if (!builder.TryDescendingCrossing(jump.water, stageAt, out airborne)) return false;
+                builder.InsertKnot(airborne);
+            }
+            if (stageAt < live.launch && live.launch <= rejoinAt)
+            {
+                if (launch >= airborne) launch = (float)(0.5 * (at + airborne));
+                if (!LaunchThroughWater(builder, ref launch, airborne, jump.water)) return false;
+                builder.InsertKnot(launch);
+            }
+
+            // Keep the old tail verbatim when its endpoint is still phase-correct. Otherwise retain
+            // the original geometric route through reentry and solve only the final handoff again.
+            Vector3 origin = live.recoveryOrigin;
+            if (stageAt < live.reentry && rejoinAt > live.reentry)
+            {
+                if (!builder.TryDescendingCrossing(jump.DepthY, Math.Max(stageAt, airborne), out reentry)) return false;
+                builder.InsertKnot(reentry);
+                origin = builder.AtDistance(reentry).position;
+            }
+            PathPoint target = jump.TrackAt(live.end + shift, SteeringHeading, origin);
+            if (SameTrackTarget(target, live.target))
+                builder.CopySuffix(live, rejoinAt, live.end);
+            else
+            {
+                if (rejoinAt < live.reentry) builder.CopySuffix(live, rejoinAt, live.reentry);
+                if (!AppendRecovery(jump, builder, SteeringHeading, origin, !live.apexAbandoned, out target)) return false;
+            }
+            Route route = builder.Build(launch, apex, airborne, reentry, target, origin,
+                true, live.apexAbandoned, connectorEnd, blendEnd);
+            return Preview(path, route, out candidate);
+        }
+
+        /// <summary>Previews an earlier descending water entry and phase-correct recovery, giving up an unvisited apex.</summary>
+        public bool TryCreateSafeEntryCandidate(SwimPath path, PathPoint safeEntry, float remainingFrameBlend,
+            Quaternion contactFrame, out CollisionCandidate candidate)
+        {
+            RequirePath(path);
+            candidate = null;
+            double at = jump.Distance(path);
+            float stageAt = (float)at;
+            if (stageAt >= live.airborne || Mathf.Abs(safeEntry.position.y - jump.water) > 1e-5f
+                || safeEntry.Ahead.y >= -1e-3f || !PointFits(safeEntry, jump.limit))
+                return false;
+
+            var builder = new RouteBuilder(path.Present, at);
+            if (!AppendContactBlend(builder, remainingFrameBlend, contactFrame, out float blendEnd)
+                || !TryConnector(builder.End, safeEntry, jump.limit, 0.0, out Connector connector))
+                return false;
+            builder.Append(connector, true);
+            float airborne = (float)builder.At;
+            if (airborne >= live.airborne) return false;
+            float launch = live.launch;
+            if (launch > stageAt)
+            {
+                launch = (float)Math.Min(launch, at + (airborne - at) * 0.5);
+                if (!LaunchThroughWater(builder, ref launch, airborne, jump.water)) return false;
+                builder.InsertKnot(launch);
+            }
+            if (!TryEntry(jump, safeEntry, out IntegratedCurve entry)) return false;
+            builder.Append(entry, true);
+            float reentry = (float)builder.At;
+            Vector3 origin = builder.End.position;
+            bool abandon = live.apexAbandoned || stageAt < live.apex;
+            if (!AppendRecovery(jump, builder, SteeringHeading, origin, !abandon, out PathPoint target)) return false;
+            Route route = builder.Build(launch, live.apex, airborne, reentry, target, origin,
+                true, abandon, airborne, blendEnd);
+            return Preview(path, route, out candidate);
+        }
+
+        /// <summary>Publishes exactly the swept samples. Advance, other path edits, or another commit expire a preview.</summary>
+        public bool TryCommitCollisionCandidate(SwimPath path, CollisionCandidate candidate)
+        {
+            if (candidate == null || candidate.owner != this || jump?.path != path
+                || candidate.basis != live || candidate.revision != path.Revision)
+                return false;
+            path.ReplaceFuture(candidate.Samples);
+            live = candidate.proposed;
             return true;
         }
 
-        bool TryYawPlan(SwimPath path, float at, float left, float candidateAngle,
-            out float yawFrom, out float yawRateFrom, out float yawChange, out float lookAhead, out float yawLength)
+        bool Preview(SwimPath path, Route route, out CollisionCandidate candidate)
         {
-            yawFrom = Vector3.SignedAngle(
-                baseHeading, Horizontal(path.Present.Ahead, baseHeading), Vector3.up);
-            PathPoint steeringStart = path.Present;
-            if (path.Past.Count > 0)
-                steeringStart.turn = SeamTurn(path.Past[path.Past.Count - 1], steeringStart);
-            yawRateFrom = YawRate(steeringStart);
-            lookAhead = settings.steerLookAheadBL * bodyLength;
-            yawChange = Mathf.DeltaAngle(yawFrom, candidateAngle) * Mathf.Deg2Rad;
-            yawLength = Mathf.Max(
-                0.5f * bodyLength,
-                3.75f * Mathf.Abs(yawChange) * settings.minRadiusBL * bodyLength);
-            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
-            for (int attempt = 0; attempt < 16; attempt++)
+            candidate = null;
+            if (!RouteFits(jump, route)) return false;
+            candidate = new CollisionCandidate(this, path.Revision, live, route);
+            return true;
+        }
+
+        bool AppendContactBlend(RouteBuilder builder, float remaining, Quaternion target, out float blendEnd)
+        {
+            blendEnd = (float)builder.At;
+            if (!Finite(remaining) || remaining < 0f) return false;
+            if (remaining == 0f) return true;
+            PathPoint start = builder.End;
+            if (!Unit(target) || !PointFits(start, jump.limit)) return false;
+            Quaternion delta = target * Quaternion.Inverse(start.frame);
+            delta.ToAngleAxis(out float angle, out Vector3 axis);
+            if (angle > 180f) angle -= 360f;
+            Vector3 carry = start.turn;
+            double length = Math.Max(remaining, 1.875 * Math.Abs(angle * Rad) / (0.85 * jump.limit));
+            if (!SpanLengthFits(length)) return false;
+            var blend = new IntegratedCurve(start, length, (double s, out Vector3 ahead, out Vector3 bend) =>
             {
-                if (CombinedCurvatureFits(
-                    at, left, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, curvatureLimit))
-                    return true;
-                yawLength *= 1.5f;
+                double u = s / length;
+                Quaternion correction = Quaternion.AngleAxis((float)(angle * Ease(u)), axis);
+                Quaternion carried = Twist(carry, length * Carry(u));
+                ahead = correction * (carried * start.Ahead);
+                Vector3 turn = axis * (float)(angle * Rad * EaseRate(u) / length)
+                    + correction * (carry * (float)CarryRate(u));
+                bend = Vector3.Cross(turn, ahead);
+            }, EndFrame(target, Vector3.zero, start));
+            builder.Append(blend, false);
+            blendEnd = (float)builder.At;
+            return true;
+        }
+
+        static bool LaunchThroughWater(RouteBuilder builder, ref float launch, float airborne, float water)
+        {
+            // A collision connector may shorten Launch, but still has to give Airborne a dry interval.
+            if (builder.AtDistance(launch).position.y >= water) return true;
+            double low = launch;
+            foreach (PathPoint point in builder.Points)
+            {
+                double at = builder.From + point.s;
+                if (at <= low || at >= airborne) continue;
+                if (point.position.y <= water)
+                {
+                    low = at;
+                    continue;
+                }
+                double high = at;
+                for (int i = 0; i < 28; i++)
+                {
+                    double mid = 0.5 * (low + high);
+                    if (builder.AtDistance(mid).position.y < water) low = mid;
+                    else high = mid;
+                }
+                launch = (float)high;
+                return launch < airborne;
             }
             return false;
         }
 
-        bool TryRetargetCustomRecovery(SwimPath path, float acceptedAngle)
+        static bool TryNormal(Jump jump, SwimPath path, float accepted, bool steer, out Route route)
         {
-            float at = path.Travelled - beginTravelled;
-            if (at >= ReentryEnd - 1e-6f) return false;
-            float left = RecoveryEnd - at;
-            if (!TryYawPlan(path, at, left, acceptedAngle,
-                out float yawFrom, out float yawRateFrom, out float yawChange,
-                out float lookAhead, out float yawLength))
-                return false;
-
-            float toReentry = ReentryEnd - at;
-            var targets = Targets(path, toReentry, toReentry);
-            Vector3 position = path.Present.position;
-            float previous = 0f;
-            for (int i = 0; i < targets.Count; i++)
+            route = null;
+            PitchProfile pitch = jump.pitch;
+            var builder = new RouteBuilder(path.Present, jump.Distance(path));
+            if (steer)
             {
-                float next = targets[i];
-                position += IntegrateNormal(
-                    at + previous, at + next, previous, next,
-                    yawFrom, yawRateFrom, yawChange, lookAhead, yawLength);
-                previous = next;
-            }
-            NormalWay(ReentryEnd, toReentry, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength,
-                out Vector3 tangent, out Vector3 bend);
-            PathPoint recoveryStart = new PathPoint
-            {
-                position = position,
-                frame = PathPoint.Facing(tangent, false, path.Present.frame),
-                turn = Vector3.Cross(tangent, bend),
-                weight = path.Present.weight,
-                roll = path.Present.roll,
-            };
-            Quaternion rotation = Quaternion.AngleAxis(acceptedAngle, Vector3.up);
-            PathPoint target = unsteeredRecoveryTarget;
-            target.position = beginPosition + rotation * (target.position - beginPosition);
-            target.frame = rotation * target.frame;
-            target.turn = rotation * target.turn;
-            target.turnChange = rotation * target.turnChange;
-            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
-            if (!ConnectorCurve.TryCreate(recoveryStart, target, curvatureLimit,
-                settings.recoveryLengthBL * bodyLength, out ConnectorCurve connector))
-                return false;
-            customRecovery = connector;
-            RecoveryTarget = target;
-            RecoveryEnd = ReentryEnd + connector.Length;
-            return true;
-        }
-
-        bool TryBuildSafeEntryFuture(SwimPath path, PathPoint safeEntry, bool collision)
-        {
-            float at = path.Travelled - beginTravelled;
-            DolphinJumpStage stageFloor = StageAt(at);
-            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
-            float minimum = collision ? settings.rejoinLengthBL * bodyLength : 0f;
-            PathPoint connectorStart = path.Present;
-            if (collision && path.Past.Count > 0)
-                connectorStart.turn = SeamTurn(path.Past[path.Past.Count - 1], connectorStart);
-            if (!ConnectorCurve.TryCreate(connectorStart, safeEntry, curvatureLimit, minimum, out ConnectorCurve connector))
-                return false;
-            float connectorLength = connector.Length;
-            float entryPitch = Mathf.Asin(Mathf.Clamp(safeEntry.Ahead.y, -1f, 1f));
-            float recoveryLength = settings.recoveryLengthBL * bodyLength;
-            Vector3 entryHeading = Horizontal(safeEntry.Ahead, baseHeading);
-            Vector3 entryRight = Vector3.Cross(Vector3.up, entryHeading);
-            Vector3 entryBend = Vector3.Cross(safeEntry.turn, safeEntry.Ahead);
-            Vector3 entryPitchNormal = -Mathf.Sin(entryPitch) * entryHeading
-                + Mathf.Cos(entryPitch) * Vector3.up;
-            float entryPitchRate = Vector3.Dot(entryBend, entryPitchNormal);
-            float entryYawRate = Vector3.Dot(entryBend, entryRight)
-                / Mathf.Max(0.1f, Mathf.Cos(entryPitch));
-            if (!TrySolveReentryLength(entryPitch, entryPitchRate, settings.contactFrameBlendBL * bodyLength,
-                settings.reentryDepthBL * bodyLength, out float reentryLength, out float entryTurnBlend))
-                return false;
-            float heightAtRecovery = safeEntry.position.y
-                + ReentryRise(entryPitch, entryPitchRate, entryTurnBlend, reentryLength);
-            float safeRecoveryLift = 0f;
-            bool recoverySolved = false;
-            for (int attempt = 0; attempt < 12 && !recoverySolved; attempt++)
-            {
-                recoverySolved = TrySolveRecovery(
-                    entryPitch, recoveryLength, recoveryTargetHeight - heightAtRecovery, out safeRecoveryLift);
-                if (!recoverySolved) recoveryLength *= 1.25f;
-            }
-            if (!recoverySolved) return false;
-            float total = connectorLength + reentryLength + recoveryLength;
-
-            float newAirborneEnd = at + connectorLength;
-            float newLaunchEnd = LaunchEnd >= newAirborneEnd ? Mathf.Max(1e-4f, 0.5f * newAirborneEnd) : LaunchEnd;
-            float newReentryEnd = newAirborneEnd + reentryLength;
-            float newRecoveryEnd = newReentryEnd + recoveryLength;
-
-            var targets = Targets(path, total, connectorLength, connectorLength + reentryLength, total);
-            var points = new List<PathPoint>(targets.Count);
-            Vector3 position = path.Present.position;
-            Quaternion previousFrame = path.Present.frame;
-            float previous = 0f;
-
-            for (int i = 0; i < targets.Count; i++)
-            {
-                float s = targets[i];
-                Vector3 tangent, bend;
-                Quaternion frame;
-                float weight;
-                if (s <= connectorLength + 1e-6f)
+                if (path.Future.Count == 0) return false;
+                double lookAhead = jump.settings.steerLookAheadBL * jump.body;
+                foreach (PathPoint point in path.Future)
                 {
-                    connector.AtDistance(Mathf.Min(s, connectorLength), out position, out tangent, out bend);
-                    frame = PathPoint.Facing(tangent, false, previousFrame);
-                    weight = Mathf.Lerp(path.Present.weight, safeEntry.weight, Screw.Ease(s / connectorLength));
-                    if (Mathf.Abs(s - connectorLength) < 1e-5f)
-                    {
-                        position = safeEntry.position;
-                        tangent = safeEntry.Ahead;
-                        frame = safeEntry.frame;
-                        bend = Vector3.Cross(safeEntry.turn, tangent);
-                        weight = safeEntry.weight;
-                    }
+                    // The old geometry is also the seam authority if the apex is just ahead of Present.
+                    builder.Copy(point);
+                    if (point.s >= lookAhead) break;
                 }
-                else
-                {
-                    float from = Mathf.Max(previous, connectorLength) - connectorLength;
-                    float to = s - connectorLength;
-                    position += IntegrateRecovery(
-                        from, to, entryHeading, entryPitch, safeRecoveryLift, reentryLength, recoveryLength,
-                        entryPitchRate, entryYawRate, entryTurnBlend);
-                    RecoveryWay(
-                        to, entryHeading, entryPitch, safeRecoveryLift, reentryLength, recoveryLength,
-                        entryPitchRate, entryYawRate, entryTurnBlend, out tangent, out bend);
-                    frame = PathPoint.Facing(tangent, false, previousFrame);
-                    weight = safeEntry.weight;
-                }
-                points.Add(new PathPoint
-                {
-                    s = s,
-                    position = position,
-                    frame = frame,
-                    turn = Vector3.Cross(tangent, bend),
-                    turnChange = Vector3.zero,
-                    weight = weight,
-                    roll = path.Present.roll,
-                });
-                previous = s;
-                previousFrame = frame;
             }
-
-            if (!GeneratedGeometryFits(path.Present, points, total, curvatureLimit)) return false;
-            PathPoint entry = SampleGenerated(path.Present, points, connectorLength);
-            if (Vector3.Distance(entry.position, safeEntry.position) > 1e-4f
-                || Quaternion.Angle(entry.frame, safeEntry.frame) > 0.1f
-                || Vector3.Distance(entry.turn, safeEntry.turn) > 1e-3f)
-                return false;
-
-            if (at > activeRouteFrom + 1e-7f)
-                stageHistory.Add(new StageInterval
-                {
-                    from = activeRouteFrom,
-                    to = at,
-                    launchEnd = LaunchEnd,
-                    airborneEnd = AirborneEnd,
-                    reentryEnd = ReentryEnd,
-                    floor = activeRouteFloor,
-                });
-            LaunchEnd = newLaunchEnd;
-            AirborneEnd = newAirborneEnd;
-            ReentryEnd = newReentryEnd;
-            RecoveryEnd = newRecoveryEnd;
-            CollisionConnectorEnd = collision ? newAirborneEnd : 0f;
-            ApexAbandoned |= at < ApexS;
-            activeRouteFrom = at;
-            activeRouteFloor = stageFloor;
-            alternateRoute = true;
-            path.ReplaceFuture(points);
-            return true;
-        }
-
-        Vector3 IntegrateNormal(float absoluteFrom, float absoluteTo, float futureFrom, float futureTo,
-            float yawFrom, float yawRateFrom, float yawChange, float lookAhead, float yawLength)
-        {
-            float absoluteMiddle = 0.5f * (absoluteFrom + absoluteTo);
-            float futureMiddle = 0.5f * (futureFrom + futureTo);
-            NormalWay(absoluteFrom, futureFrom, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, out Vector3 a, out _);
-            NormalWay(absoluteMiddle, futureMiddle, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, out Vector3 m, out _);
-            NormalWay(absoluteTo, futureTo, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, out Vector3 b, out _);
-            return (absoluteTo - absoluteFrom) / 6f * (a + 4f * m + b);
-        }
-
-        void NormalWay(float absolute, float fromPresent, float yawFrom, float yawRateFrom, float yawChange,
-            float lookAhead, float yawLength, out Vector3 tangent, out Vector3 bend)
-        {
-            PitchAt(absolute, out float pitch, out float pitchRate);
-            float yawStart = yawFrom * Mathf.Deg2Rad;
-            float yaw, yawRate;
-            float yawLimit = settings.steerAngleDeg * Mathf.Deg2Rad;
-            if (fromPresent <= lookAhead)
+            double from = builder.At;
+            double length = pitch.Reentry - from;
+            if (!SpanLengthFits(length) || !PointFits(builder.End, jump.limit)) return false;
+            PathPoint start = builder.End;
+            if (!Yaw.TryCreate(start, jump, accepted, length, out Yaw yaw)) return false;
+            while (!YawFits(yaw))
             {
-                yaw = yawStart + yawRateFrom * fromPresent;
-                yawRate = yawRateFrom;
+                if (!yaw.TryLengthen(length, out Yaw eased)) return false;
+                yaw = eased;
             }
-            else
+            Direction way = (double s, out Vector3 ahead, out Vector3 bend) =>
             {
-                float atTurn = yawStart + yawRateFrom * lookAhead;
-                float u = Mathf.Clamp01((fromPresent - lookAhead) / yawLength);
-                float delta = Mathf.DeltaAngle(atTurn * Mathf.Rad2Deg,
-                    (yawStart + yawChange) * Mathf.Rad2Deg) * Mathf.Deg2Rad;
-                yaw = atTurn + yawRateFrom * yawLength * Carry(u) + delta * Screw.Ease(u);
-                yawRate = u < 1f
-                    ? yawRateFrom * CarrySlope(u) + delta / yawLength * EaseSlope(u)
-                    : 0f;
-            }
-            if (yaw < -yawLimit || yaw > yawLimit)
-            {
-                yaw = Mathf.Clamp(yaw, -yawLimit, yawLimit);
-                yawRate = 0f;
-            }
-            Vector3 heading = Quaternion.AngleAxis(yaw * Mathf.Rad2Deg, Vector3.up) * baseHeading;
-            Vector3 right = Vector3.Cross(Vector3.up, heading);
-            float sin = Mathf.Sin(pitch), cos = Mathf.Cos(pitch);
-            tangent = cos * heading + sin * Vector3.up;
-            bend = pitchRate * (-sin * heading + cos * Vector3.up) + cos * yawRate * right;
-        }
-
-        Vector3 NormalTurnChange(float absolute, float fromPresent, float yawFrom, float yawRateFrom,
-            float yawChange, float lookAhead, float yawLength)
-        {
-            float h = Mathf.Min(1e-3f, 0.001f * bodyLength);
-            NormalWay(Mathf.Max(0f, absolute - h), Mathf.Max(0f, fromPresent - h),
-                yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, out Vector3 ta, out Vector3 ba);
-            NormalWay(absolute + h, fromPresent + h,
-                yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, out Vector3 tb, out Vector3 bb);
-            return (Vector3.Cross(tb, bb) - Vector3.Cross(ta, ba)) / (2f * h);
-        }
-
-        Vector3 IntegrateRecovery(float from, float to, Vector3 heading, float entryPitch, float lift,
-            float reentryLength, float recoveryLength, float entryPitchRate = 0f, float entryYawRate = 0f,
-            float entryTurnBlend = 0f)
-        {
-            float middle = 0.5f * (from + to);
-            RecoveryWay(from, heading, entryPitch, lift, reentryLength, recoveryLength,
-                entryPitchRate, entryYawRate, entryTurnBlend, out Vector3 a, out _);
-            RecoveryWay(middle, heading, entryPitch, lift, reentryLength, recoveryLength,
-                entryPitchRate, entryYawRate, entryTurnBlend, out Vector3 m, out _);
-            RecoveryWay(to, heading, entryPitch, lift, reentryLength, recoveryLength,
-                entryPitchRate, entryYawRate, entryTurnBlend, out Vector3 b, out _);
-            return (to - from) / 6f * (a + 4f * m + b);
-        }
-
-        static void RecoveryWay(float s, Vector3 heading, float entryPitch, float lift,
-            float reentryLength, float recoveryLength, float entryPitchRate, float entryYawRate,
-            float entryTurnBlend, out Vector3 tangent, out Vector3 bend)
-        {
-            float pitch = entryPitch, rate = 0f;
-            if (s > reentryLength)
-            {
-                float u = Mathf.Clamp01((s - reentryLength) / recoveryLength);
-                float one = 1f - u;
-                float bump = 16f * u * u * one * one;
-                pitch = entryPitch * (1f - Screw.Ease(u)) + lift * bump;
-                if (u < 1f)
-                    rate = (-entryPitch * EaseSlope(u) + lift * 32f * u * one * (1f - 2f * u))
-                        / recoveryLength;
-            }
-            float yaw = 0f, yawRate = 0f;
-            if (entryTurnBlend > 1e-6f && s < entryTurnBlend)
-            {
-                float turnU = Mathf.Clamp01(s / entryTurnBlend);
-                pitch += entryPitchRate * entryTurnBlend * Carry(turnU);
-                rate += entryPitchRate * CarrySlope(turnU);
-                yaw = entryYawRate * entryTurnBlend * Carry(turnU);
-                yawRate = entryYawRate * CarrySlope(turnU);
-            }
-            Vector3 carriedHeading = Quaternion.AngleAxis(yaw * Mathf.Rad2Deg, Vector3.up) * heading;
-            Vector3 right = Vector3.Cross(Vector3.up, carriedHeading);
-            float sin = Mathf.Sin(pitch), cos = Mathf.Cos(pitch);
-            tangent = cos * carriedHeading + sin * Vector3.up;
-            bend = rate * (-sin * carriedHeading + cos * Vector3.up) + cos * yawRate * right;
-        }
-
-        void PitchAt(float s, out float pitch, out float rate)
-        {
-            float entry = settings.reentryAngleDeg * Mathf.Deg2Rad;
-            if (s <= ApexS)
-            {
-                float u = Mathf.Clamp01(s / ApexS);
-                PreApexPitch(u, apexPitch, out pitch, out float slope);
-                rate = slope / ApexS;
-                return;
-            }
-            if (s <= AirborneEnd)
-            {
-                float length = AirborneEnd - ApexS;
-                float u = Mathf.Clamp01((s - ApexS) / length);
-                pitch = -entry * Screw.Ease(u);
-                rate = u < 1f ? -entry / length * EaseSlope(u) : 0f;
-                return;
-            }
-            if (s <= ReentryEnd)
-            {
-                pitch = -entry;
-                rate = 0f;
-                return;
-            }
-            float recovery = RecoveryEnd - ReentryEnd;
-            float v = Mathf.Clamp01((s - ReentryEnd) / recovery);
-            float recoveryOne = 1f - v;
-            pitch = -entry * (1f - Screw.Ease(v)) + recoveryLift * (16f * v * v * recoveryOne * recoveryOne);
-            rate = v < 1f
-                ? (entry * EaseSlope(v) + recoveryLift * 32f * v * recoveryOne * (1f - 2f * v)) / recovery
-                : 0f;
-        }
-
-        bool SolveApexPitch(out float result)
-        {
-            float target = settings.apexHeightBL * bodyLength;
-            if (ApexRise(0f) > target + 1e-5f)
-            {
-                result = 0f;
-                return false;
-            }
-            float high = 85f * Mathf.Deg2Rad;
-            if (ApexRise(high) < target)
-            {
-                result = 0f;
-                return false;
-            }
-            float low = 0f;
-            for (int i = 0; i < 40; i++)
-            {
-                float middle = 0.5f * (low + high);
-                if (ApexRise(middle) < target) low = middle;
-                else high = middle;
-            }
-            result = 0.5f * (low + high);
-            return true;
-        }
-
-        bool NormalCurvatureFits()
-        {
-            float limit = 1f / (settings.minRadiusBL * bodyLength);
-            for (int i = 0; i <= 2048; i++)
-            {
-                PitchAt(RecoveryEnd * i / 2048f, out _, out float rate);
-                if (Mathf.Abs(rate) > limit * 0.98f) return false;
-            }
-            return true;
-        }
-
-        bool CombinedCurvatureFits(float at, float left, float yawFrom, float yawRateFrom, float yawChange,
-            float lookAhead, float yawLength, float curvatureLimit)
-        {
-            for (int i = 0; i <= 1024; i++)
-            {
-                float future = left * i / 1024f;
-                NormalWay(at + future, future, yawFrom, yawRateFrom, yawChange, lookAhead, yawLength, out _, out Vector3 bend);
-                if (bend.magnitude > curvatureLimit * 0.99f) return false;
-            }
-            return true;
-        }
-
-        bool TrySolveRecovery(float entryPitch, float length, float targetRise, out float lift)
-        {
-            const float PitchLimit = 85f * Mathf.Deg2Rad;
-            float low = float.NegativeInfinity, high = float.PositiveInfinity;
-            for (int i = 1; i < ApexIntegrationSteps; i++)
-            {
-                float u = i / (float)ApexIntegrationSteps, one = 1f - u;
-                float bump = 16f * u * u * one * one;
-                if (bump < 1e-7f) continue;
-                float baseline = entryPitch * (1f - Screw.Ease(u));
-                low = Mathf.Max(low, (-PitchLimit - baseline) / bump);
-                high = Mathf.Min(high, (PitchLimit - baseline) / bump);
-            }
-            float lowRise = RecoveryRise(entryPitch, low, length);
-            float highRise = RecoveryRise(entryPitch, high, length);
-            if (targetRise < lowRise - 1e-5f || targetRise > highRise + 1e-5f)
-            {
-                lift = 0f;
-                return false;
-            }
-            for (int i = 0; i < 40; i++)
-            {
-                float middle = 0.5f * (low + high);
-                if (RecoveryRise(entryPitch, middle, length) < targetRise) low = middle;
-                else high = middle;
-            }
-            lift = 0.5f * (low + high);
-            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
-            for (int i = 0; i <= 1024; i++)
-            {
-                float u = i / 1024f, one = 1f - u;
-                float rate = (-entryPitch * EaseSlope(u)
-                    + lift * 32f * u * one * (1f - 2f * u)) / length;
-                if (Mathf.Abs(rate) > curvatureLimit * 0.75f) return false;
-            }
-            return true;
-        }
-
-        static float AirborneDescent(float entryAngle, float length)
-        {
-            float sum = 0f;
-            float h = 1f / ApexIntegrationSteps;
-            for (int i = 0; i <= ApexIntegrationSteps; i++)
-            {
-                float value = Mathf.Sin(-entryAngle * Screw.Ease(i * h));
-                sum += (i == 0 || i == ApexIntegrationSteps) ? value : (i & 1) == 0 ? 2f * value : 4f * value;
-            }
-            return length * h / 3f * sum;
-        }
-
-        static float RecoveryRise(float entryPitch, float lift, float length)
-        {
-            float sum = 0f;
-            float h = 1f / ApexIntegrationSteps;
-            for (int i = 0; i <= ApexIntegrationSteps; i++)
-            {
-                float u = i * h, one = 1f - u;
-                float pitch = entryPitch * (1f - Screw.Ease(u)) + lift * (16f * u * u * one * one);
-                float value = Mathf.Sin(pitch);
-                sum += (i == 0 || i == ApexIntegrationSteps) ? value : (i & 1) == 0 ? 2f * value : 4f * value;
-            }
-            return length * h / 3f * sum;
-        }
-
-        static float ReentryRise(float entryPitch, float entryPitchRate, float turnBlend, float length)
-        {
-            float sum = 0f;
-            float h = 1f / ApexIntegrationSteps;
-            for (int i = 0; i <= ApexIntegrationSteps; i++)
-            {
-                float s = length * i * h;
-                float pitch = entryPitch;
-                if (turnBlend > 1e-6f && s < turnBlend)
-                    pitch += entryPitchRate * turnBlend * Carry(s / turnBlend);
-                float value = Mathf.Sin(pitch);
-                sum += (i == 0 || i == ApexIntegrationSteps) ? value : (i & 1) == 0 ? 2f * value : 4f * value;
-            }
-            return length * h / 3f * sum;
-        }
-
-        static bool TrySolveReentryLength(float entryPitch, float entryPitchRate, float maximumTurnBlend,
-            float depth, out float length, out float turnBlend)
-        {
-            if (Mathf.Sin(entryPitch) >= -1e-4f)
-            {
-                length = 0f;
-                turnBlend = 0f;
-                return false;
-            }
-            float low = 0f;
-            float high = depth / Mathf.Abs(Mathf.Sin(entryPitch));
-            for (int i = 0; i < 16
-                && -ReentryRise(entryPitch, entryPitchRate, Mathf.Min(maximumTurnBlend, high), high) < depth;
-                i++)
-                high *= 1.5f;
-            if (-ReentryRise(entryPitch, entryPitchRate, Mathf.Min(maximumTurnBlend, high), high) < depth)
-            {
-                length = 0f;
-                turnBlend = 0f;
-                return false;
-            }
-            for (int i = 0; i < 40; i++)
-            {
-                float middle = 0.5f * (low + high);
-                float middleBlend = Mathf.Min(maximumTurnBlend, middle);
-                if (-ReentryRise(entryPitch, entryPitchRate, middleBlend, middle) < depth) low = middle;
-                else high = middle;
-            }
-            length = 0.5f * (low + high);
-            turnBlend = Mathf.Min(maximumTurnBlend, length);
-            return true;
-        }
-
-        PathPoint RecoveryStart(PathPoint start)
-        {
-            Vector3 position = start.position;
-            float yawFrom = Vector3.SignedAngle(baseHeading, Horizontal(start.Ahead, baseHeading), Vector3.up);
-            float yawRate = YawRate(start);
-            const float Step = 0.005f;
-            float at = 0f;
-            while (at < ReentryEnd - 1e-7f)
-            {
-                float next = Mathf.Min(at + Step, ReentryEnd);
-                position += IntegrateNormal(
-                    at, next, at, next, yawFrom, yawRate, 0f, settings.steerLookAheadBL * bodyLength, bodyLength);
-                at = next;
-            }
-            NormalWay(ReentryEnd, ReentryEnd, yawFrom, yawRate, 0f,
-                settings.steerLookAheadBL * bodyLength, bodyLength, out Vector3 tangent, out Vector3 bend);
-            return new PathPoint
-            {
-                position = position,
-                frame = PathPoint.Facing(tangent, false, start.frame),
-                turn = Vector3.Cross(tangent, bend),
-                weight = start.weight,
-                roll = start.roll,
+                pitch.Angles(from + s, out double p, out double dp);
+                yaw.At(s, out double y, out double dy);
+                Polar(jump.heading, p, dp, y, dy, out ahead, out bend);
             };
-        }
+            way(length, out Vector3 entering, out Vector3 entryBend);
+            var swim = new IntegratedCurve(start, length, way,
+                EndFrame(Quaternion.LookRotation(entering, Vector3.up), Vector3.Cross(entering, entryBend), start, 0f),
+                s => pitch.Height(from + s));
+            builder.Append(swim, true, pitch.Launch, pitch.Apex, pitch.Airborne);
 
-        float ApexRise(float amplitude)
-        {
-            float sum = 0f;
-            float h = 1f / ApexIntegrationSteps;
-            for (int i = 0; i <= ApexIntegrationSteps; i++)
+            Vector3 origin = builder.End.position;
+            if (!AppendRecovery(jump, builder, jump.Heading(accepted), origin, true, out PathPoint target)) return false;
+            route = builder.Build(pitch.Launch, pitch.Apex, pitch.Airborne, pitch.Reentry, target, origin);
+            return RouteFits(jump, route);
+
+            bool YawFits(Yaw proposed)
             {
-                float u = i * h;
-                PreApexPitch(u, amplitude, out float pitch, out _);
-                float value = Mathf.Sin(pitch);
-                sum += (i == 0 || i == ApexIntegrationSteps) ? value : (i & 1) == 0 ? 2f * value : 4f * value;
+                int count = Math.Max(16, (int)Math.Ceiling(length / Spacing));
+                for (int i = 0; i <= count; i++)
+                {
+                    double s = length * i / count;
+                    pitch.Angles(from + s, out double p, out double dp);
+                    proposed.At(s, out _, out double dy);
+                    double lateral = Math.Cos(p) * dy;
+                    if (dp * dp + lateral * lateral > jump.limit * jump.limit) return false;
+                }
+                return true;
             }
-            return ApexS * h / 3f * sum;
         }
 
-        void PreApexPitch(float u, float amplitude, out float pitch, out float slope)
+        static bool TryEntry(Jump jump, PathPoint start, out IntegratedCurve curve)
         {
-            float one = 1f - u;
-            float bump = 16f * u * u * one * one;
-            float bumpSlope = 32f * u * one * (1f - 2f * u);
-            pitch = initialPitch * (1f - Screw.Ease(u))
-                + initialPitchRate * ApexS * Carry(u)
-                + amplitude * bump;
-            slope = -initialPitch * EaseSlope(u)
-                + initialPitchRate * ApexS * CarrySlope(u)
-                + amplitude * bumpSlope;
-        }
+            curve = null;
+            Vector3 heading = Horizontal(start.Ahead, jump.heading);
+            double pitch = PitchOf(start);
+            double dp = PitchRate(start, heading, pitch), dy = YawRate(start);
+            double depth = jump.settings.reentryDepthBL * jump.body;
+            double targetHeight = jump.water - depth;
+            double descent = start.position.y - targetHeight;
+            double carry = Math.Min(0.4 * jump.body, 0.5 * descent / -Math.Sin(pitch));
+            double Angle(double s) => pitch + (s < carry ? dp * carry * Carry(s / carry) : 0);
+            var initialRise = new Integral(t => Math.Sin(Angle(t)), carry);
+            double Rise(double s) => initialRise.At(Math.Min(carry, s))
+                + Math.Max(0, s - carry) * Math.Sin(pitch);
+            for (int i = 0; i <= 32; i++)
+                if (Angle(carry * i / 32) >= -1e-4) return false;
 
-        static float EaseSlope(float u) => 30f * u * u * (1f - u) * (1f - u);
-        static float Carry(float u) => u * (1f + u * u * (-6f + u * (8f - 3f * u)));
-        static float CarrySlope(float u) => 1f + u * u * (-18f + u * (32f - 15f * u));
-
-        float YawRate(PathPoint point)
-        {
-            float pitch = Mathf.Asin(Mathf.Clamp(point.Ahead.y, -1f, 1f));
-            Vector3 heading = Horizontal(point.Ahead, baseHeading);
-            Vector3 right = Vector3.Cross(Vector3.up, heading);
-            Vector3 bend = Vector3.Cross(point.turn, point.Ahead);
-            return Vector3.Dot(bend, right) / Mathf.Max(0.1f, Mathf.Cos(pitch));
-        }
-
-        static float Sum(List<float> values)
-        {
-            float result = 0f;
-            for (int i = 0; i < values.Count; i++) result += values[i];
-            return result;
-        }
-
-        static List<float> Targets(SwimPath path, float length, params float[] specials)
-        {
-            var targets = new List<float>(Mathf.CeilToInt(length / PlannerSpacing) + specials.Length + 1);
-            var knots = new List<float>(specials.Length + 1);
-            for (int i = 0; i < specials.Length; i++)
-                AddKnot(knots, specials[i], length);
-            AddKnot(knots, length, length);
-            float first = Mathf.Min(path.NextSampleDistance, PlannerSpacing);
-            if (first < KnotMergeDistance) first = PlannerSpacing;
-            for (float s = first; s < length - 1e-6f; s += PlannerSpacing)
+            double length = carry + (descent + Rise(carry)) / -Math.Sin(pitch);
+            if (!SpanLengthFits(length) || length < carry) return false;
+            curve = new IntegratedCurve(start, length, (double s, out Vector3 t, out Vector3 b) =>
             {
-                bool nearKnot = false;
-                for (int i = 0; i < knots.Count; i++)
-                    if (Mathf.Abs(s - knots[i]) < KnotMergeDistance)
+                double u = Math.Min(1.0, s / carry);
+                Polar(heading, Angle(s), dp * CarryRate(u), dy * carry * Carry(u), dy * CarryRate(u), out t, out b);
+            }, EndFrame(Quaternion.LookRotation(start.Ahead, Vector3.up), Vector3.zero, start, 0f),
+                s => s >= length ? targetHeight : start.position.y + Rise(s));
+            return true;
+        }
+
+        static bool AppendRecovery(Jump jump, RouteBuilder builder, Vector3 heading, Vector3 origin,
+            bool keepApex, out PathPoint target)
+        {
+            // Each root search keeps the handle ratio fixed, so a different geometric solution cannot
+            // silently change the endpoint length while the phase is being solved.
+            double start = builder.At;
+            double nominal = jump.settings.recoveryLengthBL * jump.body;
+            target = default;
+            foreach (double handle in Handles)
+            {
+                double guess = nominal, low = double.NaN, high = double.NaN;
+                for (int i = 0; i < 28 && SpanLengthFits(guess); i++)
+                {
+                    target = jump.TrackAt(start + guess, heading, origin);
+                    if (!PointFits(target, jump.limit) || !Connector.TryBuild(builder.End, target, handle, out Connector connector))
+                        break;
+                    double error = connector.Length - guess;
+                    if (Math.Abs(error) < 1e-6)
                     {
-                        nearKnot = true;
+                        if (connector.Fits(jump.limit) && (!keepApex || connector.Below(jump.pitch.ApexHeight)))
+                        {
+                            // The residual is only arc-table/root precision. Use the very distance queried
+                            // above, so endpoint phase and the published path parameter are identical.
+                            connector.SetDistance(guess);
+                            builder.Append(connector, true);
+                            return true;
+                        }
                         break;
                     }
-                if (!nearKnot) targets.Add(s);
-            }
-            targets.AddRange(knots);
-            targets.Sort();
-            for (int i = targets.Count - 1; i > 0; i--)
-                if (Mathf.Abs(targets[i] - targets[i - 1]) < KnotMergeDistance) targets.RemoveAt(i - 1);
-            return targets;
-        }
-
-        static void AddKnot(List<float> knots, float value, float length)
-        {
-            if (value <= 1e-6f || value > length + 1e-5f) return;
-            value = Mathf.Min(length, value);
-            for (int i = 0; i < knots.Count; i++)
-            {
-                if (Mathf.Abs(knots[i] - value) >= KnotMergeDistance) continue;
-                knots[i] = value;
-                return;
-            }
-            knots.Add(value);
-        }
-
-        static Vector3 Horizontal(Vector3 value, Vector3 fallback)
-        {
-            Vector3 horizontal = Vector3.ProjectOnPlane(value, Vector3.up);
-            if (horizontal.sqrMagnitude < 1e-8f)
-                horizontal = Vector3.ProjectOnPlane(fallback, Vector3.up);
-            return horizontal.sqrMagnitude > 1e-8f ? horizontal.normalized : Vector3.forward;
-        }
-
-        static Vector3 SeamTurn(PathPoint before, PathPoint present)
-        {
-            float distance = Vector3.Distance(before.position, present.position);
-            if (distance < 1e-7f) return present.turn;
-            Vector3 axis = Vector3.Cross(before.Ahead, present.Ahead);
-            float angle = Mathf.Atan2(axis.magnitude, Vector3.Dot(before.Ahead, present.Ahead));
-            return axis.sqrMagnitude > 1e-12f ? axis.normalized * (angle / distance) : Vector3.zero;
-        }
-
-        static bool GeneratedGeometryFits(PathPoint present, List<PathPoint> points, float length, float limit)
-        {
-            const float Spacing = 0.002f;
-            int count = Mathf.Max(2, Mathf.CeilToInt(length / Spacing));
-            float step = length / count;
-            PathPoint previous = present;
-            PathPoint current = SampleGenerated(present, points, step);
-            if (SeamTurn(previous, current).magnitude > limit * 1.02f) return false;
-            for (int i = 2; i <= count; i++)
-            {
-                PathPoint next = SampleGenerated(present, points, i * step);
-                if (SeamTurn(current, next).magnitude > limit * 1.02f
-                    || ThreePointCurvature(previous.position, current.position, next.position) > limit * 1.02f)
-                    return false;
-                previous = current;
-                current = next;
-            }
-            return true;
-        }
-
-        static PathPoint SampleGenerated(PathPoint present, List<PathPoint> points, float s)
-        {
-            if (s <= 0f || points.Count == 0) return present;
-            if (s >= points[points.Count - 1].s) return points[points.Count - 1];
-            int lo = 0, hi = points.Count;
-            while (lo < hi)
-            {
-                int middle = (lo + hi) >> 1;
-                if (points[middle].s < s) lo = middle + 1;
-                else hi = middle;
-            }
-            PathPoint a = lo == 0 ? present : points[lo - 1];
-            PathPoint b = points[lo];
-            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
-        }
-
-        static float ThreePointCurvature(Vector3 a, Vector3 b, Vector3 c)
-        {
-            float ab = Vector3.Distance(a, b), bc = Vector3.Distance(b, c), ac = Vector3.Distance(a, c);
-            float denominator = ab * bc * ac;
-            return denominator > 1e-12f
-                ? 2f * Vector3.Cross(b - a, c - a).magnitude / denominator
-                : 0f;
-        }
-
-        void RequireBegun(SwimPath path)
-        {
-            if (!begun) throw new InvalidOperationException("Begin must succeed before replanning a dolphin jump.");
-            if (path == null) throw new ArgumentNullException(nameof(path));
-        }
-
-        struct StageInterval
-        {
-            public float from;
-            public float to;
-            public float launchEnd;
-            public float airborneEnd;
-            public float reentryEnd;
-            public DolphinJumpStage floor;
-        }
-
-        sealed class ConnectorCurve
-        {
-            readonly Vector3[] control;
-            readonly float[] arc;
-
-            ConnectorCurve(Vector3[] control)
-            {
-                this.control = control;
-                arc = new float[ConnectorArcSteps + 1];
-                Vector3 previous = Evaluate(0f);
-                for (int i = 1; i <= ConnectorArcSteps; i++)
-                {
-                    Vector3 position = Evaluate(i / (float)ConnectorArcSteps);
-                    arc[i] = arc[i - 1] + Vector3.Distance(previous, position);
-                    previous = position;
+                    if (error > 0.0) low = guess;
+                    else high = guess;
+                    guess = !double.IsNaN(low) && !double.IsNaN(high)
+                        ? (low + high) * 0.5 : connector.Length;
                 }
             }
+            return false;
+        }
 
-            public float Length => arc[arc.Length - 1];
+        static bool SameTrackTarget(PathPoint a, PathPoint b) =>
+            a.position.Equals(b.position) && a.frame.Equals(b.frame) && a.turn.Equals(b.turn)
+            && a.turnChange.Equals(b.turnChange) && a.weight == b.weight && a.roll == b.roll;
 
-            public static bool TryCreate(PathPoint from, PathPoint to, float curvatureLimit, float minimumLength,
-                out ConnectorCurve result)
+        static readonly double[] Handles = { 0.24, 0.30, 0.18, 0.36, 0.42, 0.50, 0.58 };
+
+        static bool TryConnector(PathPoint from, PathPoint to, float limit, double minimum, out Connector result,
+            float? ceiling = null, bool ceilingAtStart = false, bool ceilingAtEnd = false)
+        {
+            foreach (double handle in Handles)
+                if (Connector.TryBuild(from, to, handle, out result) && result.Length >= minimum && result.Fits(limit)
+                    && (!ceiling.HasValue || result.Below(ceiling.Value, ceilingAtStart, ceilingAtEnd)))
+                    return true;
+            result = null;
+            return false;
+        }
+
+        static bool RouteFits(Jump jump, Route route)
+        {
+            if (!(route.launch < route.airborne && route.airborne < route.reentry && route.reentry < route.end)
+                || (!route.apexAbandoned && !(route.launch < route.apex && route.apex < route.airborne)))
+                return false;
+            if (route.airborne > (float)route.from)
             {
-                float chord = Vector3.Distance(from.position, to.position);
-                if (chord < 1e-4f)
+                PathPoint entry = route.At(route.airborne);
+                if (Mathf.Abs(entry.position.y - jump.water) > 1e-5f || entry.Ahead.y >= -1e-3f) return false;
+            }
+            if (route.reentry > (float)route.from && Mathf.Abs(route.At(route.reentry).position.y - jump.DepthY) > 1e-5f)
+                return false;
+
+            PathPoint a = route.start;
+            PathPoint before = a;
+            if (!PointFits(a, jump.limit)) return false;
+            foreach (PathPoint b in route.points)
+            {
+                if (!(b.s > a.s) || !PointFits(b, jump.limit)) return false;
+                int count = Math.Max(4, Mathf.CeilToInt((b.s - a.s) / 0.001f));
+                PathPoint previous = a;
+                for (int i = 1; i <= count; i++)
                 {
-                    result = null;
-                    return false;
-                }
-                ConnectorCurve best = null;
-                float bestCurvature = float.PositiveInfinity;
-                for (int i = 0; i < 12; i++)
-                {
-                    float handle = chord * (0.16f + 0.05f * i);
-                    ConnectorCurve candidate = new ConnectorCurve(Controls(from, to, handle));
-                    float curvature = candidate.MaxCurvature();
-                    if (candidate.Monotonic(to.position - from.position)
-                        && candidate.Length + 1e-5f >= minimumLength
-                        && curvature <= curvatureLimit * 0.98f
-                        && curvature < bestCurvature)
+                    float s = i == count ? b.s : Mathf.Lerp(a.s, b.s, i / (float)count);
+                    if (s <= previous.s) continue; // Rounding within a retained microscopic prefix.
+                    PathPoint point = PathPoint.Between(a, b, s);
+                    if (!PointFits(point, jump.limit)) return false;
+                    double at = route.from + s;
+                    float y = point.position.y;
+                    if ((!route.apexAbandoned && y > jump.pitch.ApexHeight)
+                        || (at > route.launch + 1e-6 && at < route.airborne - 1e-6 && y < jump.water - 1e-5f)
+                        || (at > route.airborne + 1e-6 && at < route.reentry - 1e-6
+                            && (y > jump.water + 1e-5f || point.Ahead.y >= 0f)))
+                        return false;
+                    float ds = point.s - previous.s;
+                    if (ds >= 1e-4f)
                     {
-                        best = candidate;
-                        bestCurvature = curvature;
+                        Vector3 chord = (point.position - previous.position) / ds;
+                        float precision = 3e-7f * Mathf.Max(1f, point.position.magnitude) / ds;
+                        float frameDelta = Vector3.Cross(previous.Ahead, point.Ahead).magnitude;
+                        if (Vector3.Distance(chord, 0.5f * (previous.Ahead + point.Ahead)) > 0.01f + precision
+                            || frameDelta > jump.limit * ds * 1.015f + 2e-6f)
+                            return false;
+                        // In addition to the exact differential curvature, measure the published positions
+                        // across knots. Account for world-space float roundoff when differencing twice.
+                        float priorDs = previous.s - before.s;
+                        if (priorDs >= 5e-4f && ds >= 5e-4f)
+                        {
+                            Vector3 incoming = (previous.position - before.position) / priorDs;
+                            float step = 0.5f * (priorDs + ds);
+                            float uncertainty = precision * (1 + ds / priorDs);
+                            if (Vector3.Distance(chord, incoming) > jump.limit * step * 1.02f + uncertainty)
+                                return false;
+                        }
                     }
+                    before = previous;
+                    previous = point;
                 }
-                result = best;
-                return result != null;
+                a = b;
+            }
+            return route.points.Count > 0;
+        }
+
+        void RequirePath(SwimPath path)
+        {
+            if (jump == null || path != jump.path)
+                throw new InvalidOperationException("Begin must succeed for this path before replanning the jump.");
+        }
+
+        sealed class Jump
+        {
+            public readonly SwimPath path;
+            public readonly DolphinJumpSettings settings;
+            public readonly float body, water, limit;
+            public readonly double beganAt;
+            public readonly Vector3 heading;
+            public readonly PitchProfile pitch;
+            public readonly Func<float, Vector3, Vector3, PathPoint> track;
+
+            public Jump(SwimPath path, DolphinJumpSettings settings, float body, float water,
+                Vector3 heading, PitchProfile pitch, Func<float, Vector3, Vector3, PathPoint> track)
+            {
+                this.path = path;
+                this.settings = settings;
+                this.body = body;
+                this.water = water;
+                this.heading = heading;
+                this.pitch = pitch;
+                this.track = track;
+                beganAt = path.ExactTravelled;
+                limit = 1f / (settings.minRadiusBL * body);
             }
 
-            public void AtDistance(float distance, out Vector3 position, out Vector3 tangent, out Vector3 bend)
+            public double Distance(SwimPath path) => path.ExactTravelled - beganAt;
+            public float DepthY => water - settings.reentryDepthBL * body;
+            public Vector3 Heading(float angle) => Quaternion.AngleAxis(angle, Vector3.up) * heading;
+            public PathPoint TrackAt(double relative, Vector3 direction, Vector3 origin) =>
+                track((float)(beganAt + (float)relative), direction, origin);
+        }
+
+        internal sealed class Route
+        {
+            public PathPoint start, target;
+            public double from;
+            public float launch, apex, airborne, reentry, end, connectorEnd, blendEnd;
+            public bool collision, apexAbandoned;
+            public Vector3 recoveryOrigin;
+            public List<PathPoint> points;
+            public PathPoint At(double distance) => SamplePoints(start, points, (float)(distance - from));
+        }
+
+        sealed class RouteBuilder
+        {
+            public readonly double From;
+            public readonly List<PathPoint> Points = new List<PathPoint>();
+            readonly PathPoint start;
+            double at;
+            public double At => at;
+            public PathPoint End => Points.Count == 0 ? start : Points[Points.Count - 1];
+
+            public RouteBuilder(PathPoint start, double from)
             {
-                if (distance <= 0f)
-                {
-                    Way(0f, out position, out tangent, out bend);
-                    return;
-                }
-                if (distance >= Length)
-                {
-                    Way(1f, out position, out tangent, out bend);
-                    return;
-                }
-                int lo = 0, hi = arc.Length - 1;
-                while (lo + 1 < hi)
-                {
-                    int middle = (lo + hi) >> 1;
-                    if (arc[middle] < distance) lo = middle;
-                    else hi = middle;
-                }
-                float share = (distance - arc[lo]) / Mathf.Max(1e-9f, arc[hi] - arc[lo]);
-                Way((lo + share) / ConnectorArcSteps, out position, out tangent, out bend);
+                this.start = start;
+                From = at = from;
             }
 
-            static Vector3[] Controls(PathPoint from, PathPoint to, float handle)
+            public PathPoint AtDistance(double s) => SamplePoints(start, Points, (float)(s - From));
+
+            public void Copy(PathPoint point)
             {
-                Vector3 startTangent = from.Ahead.normalized;
-                Vector3 endTangent = to.Ahead.normalized;
-                Vector3 startBend = Vector3.Cross(from.turn, startTangent);
-                Vector3 endBend = Vector3.Cross(to.turn, endTangent);
-                float speed = 5f * handle;
-                float curvatureControl = speed * speed / 20f;
-                var c = new Vector3[6];
-                c[0] = from.position;
-                c[1] = c[0] + handle * startTangent;
-                c[2] = 2f * c[1] - c[0] + curvatureControl * startBend;
-                c[5] = to.position;
-                c[4] = c[5] - handle * endTangent;
-                c[3] = 2f * c[4] - c[5] + curvatureControl * endBend;
-                return c;
+                Points.Add(point);
+                at = From + point.s;
             }
 
-            bool Monotonic(Vector3 displacement)
+            public void CopySuffix(Route old, double from, double to)
             {
-                Vector3 along = displacement.normalized;
-                for (int i = 0; i <= 64; i++)
-                    if (Vector3.Dot(First(i / 64f), along) < -1e-5f) return false;
+                double offset = at - from;
+                foreach (PathPoint original in old.points)
+                {
+                    double distance = old.from + original.s;
+                    if (distance <= from) continue;
+                    if (distance >= to) break;
+                    PathPoint point = original;
+                    point.s = (float)(distance + offset - From);
+                    if (point.s > End.s) Points.Add(point);
+                }
+                PathPoint end = old.At(to);
+                end.s = (float)(to + offset - From);
+                end.jumpKnot = true;
+                if (end.s > End.s) Points.Add(end);
+                at = to + offset;
+            }
+
+            public void Append(Curve curve, bool endKnot, params double[] knots)
+            {
+                double from = at, length = curve.Length;
+                int i = 0;
+                for (double s = Spacing; s < length - 1e-4; s += Spacing)
+                {
+                    while (i < knots.Length && knots[i] - from <= s + 1e-4)
+                    {
+                        double knot = knots[i++] - from;
+                        if (knot > 0 && knot < length) Add(knot, true);
+                    }
+                    if (s - (at - from) > 1e-4) Add(s, false);
+                }
+                for (; i < knots.Length; i++)
+                    if (knots[i] > from && knots[i] < from + length)
+                        Add(knots[i] - from, true);
+                Add(length, endKnot);
+
+                void Add(double s, bool exact)
+                {
+                    PathPoint point = curve.Sample(s);
+                    point.s = (float)(from + s - From);
+                    point.jumpKnot = exact;
+                    if (point.s > End.s) Points.Add(point);
+                    at = from + s;
+                }
+            }
+
+            public void InsertKnot(float distance)
+            {
+                float s = (float)(distance - From);
+                if (s <= 0f || Points.Count == 0) return;
+                int index = Points.FindIndex(p => p.s >= s);
+                if (index < 0) index = Points.Count - 1;
+                PathPoint knot = SamplePoints(start, Points, s);
+                knot.jumpKnot = true;
+                if (Points[index].s == knot.s) Points[index] = knot;
+                else Points.Insert(index, knot);
+            }
+
+            public bool TryDescendingCrossing(float height, float from, out float crossing)
+            {
+                crossing = 0;
+                double before = Math.Max(from, From);
+                float beforeY = AtDistance(before).position.y;
+                foreach (PathPoint point in Points)
+                {
+                    double after = From + point.s;
+                    if (after <= before) continue;
+                    if (beforeY > height && point.position.y <= height)
+                    {
+                        double lo = before, hi = after;
+                        for (int i = 0; i < 32; i++)
+                        {
+                            double mid = (lo + hi) * 0.5;
+                            if (AtDistance(mid).position.y > height) lo = mid;
+                            else hi = mid;
+                        }
+                        crossing = (float)(0.5 * (lo + hi));
+                        return AtDistance(crossing).Ahead.y < -1e-3f;
+                    }
+                    before = after;
+                    beforeY = point.position.y;
+                }
+                return false;
+            }
+
+            public Route Build(float launch, float apex, float airborne, float reentry, PathPoint target, Vector3 origin,
+                bool collision = false, bool abandoned = false, float connectorEnd = 0f, float blendEnd = 0f)
+            {
+                return new Route { start = start, from = From, points = Points, launch = launch, apex = apex,
+                    airborne = airborne, reentry = reentry, end = (float)at, target = target, recoveryOrigin = origin,
+                    collision = collision, apexAbandoned = abandoned, connectorEnd = connectorEnd, blendEnd = blendEnd };
+            }
+        }
+
+        // Stage stations are solved in arc metres. Height depends only on pitch, never on yaw or resampling.
+        sealed class PitchProfile
+        {
+            public readonly float ApexHeight, Launch, Apex, Airborne, Reentry;
+            readonly double startPitch, pitchRate, riseShape, fallShape, entry, water, fromY;
+            readonly double fallLength;
+            readonly Integral ascent, descent;
+
+            PitchProfile(PathPoint start, Vector3 heading, float water, DolphinJumpSettings settings, float body,
+                float apex, float airborne, double lift, double dive)
+            {
+                Apex = apex;
+                Airborne = airborne;
+                fallLength = (double)airborne - apex;
+                entry = settings.reentryAngleDeg * Rad;
+                Reentry = (float)(airborne + settings.reentryDepthBL * body / Math.Sin(entry));
+                ApexHeight = (float)((double)start.position.y + settings.apexHeightBL * body);
+                this.water = water;
+                fromY = start.position.y;
+                startPitch = PitchOf(start);
+                pitchRate = PitchRate(start, heading, startPitch);
+                riseShape = lift;
+                fallShape = dive;
+                ascent = new Integral(u => apex * Math.Sin(UpPitch(u)), 1.0);
+                descent = new Integral(u => -fallLength * Math.Sin(DownPitch(u)), 1.0);
+                Launch = settings.launchLengthBL * body;
+                if (Height(Launch) < water)
+                {
+                    double low = Launch, high = apex;
+                    for (int i = 0; i < 34; i++)
+                    {
+                        double mid = 0.5 * (low + high);
+                        if (Height(mid) < water) low = mid;
+                        else high = mid;
+                    }
+                    Launch = (float)high;
+                }
+            }
+
+            public static bool TryCreate(PathPoint start, Vector3 heading, float water, DolphinJumpSettings settings,
+                float body, float limit, out PitchProfile result)
+            {
+                result = null;
+                float apex = (settings.launchLengthBL + 0.5f * settings.airborneLengthBL) * body;
+                float y = (float)((double)start.position.y + settings.apexHeightBL * body);
+                double rise = (double)y - start.position.y, fall = (double)y - water;
+                double entry = settings.reentryAngleDeg * Rad;
+                double startPitch = PitchOf(start), rate = PitchRate(start, heading, startPitch);
+                if (!SpanLengthFits(apex) || !(rise > 0 && fall > 0) || Math.Abs(startPitch) >= PitchLimit
+                    || !(Math.Abs(rate) <= limit) || !Finite(limit))
+                    return false;
+                double Baseline(double u) => startPitch * (1.0 - Ease(u)) + rate * apex * Carry(u);
+                if (!TryAmplitude(Baseline, apex, rise, out double lift) || !SingleCrest(startPitch, rate * apex, lift))
+                    return false;
+
+                double FallBaseline(double u) => entry * Ease(u);
+                double baseFall = Integrate(u => Math.Sin(FallBaseline(u)), 0, 1, 64);
+                double natural = fall / baseFall;
+                double length = Math.Min(natural, settings.airborneLengthBL * 0.5 * body);
+                for (int attempt = 0; attempt < 12 && SpanLengthFits(length); attempt++)
+                {
+                    // Float-valued public station, double integrals on exactly that published station.
+                    float crossing = (float)(apex + length);
+                    double span = (double)crossing - apex;
+                    if (TryAmplitude(FallBaseline, span, fall, out double dive))
+                    {
+                        var profile = new PitchProfile(start, heading, water, settings, body, apex, crossing, lift, dive);
+                        if (profile.Launch < apex && SpanLengthFits(profile.Reentry)
+                            && profile.Fits(limit))
+                        {
+                            result = profile;
+                            return true;
+                        }
+                    }
+                    if (length == natural) break;
+                    length = Math.Min(natural, length * 1.35);
+                }
+                return false;
+            }
+
+            static bool TryAmplitude(Func<double, double> baseline, double length, double height, out double shape)
+            {
+                shape = 0;
+                if (!SpanLengthFits(length)) return false;
+                double high = double.PositiveInfinity;
+                for (int i = 0; i <= 256; i++)
+                {
+                    double u = i / 256.0, p = baseline(u);
+                    if (Math.Abs(p) >= PitchLimit) return false;
+                    if (i != 0 && i != 256) high = Math.Min(high, (PitchLimit - p) / Bump(u));
+                }
+                double Rise(double amplitude) => length * Integrate(u => Math.Sin(baseline(u) + amplitude * Bump(u)), 0, 1, 64);
+                double minimum = Rise(0.0);
+                if (height < minimum - 2e-7 || height > Rise(high)) return false;
+                double low = 0;
+                for (int i = 0; i < 34; i++)
+                {
+                    double mid = 0.5 * (low + high);
+                    if (Rise(mid) < height) low = mid;
+                    else high = mid;
+                }
+                shape = 0.5 * (low + high);
                 return true;
             }
 
-            float MaxCurvature()
+            // UpPitch = (1-u)^2 q(u). Check q on all of its monotonic intervals, not just
+            // the integrated height. A diving seam may turn upward once; a rising seam may not turn down.
+            static bool SingleCrest(double p, double v, double lift)
             {
-                float result = 0f;
-                for (int i = 0; i <= 128; i++)
+                double b = 2 * p + v, c = 3 * p + 2 * v + 16 * lift, d = -6 * p - 3 * v;
+                double Q(double u) => p + u * (b + u * (c + u * d));
+                var cuts = new List<double>(4) { 0, 1 };
+                double discriminant = 4 * c * c - 12 * b * d;
+                if (Math.Abs(d) < 1e-12)
                 {
-                    float t = i / 128f;
-                    Vector3 first = First(t);
-                    float speed = first.magnitude;
-                    if (speed < 1e-6f) return float.PositiveInfinity;
-                    result = Mathf.Max(result, Vector3.Cross(first, Second(t)).magnitude / (speed * speed * speed));
+                    if (Math.Abs(c) > 1e-12) cuts.Add(-b / (2 * c));
                 }
+                else if (discriminant >= 0)
+                {
+                    double root = Math.Sqrt(discriminant);
+                    cuts.Add((-2 * c - root) / (6 * d));
+                    cuts.Add((-2 * c + root) / (6 * d));
+                }
+                cuts.Sort();
+                bool rising = false;
+                foreach (double u in cuts)
+                {
+                    if (u < 0 || u > 1) continue;
+                    double q = Q(u);
+                    if (q > 1e-10) rising = true;
+                    else if (q < -1e-10 && rising) return false;
+                }
+                return rising;
+            }
+
+            double UpPitch(double u) => startPitch * (1 - Ease(u)) + pitchRate * Apex * Carry(u) + riseShape * Bump(u);
+            double DownPitch(double u) => entry * Ease(u) + fallShape * Bump(u);
+
+            public void Angles(double s, out double pitch, out double rate)
+            {
+                if (s <= Apex)
+                {
+                    double u = Math.Max(0, s / Apex);
+                    pitch = UpPitch(u);
+                    rate = (-startPitch * EaseRate(u) + pitchRate * Apex * CarryRate(u) + riseShape * BumpRate(u)) / Apex;
+                }
+                else if (s < Airborne)
+                {
+                    double u = (s - Apex) / fallLength;
+                    pitch = -DownPitch(u);
+                    rate = -(entry * EaseRate(u) + fallShape * BumpRate(u)) / fallLength;
+                }
+                else
+                {
+                    pitch = -entry;
+                    rate = 0;
+                }
+            }
+
+            public double Height(double s)
+            {
+                if (s <= 0) return fromY;
+                if (s < Apex) return ApexHeight + ascent.At(s / Apex) - ascent.Total;
+                if (s == Apex) return ApexHeight;
+                if (s < Airborne) return ApexHeight + descent.At((s - Apex) / fallLength);
+                return water - (s - Airborne) * Math.Sin(entry);
+            }
+
+            bool Fits(float limit)
+            {
+                for (int i = 0; i <= 256; i++)
+                {
+                    Angles(Apex * (i / 256.0), out double a, out double da);
+                    Angles(Apex + fallLength * (i / 256.0), out double b, out double db);
+                    if (Math.Abs(a) > PitchLimit || Math.Abs(b) > PitchLimit
+                        || Math.Max(Math.Abs(da), Math.Abs(db)) > limit)
+                        return false;
+                }
+                return true;
+            }
+        }
+
+        readonly struct Yaw
+        {
+            readonly double start, rate, stop, stopped, delta, length;
+
+            Yaw(double start, double rate, double stop, double target, double length)
+            {
+                this.start = start;
+                this.rate = rate;
+                this.stop = stop;
+                this.length = length;
+                stopped = start + 0.5 * rate * stop;
+                delta = target - stopped;
+            }
+
+            public static bool TryCreate(PathPoint from, Jump jump, float target, double available, out Yaw yaw)
+            {
+                yaw = default;
+                double limit = jump.settings.steerAngleDeg * Rad;
+                double start = Vector3.SignedAngle(jump.heading, Horizontal(from.Ahead, jump.heading), Vector3.up) * Rad;
+                double rate = YawRate(from);
+                if (Math.Abs(start) > limit + 2e-6) return false;
+                double headroom = Math.Max(0.0, limit - (rate >= 0 ? start : -start));
+                double stop = Math.Abs(rate) < 1e-7 ? 0.0 : Math.Min(jump.body * 0.6, 2 * headroom / Math.Abs(rate));
+                if (stop == 0.0 && Math.Abs(rate) >= 1e-7) return false;
+                double change = target * Rad - (start + 0.5 * rate * stop);
+                double length = Math.Abs(change) < 1e-7 ? 0.0 : Math.Max(0.5 * jump.body, 3.75 * Math.Abs(change) / jump.limit);
+                if (stop + length > available) return false;
+                yaw = new Yaw(start, rate, stop, target * Rad, length);
+                return true;
+            }
+
+            public void At(double s, out double yaw, out double slope)
+            {
+                // Consume the available angular headroom by integrating an eased-to-zero rate.
+                // Neither yaw nor its derivative is clipped at the envelope.
+                if (s < stop)
+                {
+                    double u = s / stop;
+                    yaw = start + rate * stop * u * (1 - u * u * u * (2.5 - u * (3 - u)));
+                    slope = rate * (1 - Ease(u));
+                }
+                else
+                {
+                    double u = length == 0 ? 1 : Math.Min(1, (s - stop) / length);
+                    yaw = stopped + Ease(u) * delta;
+                    slope = length == 0 ? 0 : EaseRate(u) * delta / length;
+                }
+            }
+
+            public bool TryLengthen(double available, out Yaw result)
+            {
+                double eased = Math.Min(length * 1.4, available - stop);
+                result = new Yaw(start, rate, stop, stopped + delta, eased);
+                return eased > length + 1e-6;
+            }
+        }
+
+        delegate void Direction(double s, out Vector3 ahead, out Vector3 bend);
+
+        abstract class Curve : ISwimPathCurve
+        {
+            readonly PathPoint start, endFrame;
+            readonly double rollFrom, rollDelta, rateFrom, rateTo;
+            public double Length { get; protected set; }
+
+            protected Curve(PathPoint start, PathPoint endFrame, double length)
+            {
+                this.start = start;
+                this.endFrame = endFrame;
+                Length = length;
+                rollFrom = WorldRoll(start);
+                rollDelta = Mathf.DeltaAngle((float)(rollFrom / Rad), (float)(WorldRoll(endFrame) / Rad)) * Rad;
+                rateFrom = RollRate(start);
+                rateTo = RollRate(endFrame);
+            }
+
+            protected abstract Vector3 Geometry(double s, out Vector3 ahead, out Vector3 bend, bool withPosition = true);
+
+            public PathPoint Sample(double s)
+            {
+                s = Math.Max(0, Math.Min(Length, s));
+                Vector3 position = Geometry(s, out Vector3 ahead, out Vector3 bend);
+                double u = s / Length;
+                PathPoint point = start;
+                if (s > 0 && s < Length)
+                {
+                    double roll = rollFrom + rollDelta * Ease(u) + Length * (rateFrom * Carry(u) - rateTo * Carry(1 - u));
+                    double rollRate = rollDelta * EaseRate(u) / Length + rateFrom * CarryRate(u) + rateTo * CarryRate(1 - u);
+                    point.frame = Quaternion.LookRotation(ahead, Vector3.up) * Quaternion.AngleAxis((float)(roll / Rad), Vector3.forward);
+                    point.turn = Turn(ahead, bend, rollRate);
+                    // Centered frame-turn derivative for downstream consumers, using the same curve.
+                    double h = Math.Min(0.0005, 0.25 * Length);
+                    double a = Math.Max(0, s - h), b = Math.Min(Length, s + h);
+                    point.turnChange = (TurnAt(b) - TurnAt(a)) / (float)(b - a);
+                    point.weight = Mathf.Lerp(start.weight, endFrame.weight, (float)Ease(u));
+                    point.roll = Mathf.LerpAngle(start.roll, endFrame.roll, (float)Ease(u));
+                }
+                else if (s >= Length)
+                    point = endFrame;
+                point.position = position;
+                point.curve = this;
+                point.curveS = s;
+                return point;
+            }
+
+            Vector3 TurnAt(double s)
+            {
+                Geometry(s, out Vector3 ahead, out Vector3 bend, false);
+                double u = s / Length;
+                double rate = rollDelta * EaseRate(u) / Length + rateFrom * CarryRate(u) + rateTo * CarryRate(1 - u);
+                return Turn(ahead, bend, rate);
+            }
+
+            static Vector3 Turn(Vector3 ahead, Vector3 bend, double rollRate)
+            {
+                double twist = rollRate + YawRate(ahead, bend) * ahead.y;
+                return Vector3.Cross(ahead, bend) + (float)twist * ahead;
+            }
+
+            static double WorldRoll(PathPoint point) => Vector3.SignedAngle(
+                Vector3.ProjectOnPlane(Vector3.up, point.Ahead), point.frame * Vector3.up, point.Ahead) * Rad;
+            static double RollRate(PathPoint point) => point.Twist - YawRate(point) * point.Ahead.y;
+        }
+
+        sealed class IntegratedCurve : Curve
+        {
+            readonly DVector[] stations;
+            readonly double step;
+            readonly Direction way;
+            readonly Func<double, double> height;
+
+            public IntegratedCurve(PathPoint start, double length, Direction way, PathPoint endFrame,
+                Func<double, double> height = null) : base(start, endFrame, length)
+            {
+                this.way = way;
+                this.height = height;
+                int count = (int)Math.Ceiling(length / 0.01);
+                step = length / count;
+                stations = new DVector[count + 1];
+                stations[0] = new DVector(start.position);
+                for (int i = 0; i < count; i++)
+                    stations[i + 1] = stations[i] + Displacement(i * step, (i + 1) * step);
+            }
+
+            protected override Vector3 Geometry(double s, out Vector3 ahead, out Vector3 bend, bool withPosition)
+            {
+                way(s, out ahead, out bend);
+                if (!withPosition) return default;
+                int i = Math.Min(stations.Length - 1, (int)(s / step));
+                DVector position = stations[i] + Displacement(i * step, s);
+                return height == null ? position.Float : new Vector3((float)position.x, (float)height(s), (float)position.z);
+            }
+
+            DVector Displacement(double a, double b)
+            {
+                if (b == a) return default;
+                double m = (a + b) * 0.5;
+                double h = (b - a) * 0.5, offset = h * 0.7745966692414834;
+                way(m - offset, out Vector3 atA, out _);
+                way(m, out Vector3 atM, out _);
+                way(m + offset, out Vector3 atB, out _);
+                return h / 9 * (5 * (new DVector(atA) + new DVector(atB)) + 8 * new DVector(atM));
+            }
+        }
+
+        sealed class Connector : Curve
+        {
+            readonly DVector[] controls, first, second;
+            readonly Integral arc;
+            readonly Vector3 origin, endPosition;
+
+            Connector(PathPoint from, PathPoint to, DVector[] points) : base(from, to, 0)
+            {
+                origin = from.position;
+                endPosition = to.position;
+                controls = points;
+                first = Differences(points);
+                second = Differences(first);
+                arc = new Integral(t => Evaluate(first, t).Length, 1.0);
+                Length = arc.Total;
+            }
+
+            public static bool TryBuild(PathPoint from, PathPoint to, double handleRatio, out Connector curve)
+            {
+                DVector displacement = new DVector(to.position) - new DVector(from.position);
+                double chord = displacement.Length;
+                curve = null;
+                if (!SpanLengthFits(chord)) return false;
+                double h = handleRatio * chord, bendScale = 1.25 * h * h;
+                DVector a = h * new DVector(from.Ahead), b = displacement - h * new DVector(to.Ahead);
+                curve = new Connector(from, to, new[] { default, a,
+                    2 * a + bendScale * new DVector(Vector3.Cross(from.turn, from.Ahead)),
+                    2 * b - displacement + bendScale * new DVector(Vector3.Cross(to.turn, to.Ahead)),
+                    b, displacement });
+                return SpanLengthFits(curve.Length);
+            }
+
+            public void SetDistance(double length) => Length = length;
+
+            public bool Fits(float limit)
+            {
+                DVector along = controls[5];
+                for (int i = 0; i <= 256; i++)
+                {
+                    double t = i / 256.0;
+                    DVector d = Evaluate(first, t), dd = Evaluate(second, t);
+                    double speed = d.Length;
+                    if (!(speed > 1e-6) || d.Dot(along) <= 0 || Math.Abs(d.y) >= speed * Math.Sin(PitchLimit)
+                        || d.Cross(dd).Length > limit * speed * speed * speed)
+                        return false;
+                }
+                return true;
+            }
+
+            public bool Below(float height, bool allowStart = false, bool allowEnd = false)
+            {
+                // The Bernstein hull bounds the whole recovery, not just its published samples.
+                double cap = (double)height - origin.y;
+                bool entireHull = true;
+                foreach (DVector control in controls) entireHull &= control.y < cap;
+                if (entireHull) return true;
+                var vertical = Array.ConvertAll(controls, point => point.y);
+                return Subdivide(vertical, 0, allowStart, allowEnd);
+
+                bool Subdivide(double[] p, int depth, bool start, bool end)
+                {
+                    if (p[0] > cap || p[5] > cap || (!start && p[0] == cap) || (!end && p[5] == cap)) return false;
+                    if (Array.TrueForAll(p, y => y <= cap) && Array.Exists(p, y => y < cap)) return true;
+                    if (depth == 12) return false;
+                    var left = new double[6];
+                    var right = new double[6];
+                    left[0] = p[0];
+                    right[5] = p[5];
+                    for (int row = 1; row <= 5; row++)
+                    {
+                        for (int i = 0; i <= 5 - row; i++) p[i] = 0.5 * (p[i] + p[i + 1]);
+                        left[row] = p[0];
+                        right[5 - row] = p[5 - row];
+                    }
+                    return Subdivide(left, depth + 1, start, false) && Subdivide(right, depth + 1, false, end);
+                }
+            }
+
+            protected override Vector3 Geometry(double s, out Vector3 ahead, out Vector3 bend, bool withPosition)
+            {
+                double t = arc.Parameter(s / Length * arc.Total);
+                DVector d = Evaluate(first, t), dd = Evaluate(second, t);
+                double speed = d.Length;
+                DVector tangent = 1.0 / speed * d;
+                ahead = tangent.Float;
+                bend = (1.0 / (speed * speed) * (dd - dd.Dot(tangent) * tangent)).Float;
+                if (!withPosition) return default;
+                if (t <= 0) return origin;
+                if (t >= 1) return endPosition;
+                return (new DVector(origin) + Evaluate(controls, t)).Float;
+            }
+
+            static DVector[] Differences(DVector[] values)
+            {
+                var result = new DVector[values.Length - 1];
+                for (int i = 0; i < result.Length; i++) result[i] = result.Length * (values[i + 1] - values[i]);
                 return result;
             }
 
-            void Way(float t, out Vector3 position, out Vector3 tangent, out Vector3 bend)
+            static DVector Evaluate(DVector[] values, double t)
             {
-                position = Evaluate(t);
-                Vector3 first = First(t);
-                float speed = Mathf.Max(1e-7f, first.magnitude);
-                tangent = first / speed;
-                Vector3 acceleration = Second(t);
-                bend = (acceleration - tangent * Vector3.Dot(tangent, acceleration)) / (speed * speed);
+                // Bernstein form for the quintic and its two derivatives (no per-sample allocations).
+                double u = 1 - t, u2 = u * u, t2 = t * t;
+                if (values.Length == 4)
+                    return u2 * u * values[0] + 3 * u2 * t * values[1] + 3 * u * t2 * values[2] + t2 * t * values[3];
+                if (values.Length == 5)
+                    return u2 * u2 * values[0] + 4 * u2 * u * t * values[1] + 6 * u2 * t2 * values[2]
+                        + 4 * u * t2 * t * values[3] + t2 * t2 * values[4];
+                return u2 * u2 * u * values[0] + 5 * u2 * u2 * t * values[1] + 10 * u2 * u * t2 * values[2]
+                    + 10 * u2 * t2 * t * values[3] + 5 * u * t2 * t2 * values[4] + t2 * t2 * t * values[5];
+            }
+        }
+
+        sealed class Integral
+        {
+            const int Steps = 64;
+            readonly Func<double, double> derivative;
+            readonly double[] values = new double[Steps + 1];
+            readonly double length, h;
+            public double Total => values[Steps];
+
+            public Integral(Func<double, double> derivative, double length)
+            {
+                this.derivative = derivative;
+                this.length = length;
+                h = length / Steps;
+                for (int i = 0; i < Steps; i++)
+                    values[i + 1] = values[i] + Integrate(derivative, i * h, (i + 1) * h);
             }
 
-            Vector3 Evaluate(float t)
+            public double At(double x)
             {
-                float u = 1f - t;
-                return u * u * u * u * u * control[0]
-                    + 5f * u * u * u * u * t * control[1]
-                    + 10f * u * u * u * t * t * control[2]
-                    + 10f * u * u * t * t * t * control[3]
-                    + 5f * u * t * t * t * t * control[4]
-                    + t * t * t * t * t * control[5];
+                if (x >= length) return Total;
+                if (x <= 0) return 0;
+                int i = Math.Min(Steps - 1, (int)(x / h));
+                return values[i] + Integrate(derivative, i * h, x);
             }
 
-            Vector3 First(float t)
+            // Used only for the strictly increasing arc table.
+            public double Parameter(double distance)
             {
-                float u = 1f - t;
-                return 5f * (u * u * u * u * (control[1] - control[0])
-                    + 4f * u * u * u * t * (control[2] - control[1])
-                    + 6f * u * u * t * t * (control[3] - control[2])
-                    + 4f * u * t * t * t * (control[4] - control[3])
-                    + t * t * t * t * (control[5] - control[4]));
+                if (distance <= 0) return 0;
+                if (distance >= Total) return length;
+                int index = Array.BinarySearch(values, distance);
+                if (index >= 0) return index * h;
+                int i = ~index - 1;
+                double lo = i * h, hi = lo + h;
+                double x = lo + h * (distance - values[i]) / (values[i + 1] - values[i]);
+                for (int k = 0; k < 4; k++)
+                {
+                    double residual = At(x) - distance;
+                    if (Math.Abs(residual) < 1e-10) break;
+                    if (residual < 0) lo = x;
+                    else hi = x;
+                    double next = x - residual / derivative(x);
+                    x = next > lo && next < hi ? next : 0.5 * (lo + hi);
+                }
+                return x;
             }
+        }
 
-            Vector3 Second(float t)
+        readonly struct DVector
+        {
+            public readonly double x, y, z;
+            public DVector(Vector3 v) : this(v.x, v.y, v.z) { }
+            DVector(double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
+            public double Length => Math.Sqrt(Dot(this));
+            public Vector3 Float => new Vector3((float)x, (float)y, (float)z);
+            public double Dot(DVector v) => x * v.x + y * v.y + z * v.z;
+            public DVector Cross(DVector v) => new DVector(y * v.z - z * v.y, z * v.x - x * v.z, x * v.y - y * v.x);
+            public static DVector operator +(DVector a, DVector b) => new DVector(a.x + b.x, a.y + b.y, a.z + b.z);
+            public static DVector operator -(DVector a, DVector b) => new DVector(a.x - b.x, a.y - b.y, a.z - b.z);
+            public static DVector operator *(double a, DVector b) => new DVector(a * b.x, a * b.y, a * b.z);
+        }
+
+        static PathPoint SamplePoints(PathPoint start, IReadOnlyList<PathPoint> points, float s)
+        {
+            if (s <= 0f || points.Count == 0) return start;
+            int lo = 0, hi = points.Count - 1;
+            while (lo < hi)
             {
-                float u = 1f - t;
-                return 20f * (u * u * u * (control[2] - 2f * control[1] + control[0])
-                    + 3f * u * u * t * (control[3] - 2f * control[2] + control[1])
-                    + 3f * u * t * t * (control[4] - 2f * control[3] + control[2])
-                    + t * t * t * (control[5] - 2f * control[4] + control[3]));
+                int mid = (lo + hi) / 2;
+                if (points[mid].s < s) lo = mid + 1;
+                else hi = mid;
             }
+            PathPoint b = points[lo];
+            return s >= b.s ? b : PathPoint.Between(lo == 0 ? start : points[lo - 1], b, s);
+        }
+
+        static bool PointFits(PathPoint point, float limit) =>
+            Finite(point.position) && Unit(point.frame) && Finite(point.turn) && Finite(point.turnChange)
+            && Finite(point.roll) && Finite(point.weight) && point.Curvature <= limit * 1.00001f;
+
+        static bool SpanLengthFits(double length) => length > 1e-5 && length < 1000;
+        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
+        static bool Unit(Quaternion q) => Mathf.Abs(Quaternion.Dot(q, q) - 1f) < 1e-4f;
+        static Vector3 Horizontal(Vector3 v, Vector3 fallback)
+        {
+            Vector3 flat = new Vector3(v.x, 0f, v.z);
+            return flat.sqrMagnitude > 1e-8f ? flat.normalized : fallback;
+        }
+
+        static double PitchOf(PathPoint p) => Math.Asin(Math.Max(-1, Math.Min(1, p.Ahead.y)));
+        static double PitchRate(PathPoint p, Vector3 heading, double pitch) =>
+            Vector3.Dot(Vector3.Cross(p.turn, p.Ahead), (float)Math.Cos(pitch) * Vector3.up - (float)Math.Sin(pitch) * heading);
+        static double YawRate(PathPoint p) => YawRate(p.Ahead, Vector3.Cross(p.turn, p.Ahead));
+        static double YawRate(Vector3 ahead, Vector3 bend)
+        {
+            Vector3 right = Vector3.Cross(Vector3.up, ahead);
+            return Vector3.Dot(right, bend) / Math.Max(1e-6, right.sqrMagnitude);
+        }
+
+        static void Polar(Vector3 baseline, double pitch, double pitchRate, double yaw, double yawRate,
+            out Vector3 ahead, out Vector3 bend)
+        {
+            Vector3 heading = Quaternion.AngleAxis((float)(yaw / Rad), Vector3.up) * baseline;
+            float c = (float)Math.Cos(pitch), s = (float)Math.Sin(pitch);
+            ahead = c * heading + s * Vector3.up;
+            bend = (float)pitchRate * (c * Vector3.up - s * heading) + (float)yawRate * c * Vector3.Cross(Vector3.up, heading);
+        }
+
+        static Quaternion Twist(Vector3 rate, double s) => rate.sqrMagnitude == 0f
+            ? Quaternion.identity : Quaternion.AngleAxis((float)(rate.magnitude * s / Rad), rate.normalized);
+        static PathPoint EndFrame(Quaternion frame, Vector3 turn, PathPoint start, float? roll = null) =>
+            new PathPoint { frame = frame, turn = turn, weight = start.weight, roll = roll ?? start.roll };
+
+        static double Ease(double u) => u * u * u * (10 + u * (-15 + 6 * u));
+        static double EaseRate(double u) => 30 * u * u * (1 - u) * (1 - u);
+        static double Carry(double u) => u * (1 - u) * (1 - u) * (1 - u) * (1 + 3 * u);
+        static double CarryRate(double u) => 1 + u * u * (-18 + u * (32 - 15 * u));
+        static double Bump(double u) => 16 * u * u * (1 - u) * (1 - u);
+        static double BumpRate(double u) => 32 * u * (1 - u) * (1 - 2 * u);
+
+        static double Integrate(Func<double, double> f, double from, double to, int pieces = 1)
+        {
+            double h = (to - from) / (2 * pieces), sum = 0;
+            for (int i = 0; i < pieces; i++)
+            {
+                double m = from + (2 * i + 1) * h, offset = h * 0.7745966692414834;
+                sum += 5 * (f(m - offset) + f(m + offset)) + 8 * f(m);
+            }
+            return h / 9 * sum;
         }
     }
 }

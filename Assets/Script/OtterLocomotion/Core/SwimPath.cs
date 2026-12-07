@@ -3,6 +3,13 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
+    // An immutable analytic span can travel with its samples. Rebasing/slicing the path does not refit
+    // the span between rounded world-space positions (in particular just before an exact stage knot).
+    internal interface ISwimPathCurve
+    {
+        PathPoint Sample(double distance);
+    }
+
     /// <summary>
     /// A point along the swim path: where it is, which way the body faces there and which way its belly is (frame:
     /// +Z ahead along the path, +Y the back), how fast that frame turns along the path, and how far the body lies
@@ -24,6 +31,9 @@ namespace OtterLocomotion
         /// <summary>How far the frame is rolled over about the way on from lying on its belly (deg, the positive way
         /// about Ahead; ±180 on the back), told apart from the belly carried round a steep way.</summary>
         public float roll;
+        internal ISwimPathCurve curve;
+        internal double curveS;
+        internal bool jumpKnot;
 
         public Vector3 Ahead => frame * Vector3.forward;
         /// <summary>The frame lying on its belly, its roll taken out: over the top of a loop, the way it came over,
@@ -45,6 +55,11 @@ namespace OtterLocomotion
                 PathPoint same = this;
                 same.s += ds;
                 same.position += Ahead * ds;
+                if (ds != 0f)
+                {
+                    same.curve = null;
+                    same.jumpKnot = false;
+                }
                 return same;
             }
             return new PathPoint
@@ -73,6 +88,18 @@ namespace OtterLocomotion
                 weight = Mathf.Lerp(a.weight, b.weight, t),
                 roll = Mathf.LerpAngle(a.roll, b.roll, t),
             };
+        }
+
+        internal static PathPoint Between(PathPoint a, PathPoint b, float s)
+        {
+            if (s == a.s) return a;
+            if (s == b.s) return b;
+            float t = (s - a.s) / (b.s - a.s);
+            double local = b.curveS + ((double)s - b.s);
+            PathPoint p = b.curve == null || local < -1e-7 ? Lerp(a, b, t) : b.curve.Sample(local);
+            p.s = s;
+            p.weight = Mathf.Lerp(a.weight, b.weight, t);
+            return p;
         }
 
         /// <summary>
@@ -111,7 +138,7 @@ namespace OtterLocomotion
         private readonly List<PathPoint> future = new List<PathPoint>();
         private PathPoint present;
         // how far the present is on from the last point the past keeps a point at (m, 0 .. Spacing)
-        private float onGrid;
+        private double onGrid;
 
         public SwimPath(float pastLength) => PastLength = Mathf.Max(Spacing, pastLength);
 
@@ -125,19 +152,22 @@ namespace OtterLocomotion
         /// <summary>How far ahead the future is planned (m).</summary>
         public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
         /// <summary>The next distance on the path's centimetre sampling grid.</summary>
-        internal float NextSampleDistance => Spacing - onGrid;
+        internal float NextSampleDistance => (float)(Spacing - onGrid);
+        internal int Revision { get; private set; }
+        internal double ExactTravelled { get; private set; }
         /// <summary>How far the present has come along the path since it started afresh (m): a point s along the path
         /// is Travelled + s from its start, which re-planning never changes behind the present.</summary>
-        public float Travelled { get; private set; }
+        public float Travelled => (float)ExactTravelled;
 
         /// <summary>Starts afresh at a point and frame, rolled over by roll (deg), having come straight along the way it
         /// faces, the body lying along it by weight.</summary>
         public void Reset(Vector3 position, Quaternion frame, float weight = 0f, float roll = 0f)
         {
+            Revision++;
             past.Clear();
             future.Clear();
             onGrid = 0f;
-            Travelled = 0f;
+            ExactTravelled = 0.0;
             present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
             for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
         }
@@ -150,9 +180,10 @@ namespace OtterLocomotion
         /// screw's own about the way.</summary>
         public void Plan(Screw screw, float length, Coil coil = default, List<float> along = null)
         {
+            Revision++;
             future.Clear();
             along?.Clear();
-            coil.Fill(screw, future, along, Spacing - onGrid, Spacing, length);
+            coil.Fill(screw, future, along, NextSampleDistance, Spacing, length);
             float roll = present.roll;
             Quaternion level = present.Level;
             for (int i = 0; i < future.Count; i++)
@@ -170,42 +201,54 @@ namespace OtterLocomotion
         /// <summary>Replaces only the untravelled part of the path with ordered points measured from the present.</summary>
         internal void ReplaceFuture(IReadOnlyList<PathPoint> points)
         {
-            future.Clear();
             float after = 0f;
             for (int i = 0; i < points.Count; i++)
             {
                 PathPoint point = points[i];
-                if (point.s <= after)
+                if (!(point.s > after) || float.IsInfinity(point.s))
                     throw new System.ArgumentException("Future path points must have strictly increasing positive distances.", nameof(points));
-                future.Add(point);
                 after = point.s;
             }
+            Revision++;
+            future.Clear();
+            future.AddRange(points);
         }
 
         /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
         /// into the past.</summary>
-        public void Advance(float distance)
+        public void Advance(float distance) => Advance(distance, false);
+
+        void Advance(float distance, bool keepStart)
         {
             if (distance <= 0f) return;
-            const float Eps = 1e-7f;
-            if (onGrid < Eps) past.Add(present);
+            Revision++;
             PathPoint next = Ahead(distance);
-            int used = 0;
-            for (float at = Spacing - onGrid; at < distance - Eps; at += Spacing)
+            int passed = 0;
+            bool explicitCurve = future.Count > 0 && future[0].curve != null;
+            if (onGrid == 0.0 || explicitCurve || keepStart || present.jumpKnot) past.Add(present);
+            if (explicitCurve)
             {
-                while (used < future.Count && future[used].s < at - 1e-5f) used++;
-                past.Add(used < future.Count && future[used].s <= at + 1e-5f ? future[used++] : Ahead(at));
+                // Keep the traversed span knots, including their analytic geometry, rather than fitting a
+                // centimetre-grid chord across a stage seam. The endpoint itself belongs only to Present.
+                while (passed < future.Count && future[passed].s < distance)
+                    past.Add(future[passed++]);
             }
-            // Do not discard a future knot merely because it lies within the bookkeeping epsilon. A planner may split
-            // the next movement precisely at that knot (for example, the exact apex of a jump).
-            while (future.Count > 0 && future[0].s <= distance) future.RemoveAt(0);
-            onGrid = Mathf.Repeat(onGrid + distance, Spacing);
-            if (onGrid > Spacing - Eps) onGrid = 0f;
+            for (float at = NextSampleDistance; at < distance; at += Spacing)
+            {
+                if (explicitCurve && at <= FutureLength) continue;
+                // Sample exactly the travelled grid distance. A nearby future knot may not have been
+                // travelled yet, or may already be kept as the previous sample.
+                past.Add(Ahead(at));
+            }
+            while (passed < future.Count && future[passed].s <= distance) passed++;
+            if (passed > 0) future.RemoveRange(0, passed);
+            onGrid = (onGrid + distance) % Spacing;
 
             for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], -distance);
             for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], -distance);
-            present = Moved(next, -distance);
-            Travelled += distance;
+            present = next;
+            present.s = 0f;
+            ExactTravelled += distance;
             while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
         }
 
@@ -213,10 +256,15 @@ namespace OtterLocomotion
         /// the future goes. The point turns as fast as its frame has turned from the present's over the way there.</summary>
         public void MoveTo(PathPoint next)
         {
+            Revision++;
             float distance = Vector3.Distance(present.position, next.position);
+            bool keepStart = present.curve != null || (future.Count > 0 && future[0].curve != null);
             future.Clear();
+            next.curve = null;
+            next.jumpKnot = false;
             if (distance <= 1e-6f)
             {
+                present.curve = null;
                 present.position = next.position;
                 present.frame = next.frame;
                 present.weight = next.weight;
@@ -228,12 +276,13 @@ namespace OtterLocomotion
             next.turn = Mathf.Abs(angle) > 1e-4f ? axis * (angle * Mathf.Deg2Rad / distance) : Vector3.zero;
             next.s = distance;
             future.Add(next);
-            Advance(distance);
+            Advance(distance, keepStart);
         }
 
         /// <summary>How far the body lies along the path from the present on (0..1), until planned or moved on afresh.</summary>
         public void Weigh(float weight)
         {
+            Revision++;
             present.weight = weight;
             for (int i = 0; i < future.Count; i++)
             {
@@ -246,15 +295,18 @@ namespace OtterLocomotion
         /// <summary>Moves the whole path in the world, past, present and future alike.</summary>
         public void Shift(Vector3 offset)
         {
+            Revision++;
             present.position += offset;
-            for (int i = 0; i < past.Count; i++) past[i] = Moved(past[i], 0f, offset);
-            for (int i = 0; i < future.Count; i++) future[i] = Moved(future[i], 0f, offset);
+            present.curve = null;
+            for (int i = 0; i < past.Count; i++) past[i] = Shifted(past[i], offset);
+            for (int i = 0; i < future.Count; i++) future[i] = Shifted(future[i], offset);
         }
 
         /// <summary>Turns the whole recorded way rigidly around a point, preserving its shape and distances. Used when
         /// the body turns more while moving slowly than its spine can express as curvature.</summary>
         public void RotateAround(Vector3 pivot, Quaternion rotation)
         {
+            Revision++;
             present = RotatedAround(present, pivot, rotation);
             for (int i = 0; i < past.Count; i++) past[i] = RotatedAround(past[i], pivot, rotation);
             for (int i = 0; i < future.Count; i++) future[i] = RotatedAround(future[i], pivot, rotation);
@@ -265,6 +317,7 @@ namespace OtterLocomotion
         public void Roll(float angle)
         {
             if (Mathf.Abs(angle) < 1e-6f) return;
+            Revision++;
             Quaternion turn = Quaternion.Euler(0f, 0f, angle);
             present = Rolled(present, turn, angle);
             for (int i = 0; i < past.Count; i++) past[i] = Rolled(past[i], turn, angle);
@@ -275,6 +328,7 @@ namespace OtterLocomotion
         /// angle (deg): the rest of the body rolling over where it is after the chest.</summary>
         public void Settle(float angle)
         {
+            Revision++;
             for (int i = 0; i < past.Count; i++)
             {
                 float by = Mathf.Clamp(present.roll - past[i].roll, -angle, angle);
@@ -286,6 +340,7 @@ namespace OtterLocomotion
         /// less than the floor: the body letting go of the way it came where it is.</summary>
         public void Fade(float floor, float by)
         {
+            Revision++;
             for (int i = 0; i < past.Count; i++)
             {
                 PathPoint p = past[i];
@@ -304,7 +359,7 @@ namespace OtterLocomotion
             if (s >= future[future.Count - 1].s) return future[future.Count - 1].Straight(s - future[future.Count - 1].s);
             int hi = Find(future, s);
             PathPoint a = hi == 0 ? present : future[hi - 1], b = future[hi];
-            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
+            return PathPoint.Between(a, b, s);
         }
 
         private PathPoint Behind(float s)
@@ -313,7 +368,7 @@ namespace OtterLocomotion
             if (s <= past[0].s) return past[0].Straight(s - past[0].s);
             int hi = Find(past, s);
             PathPoint a = past[hi - 1], b = hi < past.Count ? past[hi] : present;
-            return PathPoint.Lerp(a, b, (s - a.s) / Mathf.Max(1e-9f, b.s - a.s));
+            return PathPoint.Between(a, b, s);
         }
 
         // the first point at or past s (the count if none)
@@ -329,10 +384,16 @@ namespace OtterLocomotion
             return lo;
         }
 
-        private static PathPoint Moved(PathPoint p, float ds, Vector3 offset = default)
+        private static PathPoint Moved(PathPoint p, float ds)
         {
             p.s += ds;
+            return p;
+        }
+
+        private static PathPoint Shifted(PathPoint p, Vector3 offset)
+        {
             p.position += offset;
+            p.curve = null;
             return p;
         }
 
@@ -340,6 +401,7 @@ namespace OtterLocomotion
         {
             p.frame *= turn;
             p.roll += angle;
+            p.curve = null;
             return p;
         }
 
@@ -349,6 +411,7 @@ namespace OtterLocomotion
             p.frame = rotation * p.frame;
             p.turn = rotation * p.turn;
             p.turnChange = rotation * p.turnChange;
+            p.curve = null;
             return p;
         }
     }
