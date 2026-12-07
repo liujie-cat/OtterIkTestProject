@@ -14,7 +14,7 @@ namespace OtterLocomotion
         private Coroutine jumpSteps;
         private SphereCollider jumpCollider;
         private bool blendingJumpHeave, followingJumpWave;
-        private double jumpReleasedAt, recoverySwum, recoverySeamFrom;
+        private double jumpReleasedAt, recoverySwum, recoveryBlendDistance, recoverySeamFrom;
         private float jumpForceBlend, recoveryRate, recoverySeamLength, recoveryBaselineLength;
         private DolphinJumpWave recoveryWave;
         private Vector3 lastRecoveryChest, recoverySeam;
@@ -32,6 +32,7 @@ namespace OtterLocomotion
         internal float JumpTuckAt(Vector3 position) => JumpActive ? jump.TuckAt(position) : 0f;
         internal bool HasJumpWave => JumpActive || followingJumpWave;
         internal bool OnPostureManeuver => maneuvering || rolling || trailing;
+        internal float PeriscopeHeaveBlock => blendingJumpHeave ? RecoveryHeaveWeight(Mathf.Max(Weight, rollLying)) : Weight;
 
         private void OnControl(ControlEvent e)
         {
@@ -162,7 +163,7 @@ namespace OtterLocomotion
             PathPoint now = path.Present;
             recoveryWave = jump.Wave;
             jumpReleasedAt = path.ExactTravelled;
-            recoverySwum = 0.0;
+            recoverySwum = recoveryBlendDistance = recoverySeamFrom = 0.0;
             float releasePace = Mathf.Max(0f, Vector3.Dot(body.velocity, now.Ahead));
             recoveryRate = releasePace / recoveryWave.Stride;
             // The maximum second derivative of quintic ease is < 6. Size the transition at the
@@ -170,7 +171,6 @@ namespace OtterLocomotion
             recoveryBaselineLength = Mathf.Max(jumpForceBlend, Mathf.Max(Cruise, releasePace)
                 * Mathf.Sqrt(6f * Mathf.Abs(RecoveryBaselineOffset) / RecoveryBaselineAccel));
             lastRecoveryChest = jump.Chest;
-            recoverySeamFrom = recoverySwum;
             recoverySeamLength = 0f;
             recoverySeam = Vector3.zero;
             blendingJumpHeave = followingJumpWave = true;
@@ -236,8 +236,11 @@ namespace OtterLocomotion
 
         private float RecoveryHeaveEnd => Mathf.Max(jumpForceBlend, recoveryBaselineLength, (float)recoverySeamFrom + recoverySeamLength);
 
+        private float RecoveryHeaveWeight(float ordinary) =>
+            Mathf.Lerp(1f, ordinary, BlendAt((float)recoveryBlendDistance, RecoveryHeaveEnd).x);
+
         // Advance the common height target at the physical seam even when the limbs have moved
-        // on from Dolphin. A posture maneuver can own the path while this distance clock runs.
+        // on from Dolphin. A posture maneuver can own the path while the blend runs.
         private void AdvanceAfterJumpStep()
         {
             float w = Weight;
@@ -245,7 +248,7 @@ namespace OtterLocomotion
             float actualStep = Vector3.Distance(chest, lastRecoveryChest);
             lastRecoveryChest = chest;
             float settle = Mathf.Max(RecoveryHeaveEnd, (float)recoverySeamFrom + recoverySeamLength + path.PastLength);
-            if (water == null || actualStep > 0.5f || recoverySwum >= settle)
+            if (water == null || actualStep > 0.5f || recoveryBlendDistance >= settle)
             {
                 blendingJumpHeave = followingJumpWave = false;
                 offTrack = 0f;
@@ -253,6 +256,9 @@ namespace OtterLocomotion
             }
 
             float dt = Mathf.Max(1e-4f, Time.fixedDeltaTime);
+            // The height/force blend can finish at rest. Only actual travel can advance
+            // the dolphin beat or be written to the spine's path.
+            recoveryBlendDistance += Mathf.Max(actualStep, Cruise * dt);
             float cycles = actualStep / recoveryWave.Stride;
             recoverySwum += actualStep;
             wavePhase = recoveryWave.Phase(jumpReleasedAt + recoverySwum);
@@ -283,7 +289,7 @@ namespace OtterLocomotion
         private PathPoint RecoveryPoint(float ahead, Vector3 heading, Vector3 anchor, float weight,
             bool includeDive = true, bool includeSeam = true)
         {
-            float distance = (float)recoverySwum + ahead;
+            float distance = (float)recoveryBlendDistance + ahead;
             Vector3 baseline = RecoveryBaselineOffset * BlendAt(distance, recoveryBaselineLength);
             float cyclesAhead = ahead / recoveryWave.Stride;
             float phase = wavePhase + cyclesAhead;
@@ -300,7 +306,7 @@ namespace OtterLocomotion
                 float bend = (PathSlope(ahead + h) - PathSlope(ahead - h)) / (2f * h) * Mathf.Sqrt(1f - slope * slope);
                 height += new Vector3(dive.Height(ahead), slope, bend);
             }
-            if (includeSeam) height += RecoverySeamAt((float)(recoverySwum - recoverySeamFrom) + ahead);
+            if (includeSeam) height += RecoverySeamAt((float)(recoveryBlendDistance - recoverySeamFrom) + ahead);
             return recoveryWave.Sample(phase, heading, anchor, weight, height);
 
             float PathSlope(float at)
@@ -327,7 +333,7 @@ namespace OtterLocomotion
             float height = at.position.y - goal.position.y;
             float slope = at.Ahead.y - goal.Ahead.y;
             float bend = Vector3.Cross(at.turn, at.Ahead).y - Vector3.Cross(goal.turn, goal.Ahead).y;
-            recoverySeamFrom = recoverySwum;
+            recoverySeamFrom = recoveryBlendDistance;
             recoverySeamLength = Mathf.Max(recoveryWave.Reach, 2f * Mathf.Abs(height));
             // (a + b*s + c*s²/2) * (1 - s/L)^3 matches the seam and vanishes with its first two derivatives.
             float inv = 1f / recoverySeamLength, b = slope + 3f * height * inv;
@@ -358,7 +364,8 @@ namespace OtterLocomotion
         {
             PathPoint goal = RecoveryPoint(0f, Flat(path.Present.Ahead).normalized, jump.Chest, Weight, includeDive: false);
             bool diving = dive != null && dive.Under;
-            // The baseline's clock measures actual arc, including the ordinary dive's descent.
+            // Spatial feed-forward follows the actual arc, including the ordinary dive's
+            // descent. At rest the smoothly moving target is tracked by the damped hold.
             float speed = diving ? body.velocity.magnitude : Mathf.Max(0f, Vector3.Dot(body.velocity, goal.Ahead));
             float y = goal.position.y, yRate = goal.Ahead.y * speed;
             float yAccel = Vector3.Cross(goal.turn, goal.Ahead).y * speed * speed;

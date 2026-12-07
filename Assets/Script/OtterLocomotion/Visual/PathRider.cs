@@ -856,12 +856,12 @@ namespace OtterLocomotion
                 rollAccel = k * k * (there.y - body.position.y) + 2f * holdDamping * k * (rollVelocity.y - body.velocity.y);
             }
             float w = Weight, held = Mathf.Max(w, rolled);
-            if (buoyancy == null || !buoyancy.isActiveAndEnabled || (!blendingJumpHeave && held <= 1e-3f)) return;
+            if (blendingJumpHeave) held = RecoveryHeaveWeight(held);
+            if (buoyancy == null || !buoyancy.isActiveAndEnabled || held <= 1e-3f) return;
             float accel;
             if (blendingJumpHeave)
             {
-                held = Mathf.Lerp(1f, held, BlendAt((float)recoverySwum, RecoveryHeaveEnd).x);
-                float rollShare = BlendAt((float)recoverySwum, jumpForceBlend).x * rolled / Mathf.Max(1e-3f, w + rolled);
+                float rollShare = BlendAt((float)recoveryBlendDistance, jumpForceBlend).x * rolled / Mathf.Max(1e-3f, w + rolled);
                 accel = Mathf.Lerp(RecoveryHold(k), rollAccel, rollShare);
             }
             else

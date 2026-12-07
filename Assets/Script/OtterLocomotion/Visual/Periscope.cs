@@ -119,7 +119,7 @@ namespace OtterLocomotion
             if (Weight <= 1e-3f || body == null || (track != null && track.JumpActive)) return;
             Vector3 drift = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
             body.AddForce(-Weight * uprightDrag * drift.magnitude * drift, ForceMode.Force);
-            float w = Weight * (1f - (track != null && track.isActiveAndEnabled ? track.Weight : 0f));
+            float w = Weight * (1f - (track != null && track.isActiveAndEnabled ? track.PeriscopeHeaveBlock : 0f));
             if (w <= 1e-3f || buoyancy == null || !buoyancy.isActiveAndEnabled || water == null || chest == null) return;
             float goal = water.SurfaceY + standHeight - (chest.position.y - body.position.y);
             // two pushes a beat, the feet half a beat apart; held to the rise and fall rather than against it

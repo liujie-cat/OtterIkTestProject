@@ -80,9 +80,10 @@ namespace OtterLocomotion
         }
 
         public bool Sweep(Func<float, PathPoint> sample, float end, float distance, float travelled,
-            bool maySeparate, bool requireExit, out float first, out Vector3 normal, out bool initialOverlap, Vector3 anchorOffset = default)
+            bool maySeparate, bool requireExit, out float first, out Vector3 normal, out bool initialOverlap,
+            Vector3 anchorOffset = default, float footprintFrom = float.PositiveInfinity)
             => Sweep(distance, maySeparate, requireExit, (probe, ahead) => Pose(probe, sample, end, travelled, ahead, anchorOffset),
-                out first, out normal, out initialOverlap);
+                out first, out normal, out initialOverlap, footprintFrom, end);
 
         // Correct a solver offset without spending route distance: sweep the current pose back
         // towards the approved station, including its historical probes.
@@ -105,7 +106,8 @@ namespace OtterLocomotion
 
         bool Sweep(float distance, bool maySeparate, bool requireExit,
             Func<(float station, Vector3 offset), float, Vector3> pose,
-            out float first, out Vector3 normal, out bool initialOverlap)
+            out float first, out Vector3 normal, out bool initialOverlap,
+            float footprintFrom = float.PositiveInfinity, float routeEnd = float.PositiveInfinity)
         {
             meshes.Clear();
             first = distance;
@@ -114,11 +116,12 @@ namespace OtterLocomotion
             bool blocked = false;
             int winner = int.MaxValue;
             float floor = water.FloorY;
+            var footprint = footprintFrom <= distance ? new Footprint(water.transform.worldToLocalMatrix, Radius) : default;
             foreach (var probe in probes)
             {
                 Vector3 a = pose(probe, 0f);
                 escapes.Clear();
-                if (a.y - Radius < floor) return AtStart(out first);
+                if (!InsideWaterBounds(a, 0f)) return AtStart(out first);
                 int count = Overlaps(a);
                 for (int i = 0; i < count; i++)
                 {
@@ -135,8 +138,10 @@ namespace OtterLocomotion
                 while (before < first)
                 {
                     float after = Mathf.Min(first, before + step);
+                    if (before < footprintFrom) after = Mathf.Min(after, footprintFrom);
+                    if (before < routeEnd) after = Mathf.Min(after, routeEnd);
                     Vector3 b = pose(probe, after);
-                    if (b.y - Radius < floor || !Separates(a, b))
+                    if (!InsideWaterBounds(b, after) || !Separates(a, b))
                     {
                         first = before;
                         normal = Vector3.up;
@@ -164,12 +169,39 @@ namespace OtterLocomotion
                         if (blocked && first <= after) break;
                     }
                     RemoveClearedEscapes(b);
+                    // The reserved handoff corridor cannot be used to finish separating
+                    // from an initial overlap: the ordinary swimmer must be clear at release.
+                    if (!blocked && requireExit && after >= routeEnd && escapes.Count > 0) return AtStart(out first);
                     before = after;
                     a = b;
                 }
                 if (!blocked && requireExit && escapes.Count > 0) return AtStart(out first);
             }
             return blocked;
+
+            bool InsideWaterBounds(Vector3 point, float at) =>
+                point.y - Radius >= floor && (at < footprintFrom || footprint.Contains(point));
+        }
+
+        // Erode the transformed box by the swept sphere in world metres. The inside of
+        // the result is convex, so a chord between two certified probes stays inside.
+        readonly struct Footprint
+        {
+            readonly Matrix4x4 toLocal;
+            readonly float xLimit, zLimit;
+
+            public Footprint(Matrix4x4 toLocal, float radius)
+            {
+                this.toLocal = toLocal;
+                xLimit = 0.5f - radius * ((Vector3)toLocal.GetRow(0)).magnitude;
+                zLimit = 0.5f - radius * ((Vector3)toLocal.GetRow(2)).magnitude;
+            }
+
+            public bool Contains(Vector3 point)
+            {
+                Vector3 local = toLocal.MultiplyPoint3x4(point);
+                return Mathf.Abs(local.x) <= xLimit && Mathf.Abs(local.z) <= zLimit;
+            }
         }
 
         static bool AtStart(out float first) { first = 0f; return true; }

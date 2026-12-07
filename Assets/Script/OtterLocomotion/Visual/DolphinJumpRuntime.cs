@@ -54,7 +54,8 @@ namespace OtterLocomotion
     /// </summary>
     internal sealed class DolphinJumpRuntime
     {
-        const float TrackingToleranceSquared = 1e-6f;
+        const float TrackingTolerance = 0.001f;
+        const float TrackingToleranceSquared = TrackingTolerance * TrackingTolerance;
         const float WetPaceBoost = 0.12f;
         const int AlignmentRetryLimit = 4;
         readonly Rigidbody body;
@@ -79,7 +80,7 @@ namespace OtterLocomotion
         float pending, remainingFrameBlend, pace, forwardRate, followedDistance, stepTime, stepDuration, releasedProgress;
         float exitPose, exitFrom;
         int blockedRetry, alignmentRetries;
-        bool driving, hasContact, leavingContact, releaseInPlace, aligning, repairAlignment;
+        bool driving, hasContact, leavingContact, releaseInPlace, aligning, repairAlignment, offWaveRecovery;
 
         public DolphinJumpRuntime(Rigidbody body, SwimPath path, Water water, DolphinJumpSettings settings,
             float length, Vector3 chestOffset, float headReach, float tailReach, float pace, float reachScale, DolphinJumpWave wave,
@@ -157,9 +158,27 @@ namespace OtterLocomotion
             Active = true;
             return true;
 
-            bool TryReach(float scale) =>
-                planner.TryCreateBeginCandidate(path, start, surface, Wave.RecoveryTarget, scale, out var candidate)
-                && CommitIfClear(candidate);
+            bool TryReach(float scale)
+            {
+                if (!planner.TryCreateBeginCandidate(path, start, surface, Wave.RecoveryTarget, scale, out var candidate))
+                    return false;
+                if (candidate.RecoveryTarget.position.y <= surface - TrackingTolerance) return CommitIfClear(candidate);
+
+                // A crest can be dry even well inside the pool. Preview a lowered copy of the
+                // same wave before committing the jump; never rely on finding a connector after it runs out.
+                float lowerBy = Wave.Baseline + Mathf.Abs(Wave.Amplitude) - surface + Mathf.Max(0.02f * length, TrackingTolerance);
+                if (!planner.TryCreateBeginCandidate(path, start, surface, WetTarget, scale, out var wet) || !CommitIfClear(wet))
+                    return false;
+                offWaveRecovery = true;
+                return true;
+
+                PathPoint WetTarget(float at, Vector3 heading, Vector3 origin)
+                {
+                    PathPoint point = Wave.RecoveryTarget(at, heading, origin);
+                    point.position.y -= lowerBy;
+                    return point;
+                }
+            }
         }
 
         // The shipped rig has no PhysX hull. Give it a chest contact shape only while the route owns movement.
@@ -434,15 +453,16 @@ namespace OtterLocomotion
             }
 
             // The following fixed tick starts from the actually reached tangent, never a chord or a stale target.
-            NeedsRecoverySeam = waterExit;
+            NeedsRecoverySeam = waterExit || offWaveRecovery;
             SetTangentVelocity(reached);
             Stop();
             return true;
         }
 
-        float MovingExitLookAhead => Mathf.Max(0.25f * length, 1.5f * nominalPace * stepDuration);
+        float MovingExitLookAhead => Mathf.Max(0.25f * length, 1.5f * nominalPace * Mathf.Max(stepDuration, Time.fixedDeltaTime));
         float StoppedExitLookAhead => Mathf.Max(0.6f * length, settings.collisionLookAheadBL * length, MovingExitLookAhead);
-        bool InWater(Vector3 point) => WaterAvailable && water.Depth(point) >= 0f && point.y >= water.FloorY + clearance.Radius;
+        bool InWater(Vector3 point, float minDepth = 0f) =>
+            WaterAvailable && water.Depth(point) >= minDepth && point.y >= water.FloorY + clearance.Radius;
 
         bool CanRelease(PathPoint start, float distance)
         {
@@ -450,7 +470,7 @@ namespace OtterLocomotion
             if (!InWater(actual)) return false;
             start.position = actual;
             return !clearance.Sweep(start.Straight, distance, distance, Progress, false, true,
-                out _, out _, out bool overlap, actual - path.Present.position) && !overlap;
+                out _, out _, out bool overlap, actual - path.Present.position, footprintFrom: 0f) && !overlap;
         }
 
         void SetTangentVelocity(PathPoint point) => body.velocity = point.Ahead * (pending / stepDuration)
@@ -518,7 +538,7 @@ namespace OtterLocomotion
                     // A waypoint at the unvisited apex still needs a full connector after it.
                     join = Mathf.Min(latestJoin, Mathf.Max(join, planner.ApexS + gap - blend));
                     if (planner.TryCreateRejoinCandidate(path, start, join, planner.CommittedAt(planner.ApexS), blend, contactFrame, out var viaApex)
-                        && CommitRerouteIfClear(viaApex)) return true;
+                        && CommitIfClear(viaApex)) return true;
                 }
                 else
                 {
@@ -542,7 +562,7 @@ namespace OtterLocomotion
                         PathPoint waypoint = planner.CommittedAt(station);
                         waypoint.position += sign * side * (2.5f * clearance.Radius);
                         if (planner.TryCreateRejoinCandidate(path, start, join, waypoint, blend, contactFrame, out var bypass)
-                            && CommitRerouteIfClear(bypass)) return true;
+                            && CommitIfClear(bypass)) return true;
                     }
                 }
             }
@@ -555,7 +575,7 @@ namespace OtterLocomotion
                 {
                     float reach = (0.24f + 0.32f * i) * length;
                     if (planner.TryCreateRecoveryCandidate(path, start, blend, contactFrame, reach, Wave.Reach, out var recovery)
-                        && CommitRerouteIfClear(recovery)) return true;
+                        && CommitIfClear(recovery)) return true;
                 }
             }
             else if (Stage < DolphinJumpStage.Reentry)
@@ -573,14 +593,14 @@ namespace OtterLocomotion
                     point.y = surface;
                     var entry = new PathPoint { position = point, frame = down, weight = 1f };
                     if (planner.TryCreateSafeEntryCandidate(path, start, entry, blend, contactFrame, out var shorter)
-                        && CommitRerouteIfClear(shorter)) return true;
+                        && CommitIfClear(shorter)) return true;
                 }
             }
             if (Stage == DolphinJumpStage.Recovery && AlreadyAtExit()) return false;
             return TryWaterExit(start, blend, normal);
 
             bool TryJoin(float station) =>
-                planner.TryCreateRejoinCandidate(path, start, station, null, blend, contactFrame, out var direct) && CommitRerouteIfClear(direct);
+                planner.TryCreateRejoinCandidate(path, start, station, null, blend, contactFrame, out var direct) && CommitIfClear(direct);
         }
 
         bool TryWaterExit(PathPoint start, float blend, Vector3 normal)
@@ -602,7 +622,7 @@ namespace OtterLocomotion
                     + (side == 0 ? 0f : (side == 1 ? 1f : -1f) * 2.5f * clearance.Radius) * lateral;
                 point.y = y;
                 if (InWater(point) && planner.TryCreateWaterExitCandidate(path, start, point, blend, contactFrame, out var candidate)
-                    && CommitWithClearance(candidate, MovingExitLookAhead))
+                    && CommitWithClearance(candidate))
                 {
                     exitPose = pose;
                     exitFrom = Progress;
@@ -612,25 +632,22 @@ namespace OtterLocomotion
             return false;
         }
 
-        // Do not trade away an approved flight and entry just because its later ordinary wave
-        // meets a crest. Once actually in recovery, however, do not keep selecting dry endpoints.
-        bool CommitRerouteIfClear(DolphinJumpPlanner.RouteCandidate candidate) =>
-            (Stage < DolphinJumpStage.Recovery || InWater(candidate.RecoveryTarget.position)) && CommitIfClear(candidate);
-
         bool CommitIfClear(DolphinJumpPlanner.RouteCandidate candidate)
         {
-            if (!WaterAvailable) return false;
-            foreach (float station in new[] { candidate.AirborneEnd, candidate.ReentryEnd, candidate.RecoveryEnd })
-                if (station > Progress && float.IsNegativeInfinity(water.Depth(candidate.Sample(station - Progress).position)))
-                    return false;
-            return CommitWithClearance(candidate, 0f);
+            float entry = candidate.AirborneEnd - Progress;
+            if (!WaterAvailable || (entry > 0f && float.IsNegativeInfinity(water.Depth(candidate.Sample(entry).position)))) return false;
+            // Landing at a wet chest point is insufficient. Reserve the footprint for the
+            // posed hull through recovery and for the same forward handoff used by Observe.
+            return CommitWithClearance(candidate, Mathf.Max(0f, candidate.ReentryEnd - Progress));
         }
 
-        bool CommitWithClearance(DolphinJumpPlanner.RouteCandidate candidate, float beyondEnd)
+        bool CommitWithClearance(DolphinJumpPlanner.RouteCandidate candidate, float? footprintFrom = null)
         {
             float end = candidate.Samples[candidate.Samples.Count - 1].s;
+            if (!InWater(candidate.Sample(end).position, TrackingTolerance)) return false;
             Vector3 anchorOffset = candidate.Start.position - path.Present.position;
-            return !clearance.Sweep(candidate.Sample, end, end + beyondEnd, Progress, leavingContact, true, out _, out _, out _, anchorOffset)
+            return !clearance.Sweep(candidate.Sample, end, end + MovingExitLookAhead, Progress, leavingContact, true,
+                out _, out _, out _, anchorOffset, footprintFrom ?? end)
                 && planner.TryCommitCandidate(path, candidate, poseSpan);
         }
 

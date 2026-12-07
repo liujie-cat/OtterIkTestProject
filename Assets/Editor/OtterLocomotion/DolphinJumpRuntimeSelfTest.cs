@@ -124,6 +124,12 @@ namespace OtterLocomotion.EditorTools
                 return collider;
             }
 
+            public void SetForwardPoolEdge(float edge)
+            {
+                water.transform.position = new Vector3(FixtureX, Surface - 4f, edge - 40f);
+                Physics.SyncTransforms();
+            }
+
             public GearBody GearBody() => (GearBody)Call(controls, "Body");
 
             public void Input(params GestureKind[] input)
@@ -268,6 +274,12 @@ namespace OtterLocomotion.EditorTools
                 Check("a blocked non-contact correction uses a clear route without false progress", BlockedCorrection);
                 Check("an airborne blocked reroute retains control across later ticks in both buoyancy modes", ObstructedCorrection);
                 Check("a dry late recovery cannot hand off; it finds a nearby wet exit", DryRecoveryExit);
+                Check("a dry wave at the footprint edge cannot strand the jump", () => FootprintEdge(dry: true));
+                Check("a wet chest at the footprint edge still needs room for the handoff", () => FootprintEdge(dry: false));
+                Check("a dry recovery wave on open water previews a wet exit without snapping", OpenWaterDryWave);
+                Check("an unsafe pace extension at the pool edge falls back to a clear base route", FootprintPaceFallback);
+                Check("stationary Park finishes recovery and releases heave", () => StoppedRecoveryHeave(upright: false));
+                Check("stationary Periscope finishes recovery and takes over heave", () => StoppedRecoveryHeave(upright: true));
                 Check("dive on the first ordinary tick preserves the heave baseline and takes over", ImmediateDiveHandoff);
                 Check("posture on the first ordinary tick replans from the heave seam", ImmediatePostureHandoff);
                 Check("rear-only non-convex overlaps can separate without chest contact", RearMeshEscape);
@@ -1122,6 +1134,149 @@ namespace OtterLocomotion.EditorTools
             return $"followed a bounded wet exit (depth {f.water.Depth(f.body.position):F3} m, max step {largest:F4} m)";
         }
 
+        static string FootprintEdge(bool dry)
+        {
+            using var f = new Fixture();
+            f.rider.rise = 0f;
+            f.rider.middle = dry ? 0.02f : -0.035f;
+            var planner = new DolphinJumpPlanner(f.tuning, f.length, LaunchPhase);
+            Require(planner.TryCreateBeginCandidate(f.path, Surface, (_, heading, origin) => new PathPoint
+            {
+                position = new Vector3(origin.x, Surface + f.rider.middle, origin.z) + f.tuning.recoveryLengthBL * f.length * heading,
+                frame = Quaternion.LookRotation(heading),
+                weight = 1f
+            }, out var openRoute), "could not plan the reference route on open water");
+            float edge = openRoute.RecoveryTarget.position.z + 0.18f * f.length;
+            // Keep the launch and both entry knots over the pool; only the recovery's forward room is missing.
+            f.SetForwardPoolEdge(edge);
+            Require((f.water.Depth(openRoute.RecoveryTarget.position) < 0f) == dry
+                && f.water.Depth(openRoute.Sample(openRoute.ReentryEnd).position) > 0f
+                && float.IsNegativeInfinity(f.water.Depth(openRoute.RecoveryTarget.Straight(0.24f * f.length).position)),
+                "fixture must leave the endpoint only 0.18 BL inside the footprint");
+
+            Vector3 start = f.body.position;
+            f.Request(1.2f);
+            if (!f.Active)
+            {
+                Require(f.path.Future.Count == 0 && f.path.Travelled == 0f && f.body.position.Equals(start)
+                    && f.body.useGravity && f.body.drag == 4f, "rejected launch still changed the route or Rigidbody ownership");
+                return "unsafe route rejected before committing at 0.18 BL from the edge";
+            }
+
+            for (int i = 0; i < 600 && f.Active; i++) f.Step();
+            Require(!f.Active && f.water.Depth(f.body.position) >= 0f
+                && !float.IsNegativeInfinity(f.water.Depth(f.path.Present.Straight(0.24f * f.length).position)),
+                $"accepted an edge route without a wet handoff: active={f.Active}, chest depth={f.water.Depth(f.body.position):F3} m, "
+                + $"room ahead={(edge - f.body.position.z) / f.length:F3} BL");
+            return $"completed at a wet exit with room for the handoff ({(edge - f.body.position.z) / f.length:F3} BL from edge)";
+        }
+
+        static string OpenWaterDryWave()
+        {
+            using var f = new Fixture();
+            f.rider.rise = 0f;
+            f.rider.middle = 0.02f;
+            f.Begin(1.2f);
+            Require(f.water.Depth(f.path.Sample(f.path.FutureLength).position) > 0f,
+                "the accepted route still expects to finish at the dry wave");
+            for (int i = 0; i < 600 && f.Active; i++) f.Step();
+            float depth = f.water.Depth(f.body.position);
+            Require(!f.Active && depth > 0f && Mathf.Abs(f.rider.Height(f.body.position) + depth) < 0.001f,
+                "the wet route did not finish or the ordinary heave target skipped its release pose");
+            return $"previewed and reached a wet exit ({depth:F3} m below surface) with a continuous heave target";
+        }
+
+        static string FootprintPaceFallback()
+        {
+            Vector3 baseEnd = FlatWaveExtent(1.2f), longEnd = FlatWaveExtent(2f);
+            using var f = new Fixture();
+            f.rider.rise = 0f;
+            f.SetForwardPoolEdge(longEnd.z + 0.18f * f.length);
+            f.Begin(2f);
+            Require(Vector3.Distance(f.path.Sample(f.path.FutureLength).position, baseEnd) < 0.001f,
+                "accepted the pace-stretched recovery without room ahead");
+            for (int i = 0; i < 600 && f.Active; i++) f.Step();
+            Require(!f.Active && f.water.Depth(f.body.position) > 0f, "base recovery did not hand off over water");
+            return "rejected the unsafe stretch and completed the shorter recovery";
+        }
+
+        static string StoppedRecoveryHeave(bool upright)
+        {
+            float originalDt = Time.fixedDeltaTime;
+            try
+            {
+                using var f = new Fixture(dt: upright ? 0.01f : 0.02f);
+                Time.fixedDeltaTime = f.dt;
+                var buoyancy = f.SetFlotation(true);
+                f.rider.rise = 0f;
+                ToLateRecovery(f);
+                f.rider.middle -= 0.22f * f.length;
+                for (int i = 0; f.Active && i < 120; i++) f.Step();
+                Require(!f.Active && f.body.useGravity, "did not reach the ordinary heave seam with flotation on");
+
+                Periscope periscope = null;
+                if (upright)
+                {
+                    f.controls.gears.standDelay = 0f;
+                    f.Input(GestureKind.BackPress, GestureKind.BackPress, GestureKind.BackPress);
+                    periscope = f.body.gameObject.AddComponent<Periscope>();
+                    Set(periscope, "body", f.body);
+                    Set(periscope, "buoyancy", buoyancy);
+                    Set(periscope, "track", f.rider);
+                    Set(periscope, "water", f.water);
+                    Set(periscope, "chest", f.body.transform);
+                    // The edit-mode fixture has no render ticks to play the stand animation.
+                    Set(periscope, "<Weight>k__BackingField", 1f);
+                    Call(f.rider, "Awake");
+                }
+                else f.Input(GestureKind.BackPress, GestureKind.BackHoldBegin, GestureKind.BackRelease);
+                Require(f.controls.Gears.Gear == Gear.Park && f.controls.Gears.Upright == upright, "did not enter the intended parked mode");
+                Set(f.rider.animator, "<Fluke>k__BackingField", 0f);
+                f.body.constraints |= RigidbodyConstraints.FreezePosition;
+                f.body.velocity = Vector3.zero;
+                Vector3 at = f.body.position;
+                float travelled = f.path.Travelled;
+                float phase = f.Phase, target = f.rider.Height(at), largestStep = 0f, elapsed = 0f, previousLift = 0f;
+                var blending = typeof(PathRider).GetField("blendingJumpHeave", Instance);
+                Require((bool)blending.GetValue(f.rider), "fixture did not begin with recovery owning heave");
+                for (int i = 0; i < Mathf.CeilToInt(4f / f.dt) && (bool)blending.GetValue(f.rider); i++)
+                {
+                    if (upright)
+                    {
+                        Call(periscope, "FixedUpdate");
+                        Require(i == 0 ? periscope.Lift == 0f : periscope.Lift >= previousLift - 1e-4f,
+                            "Periscope did not take heave progressively from the recovery servo");
+                        previousLift = periscope.Lift;
+                    }
+                    f.Step();
+                    elapsed += f.dt;
+                    float next = f.rider.Height(at);
+                    largestStep = Mathf.Max(largestStep, Mathf.Abs(next - target));
+                    target = next;
+                }
+                Require(!(bool)blending.GetValue(f.rider), $"recovery still drove heave after {elapsed:F2} s with zero travel");
+                Require(f.body.position.Equals(at) && f.path.Travelled == travelled && f.Phase == phase
+                    && largestStep < 0.015f && Mathf.Abs(target - f.rider.middle) < 0.001f,
+                    $"recovery fabricated travel/phase or skipped the height blend (max step {largestStep:F4} m)");
+
+                // Let the ordinary owner move Y for one tick, while X/Z remain parked. With no
+                // mesh hull in this fixture, Buoyancy submits zero lift and gravity is measurable.
+                f.body.constraints &= ~RigidbodyConstraints.FreezePositionY;
+                f.body.drag = 0f;
+                f.body.velocity = Vector3.zero;
+                Call(buoyancy, "FixedUpdate");
+                if (upright) Call(periscope, "FixedUpdate");
+                float lift = upright ? periscope.Lift : 0f;
+                f.Step();
+                float expected = f.dt * (Physics.gravity.y + (lift + buoyancy.Push) / f.body.mass);
+                Require((upright ? lift > f.body.mass * -Physics.gravity.y : lift == 0f)
+                    && Mathf.Abs(f.body.velocity.y - expected) < 0.001f,
+                    "an extra recovery force interfered with the ordinary heave producer");
+                return $"released in {elapsed:F2} s at zero travel, max target step {largestStep:F4} m";
+            }
+            finally { Time.fixedDeltaTime = originalDt; }
+        }
+
         static string ImmediateDiveHandoff()
         {
             using var f = new Fixture();
@@ -1264,16 +1419,9 @@ namespace OtterLocomotion.EditorTools
 
         static string ObstructedPaceExtension()
         {
-            Vector3 Extent(float pace)
-            {
-                using var f = new Fixture();
-                f.rider.rise = 0f;
-                f.Begin(pace);
-                return f.path.Sample(f.path.FutureLength).position;
-            }
-
-            Vector3 baseEnd = Extent(1.2f), longEnd = Extent(2f);
-            Vector3 obstacle = Vector3.Lerp(baseEnd, longEnd, 0.95f);
+            Vector3 baseEnd = FlatWaveExtent(1.2f), longEnd = FlatWaveExtent(2f);
+            // Block the stretched hull's exit, while leaving room past the base route for its full handoff.
+            Vector3 obstacle = longEnd + 0.18f * Vector3.forward;
             Require(longEnd.z - baseEnd.z > 0.5f * 0.8f, "fixture did not create distinct route extents");
             using (var slow = new Fixture())
             {
@@ -1294,7 +1442,17 @@ namespace OtterLocomotion.EditorTools
                 && fast.ApexVisited && fast.rider.JumpApexHeight == expectedApex
                 && fast.path.Past.Max(p => p.Curvature) <= 1.001f / (fast.tuning.minRadiusBL * fast.length),
                 "fallback changed the apex, curvature, or water-entry feasibility");
+            for (int i = 0; i < 600 && fast.Active; i++) fast.Step();
+            Require(!fast.Active && fast.water.Depth(fast.body.position) > 0f, "the clear base route did not hand off");
             return $"base/stretch/accepted extent {baseEnd.z:F3}/{longEnd.z:F3}/{accepted:F3} m; exact apex {expectedApex:F4} m";
+        }
+
+        static Vector3 FlatWaveExtent(float pace)
+        {
+            using var f = new Fixture();
+            f.rider.rise = 0f;
+            f.Begin(pace);
+            return f.path.Sample(f.path.FutureLength).position;
         }
 
         static object Call(object target, string name, params object[] args) =>
