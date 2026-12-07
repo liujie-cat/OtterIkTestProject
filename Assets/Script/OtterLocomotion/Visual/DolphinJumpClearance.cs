@@ -8,12 +8,14 @@ namespace OtterLocomotion
     /// <summary>Sweeps the posed chain, not just the chest. Every probe advances in chest-route metres.</summary>
     internal sealed class DolphinJumpClearance
     {
+        enum Escape { Convex, Mesh, Shell, RearBounds }
+
         readonly Rigidbody body;
         readonly SwimPath path;
         readonly PhysicsScene physics;
-        readonly float step, poseBlend, floor, hullRadius;
+        readonly float step, poseBlend, poseSpan, floor, hullRadius;
         readonly List<(float station, Vector3 offset)> probes = new List<(float, Vector3)>();
-        readonly List<(Collider collider, Triangle[] mesh, bool shellOnly)> escapes = new List<(Collider, Triangle[], bool)>();
+        readonly List<(Collider collider, Escape how, Triangle[] mesh)> escapes = new List<(Collider, Escape, Triangle[])>();
         readonly Dictionary<MeshCollider, Triangle[]> meshes = new Dictionary<MeshCollider, Triangle[]>();
         readonly List<Triangle> planes = new List<Triangle>();
         Collider[] overlaps = new Collider[8];
@@ -24,17 +26,17 @@ namespace OtterLocomotion
         public float Step => step;
 
         public DolphinJumpClearance(Rigidbody body, SwimPath path, float length, float floor,
-            float minRadius, float margin, float headReach, float tailReach,
+            float minRadius, float margin, float headReach, float tailReach, float poseSpan, Vector3 chest,
             IReadOnlyList<(float station, Vector3 position)> pose)
         {
             this.body = body;
             this.path = path;
             this.floor = floor;
+            this.poseSpan = poseSpan;
             physics = body.gameObject.scene.GetPhysicsScene();
             step = Mathf.Min(0.045f, 0.09f * length);
             poseBlend = 0.45f * length;
             float radius = 0.16f * length;
-            Vector3 chest = path.Present.position;
             Vector3 right = body.rotation * Vector3.right;
             Vector3 extentAxis = new Vector3(Mathf.Abs(right.x), Mathf.Abs(right.y), Mathf.Abs(right.z));
             foreach (Collider hull in body.GetComponentsInChildren<Collider>())
@@ -51,9 +53,11 @@ namespace OtterLocomotion
             Radius = hullRadius + margin;
 
             var stations = new List<(float station, Vector3 offset)> { (-tailReach, Vector3.zero), (0f, Vector3.zero), (headReach, Vector3.zero) };
+            Vector3 anchorOffset = chest - path.Present.position;
             foreach (var (station, position) in pose)
             {
-                PathPoint point = path.Sample(station);
+                PathPoint point = station < 0f ? path.SamplePose(station, anchorOffset, poseSpan) : path.Sample(station);
+                if (station >= 0f) point.position += anchorOffset;
                 Vector3 offset = Quaternion.Inverse(point.Level) * (position - point.position);
                 int existing = stations.FindIndex(p => Mathf.Abs(p.station - station) < 1e-5f);
                 if (existing < 0) stations.Add((station, offset));
@@ -75,8 +79,8 @@ namespace OtterLocomotion
         }
 
         public bool Sweep(Func<float, PathPoint> sample, float end, float distance, float travelled,
-            bool maySeparate, bool requireExit, out float first, out Vector3 normal, out bool initialOverlap)
-            => Sweep(distance, maySeparate, requireExit, (probe, ahead) => Pose(probe, sample, end, travelled, ahead),
+            bool maySeparate, bool requireExit, out float first, out Vector3 normal, out bool initialOverlap, Vector3 anchorOffset = default)
+            => Sweep(distance, maySeparate, requireExit, (probe, ahead) => Pose(probe, sample, end, travelled, ahead, anchorOffset),
                 out first, out normal, out initialOverlap);
 
         // Correct a solver offset without spending route distance: sweep the current pose back
@@ -89,10 +93,11 @@ namespace OtterLocomotion
                 out _, out _, out _);
         }
 
-        Vector3 Pose((float station, Vector3 offset) probe, Func<float, PathPoint> sample, float end, float travelled, float ahead)
+        Vector3 Pose((float station, Vector3 offset) probe, Func<float, PathPoint> sample, float end, float travelled, float ahead,
+            Vector3 anchorOffset = default)
         {
             float station = ahead + probe.station;
-            PathPoint point = station < 0f ? path.Sample(station)
+            PathPoint point = station < 0f ? path.SamplePose(station, anchorOffset, anchorOffset.Equals(Vector3.zero) ? 0f : poseSpan)
                 : station <= end ? sample(station) : sample(end).Straight(station - end);
             return point.position + point.Level * probe.offset * (1f - Mathf.SmoothStep(0f, 1f, (travelled + ahead) / poseBlend));
         }
@@ -118,10 +123,10 @@ namespace OtterLocomotion
                     Collider collider = overlaps[i];
                     if (Ignored(collider)) continue;
                     initialOverlap = true;
-                    // The visible tail can overlap the clearance margin without ever touching
+                    // The visible tail can overlap the swept envelope without ever touching
                     // the chest's PhysX collider. Still certify continuous separation per probe.
-                    bool tailEscape = probe.station < 0f && IsConvex(collider);
-                    if ((!maySeparate && !tailEscape) || !TryEscape(collider, a)) return AtStart(out first);
+                    bool rear = probe.station < 0f;
+                    if ((!maySeparate && !rear) || !TryEscape(collider, a, rear)) return AtStart(out first);
                 }
 
                 float before = 0f;
@@ -177,11 +182,11 @@ namespace OtterLocomotion
             return count;
         }
 
-        bool TryEscape(Collider collider, Vector3 from)
+        bool TryEscape(Collider collider, Vector3 from, bool rear)
         {
             if (collider is MeshCollider mesh && !mesh.convex)
             {
-                if (mesh.sharedMesh == null || !mesh.sharedMesh.isReadable) return TryShellEscape(collider, from);
+                if (mesh.sharedMesh == null || !mesh.sharedMesh.isReadable) return TryOpaqueEscape(collider, from, rear);
                 if (!meshes.TryGetValue(mesh, out Triangle[] triangles))
                 {
                     Vector3[] vertices = mesh.sharedMesh.vertices;
@@ -193,30 +198,45 @@ namespace OtterLocomotion
                         triangles[i] = new Triangle(vertices[indices[3 * i]], vertices[indices[3 * i + 1]], vertices[indices[3 * i + 2]]);
                     meshes.Add(mesh, triangles);
                 }
-                escapes.Add((collider, triangles, false));
+                escapes.Add((collider, Escape.Mesh, triangles));
                 return true;
             }
-            if (!IsConvex(collider)) return TryShellEscape(collider, from);
+            if (!IsConvex(collider)) return TryOpaqueEscape(collider, from, rear);
             if ((collider.ClosestPoint(from) - from).sqrMagnitude < 1e-10f) return false;
-            escapes.Add((collider, null, false));
+            escapes.Add((collider, Escape.Convex, null));
             return true;
         }
 
-        bool TryShellEscape(Collider collider, Vector3 from)
+        bool TryOpaqueEscape(Collider collider, Vector3 from, bool rear)
         {
-            // With no readable triangles we may relax only the extra margin. Keep a continuous,
-            // non-overlapping sphere cast of the actual hull against this very collider.
+            if (rear && collider.bounds.SqrDistance(from) > 1e-10f)
+            {
+                escapes.Add((collider, Escape.RearBounds, null));
+                return true;
+            }
+            // Otherwise relax only the extra margin. Keep a continuous, non-overlapping
+            // sphere cast of the actual hull against this very collider.
             if (Touches(collider, from, hullRadius)) return false;
-            escapes.Add((collider, null, true));
+            escapes.Add((collider, Escape.Shell, null));
             return true;
         }
 
         bool Separates(Vector3 a, Vector3 b)
         {
             Vector3 motion = b - a;
-            foreach (var (collider, mesh, shellOnly) in escapes)
+            foreach (var (collider, how, mesh) in escapes)
             {
-                if (shellOnly)
+                if (how == Escape.RearBounds)
+                {
+                    // Minimise (a - p)·motion over the enclosing box. If even this lower
+                    // bound is nonnegative, distance to every possible face grows along the chord.
+                    Bounds bounds = collider.bounds;
+                    var absolute = new Vector3(Mathf.Abs(motion.x), Mathf.Abs(motion.y), Mathf.Abs(motion.z));
+                    if (Vector3.Dot(a - bounds.center, motion) < Vector3.Dot(bounds.extents, absolute) - 1e-8f)
+                        return false;
+                    continue;
+                }
+                if (how == Escape.Shell)
                 {
                     float distance = motion.magnitude;
                     if (Touches(collider, b, hullRadius) || Gap(collider, b) + 1e-4f < Gap(collider, a)) return false;
@@ -230,7 +250,7 @@ namespace OtterLocomotion
                     }
                     continue;
                 }
-                if (mesh == null)
+                if (how == Escape.Convex)
                 {
                     // Distance squared to a convex set is convex along a chord. An outward derivative
                     // at its start certifies the entire chord, not just its sampled endpoints.
@@ -268,10 +288,11 @@ namespace OtterLocomotion
         {
             for (int i = escapes.Count - 1; i >= 0; i--)
             {
-                var (collider, mesh, shellOnly) = escapes[i];
+                var (collider, how, mesh) = escapes[i];
                 bool inside = false;
-                if (shellOnly) inside = Touches(collider, point, Radius);
-                else if (mesh == null) inside = (point - collider.ClosestPoint(point)).sqrMagnitude <= Radius * Radius;
+                if (how == Escape.Shell) inside = Touches(collider, point, Radius);
+                else if (how == Escape.RearBounds) inside = collider.bounds.SqrDistance(point) <= Radius * Radius;
+                else if (how == Escape.Convex) inside = (point - collider.ClosestPoint(point)).sqrMagnitude <= Radius * Radius;
                 else foreach (Triangle face in mesh)
                 {
                     if (face.Near(point, point, Radius) && (point - face.Closest(point)).sqrMagnitude <= Radius * Radius)

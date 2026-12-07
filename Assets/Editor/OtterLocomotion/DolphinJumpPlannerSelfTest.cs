@@ -146,6 +146,7 @@ namespace OtterLocomotion.EditorTools
             Check("steering curvature eases into the yaw envelope", () => SmoothYawEnvelope(api));
             Check("collision rejoin can be swept before commit and preserves the original suffix", () => CollisionPreview(api));
             Check("steering a rejoin preserves the approved connector, apex, stages and recovery phase", () => SteeringAfterRejoin(api));
+            Check("max and reversed recovery steering keep every tangent inside the yaw envelope", RecoverySteeringEnvelope);
             Check("rejoin can retain the old route across the descending water crossing", () => CrossingRejoin(api));
             Check("a predicted bypass can include a clearance waypoint and expires after Advance", WaypointPreview);
             Check("safe entry candidate ends on the supplied wave and rejects a stale commit", () => SafeEntryPreview(api));
@@ -1542,6 +1543,51 @@ namespace OtterLocomotion.EditorTools
                 && SameBits(history, path.Past), "the cleared candidate rewound a stage or changed history");
             CheckWaterAndTrack(api, planner, path, Surface);
             return $"turned {accepted:F2}° without modifying the connector or rephasing the water handoff";
+        }
+
+        static string RecoverySteeringEnvelope()
+        {
+            const float Surface = 0.12f, Limit = 22f;
+            var results = new List<string>();
+            float worst = 0f;
+            foreach (bool reverse in new[] { false, true })
+            {
+                SwimPath path = NewPath(new Vector3(0f, Surface - 0.08f, 0f));
+                var settings = new DolphinJumpSettings { steerAngleDeg = Limit, steerRateDeg = 360f, rejoinLengthBL = 0.3f };
+                var planner = new DolphinJumpPlanner(settings, BodyLength, 0.37f);
+                Require(BeginFixture(planner, path, Surface, (s, h, o) => WaveTarget(s, h, o, Surface)), "yaw fixture did not launch");
+                if (reverse)
+                {
+                    Vector3 toward = Quaternion.AngleAxis(13f, Vector3.up) * Vector3.forward;
+                    Require(planner.TryCreateSteerCandidate(path, toward, 1f, out var turn)
+                        && planner.TryCommitCandidate(path, turn), "could not set up the incoming turn before its reversal");
+                }
+                path.Advance(planner.ReentryEnd + 0.11f);
+                path.RecordContactMotion(Array.Empty<PathPoint>());
+                Require(planner.TryCreateRejoinCandidate(path, planner.ReentryEnd + 0.43f, 0f, default, out var join)
+                    && planner.TryCommitCandidate(path, join), "could not commit the wet collision connector");
+                var before = path.Future.ToArray();
+                Vector3 heading = planner.SteeringHeading;
+                float progress = planner.RouteProgress, travelled = path.Travelled;
+                if (planner.TryCreateSteerCandidate(path, reverse ? Vector3.left : Vector3.right, 1f, out var candidate))
+                {
+                    float max = 0f, end = candidate.Samples[candidate.Samples.Count - 1].s;
+                    for (float ds = 0f; ds < end; ds += 0.0005f)
+                        max = Mathf.Max(max, Mathf.Abs(Vector3.SignedAngle(Vector3.forward, Horizontal(candidate.Sample(ds).Ahead), Vector3.up)));
+                    max = Mathf.Max(max,
+                        Mathf.Abs(Vector3.SignedAngle(Vector3.forward, Horizontal(candidate.Sample(end).Ahead), Vector3.up)));
+                    worst = Mathf.Max(worst, max);
+                    results.Add($"{(reverse ? "reversal" : "maximum")}: {max:F3}°");
+                }
+                else
+                    results.Add($"{(reverse ? "reversal" : "maximum")}: vetoed");
+                Require(SameBits(before, path.Future) && SameBits(heading, planner.SteeringHeading) && path.Travelled == travelled
+                    && planner.RouteProgress == progress && planner.StageAt(progress) == DolphinJumpStage.Recovery,
+                    "a recovery preview modified the clear path, heading, or stage");
+            }
+            string report = string.Join("; ", results);
+            Require(worst <= Limit + 0.01f, $"a generated recovery tangent overshot ±{Limit}°; {report}");
+            return report;
         }
 
         static string ContactIsNotProgress()

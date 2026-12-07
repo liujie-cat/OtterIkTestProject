@@ -10,6 +10,7 @@ namespace OtterLocomotion
         readonly float phase, middle, reach, weight;
         public readonly float Stride, Amplitude;
         public float Reach => reach;
+        public float Baseline => middle;
 
         public DolphinJumpWave(double start, float phase, float stride, float amplitude, float middle, float reach, float weight)
         {
@@ -56,6 +57,7 @@ namespace OtterLocomotion
     {
         const float TrackingToleranceSquared = 1e-6f;
         const float WetPaceBoost = 0.12f;
+        const int AlignmentRetryLimit = 4;
         readonly Rigidbody body;
         readonly SwimPath path;
         readonly Water water;
@@ -63,7 +65,7 @@ namespace OtterLocomotion
         readonly DolphinJumpSettings settings;
         readonly DolphinJumpPlanner planner;
         readonly Vector3 chestOffset;
-        readonly float length, tailReach, surface, nominalPace;
+        readonly float length, tailReach, surface, nominalPace, poseSpan;
         readonly List<Vector3> contactPositions = new List<Vector3>(4);
         readonly List<PathPoint> measured = new List<PathPoint>(4);
 
@@ -76,11 +78,11 @@ namespace OtterLocomotion
         Quaternion contactFrame;
         int contactId;
         float pending, remainingFrameBlend, pace, forwardRate, followedDistance, stepTime, stepDuration, releasedProgress;
-        int blockedRetry;
-        bool driving, hasContact, leavingContact, releaseInPlace;
+        int blockedRetry, alignmentRetries;
+        bool driving, hasContact, leavingContact, releaseInPlace, aligning, repairAlignment;
 
         public DolphinJumpRuntime(Rigidbody body, SwimPath path, Water water, DolphinJumpSettings settings,
-            float length, Vector3 chestOffset, float headReach, float tailReach, float pace, DolphinJumpWave wave,
+            float length, Vector3 chestOffset, float headReach, float tailReach, float pace, float reachScale, DolphinJumpWave wave,
             IReadOnlyList<(float station, Vector3 position)> pose)
         {
             this.body = body;
@@ -93,9 +95,10 @@ namespace OtterLocomotion
             this.pace = forwardRate = nominalPace = pace;
             Wave = wave;
             surface = water.SurfaceY;
+            poseSpan = tailReach + headReach + 0.1f * length;
             clearance = new DolphinJumpClearance(body, path, length, water.FloorY,
-                settings.minRadiusBL * length, settings.clearanceBL * length, headReach, tailReach, pose);
-            planner = new DolphinJumpPlanner(settings, length, wave.Phase(path.ExactTravelled));
+                settings.minRadiusBL * length, settings.clearanceBL * length, headReach, tailReach, poseSpan, Chest, pose);
+            planner = new DolphinJumpPlanner(settings, length, wave.Phase(path.ExactTravelled), reachScale);
         }
 
         public bool Active { get; private set; }
@@ -208,7 +211,7 @@ namespace OtterLocomotion
             preSolveChest = Chest;
             contactPositions.Clear();
             hasContact = false;
-            releaseInPlace = false;
+            releaseInPlace = aligning = repairAlignment = false;
             pending = 0f;
             driving = true;
             if (!WaterAvailable)
@@ -221,21 +224,29 @@ namespace OtterLocomotion
             if (offset.sqrMagnitude > TrackingToleranceSquared)
             {
                 // Reacquire the approved station at bounded speed before spending more arc.
-                // A tracking error neither adds history nor changes the committed route.
                 Vector3 move = Vector3.ClampMagnitude(-offset, nominalPace * dt);
                 body.angularVelocity = Vector3.zero;
-                body.velocity = clearance.CanAlign(offset, move, Progress) ? move / dt : Vector3.zero;
+                if (alignmentRetries < AlignmentRetryLimit && clearance.CanAlign(offset, move, Progress))
+                {
+                    aligning = true;
+                    body.velocity = move / dt;
+                    return;
+                }
+
+                body.velocity = Vector3.zero;
+                repairAlignment = ++alignmentRetries >= AlignmentRetryLimit;
                 return;
             }
+            alignmentRetries = 0;
 
             // Wet stroke intent can only change the fixed-step arc budget. Render-sampled
             // web forces are never submitted to the body while the curve owns it.
-            float wetDrive = WaterWeight > 0f ? Mathf.Clamp01(hindDrive) * WetShare(path.Sample(-0.45f * length).position) : 0f;
+            float wetDrive = WaterWeight > 0f ? Mathf.Clamp01(hindDrive) * WetShare(path.SamplePose(-0.45f * length).position) : 0f;
             float drivenPace = nominalPace * (1f + WetPaceBoost * wetDrive);
             float ahead = settings.collisionLookAheadBL * length;
             if (path.Future.Count == 0)
             {
-                if (blockedRetry-- <= 0 && !Reroute(0f, contactNormal))
+                if (blockedRetry-- <= 0 && !Reroute(path.Present, 0f, contactNormal))
                 {
                     blockedRetry = 4;
                     if (Stage == DolphinJumpStage.Recovery)
@@ -259,7 +270,7 @@ namespace OtterLocomotion
             if (clear > 0f && clearance.Sweep(path.Sample, clear, Mathf.Min(clear, prediction),
                 Progress, leavingContact, false, out float hitAt, out Vector3 normal, out initialOverlap))
             {
-                if (blockedRetry-- <= 0 && Reroute(hitAt, normal)) clear = path.FutureLength;
+                if (blockedRetry-- <= 0 && Reroute(path.Present, hitAt, normal)) clear = path.FutureLength;
                 else
                 {
                     if (blockedRetry < 0) blockedRetry = 4;
@@ -347,12 +358,39 @@ namespace OtterLocomotion
                 if (!preSolveChest.Equals(anchor.position))
                 {
                     anchor.position = preSolveChest;
-                    path.AnchorPresent(anchor);
+                    path.AnchorWithPose(anchor, poseSpan);
                 }
                 contactPositions.Add(Chest);
                 double before = path.ExactTravelled;
                 RecordContact(contactPositions, contactNormal);
                 followedDistance = (float)(path.ExactTravelled - before);
+                return false;
+            }
+            if (repairAlignment)
+            {
+                PathPoint anchor = path.Present;
+                anchor.position = Chest;
+                anchor.curve = null;
+                alignmentRetries = 0;
+                // A barrier may separate the chest from its old target. Only after the solver
+                // rules out contact, preview from the actual pose without spending a stage knot.
+                if (Reroute(anchor, 0f, Vector3.zero)) return false;
+
+                // No clearance-approved connector. Release stopped at the actual pose, neither
+                // following a blocked chord nor adding invented history.
+                path.AnchorWithPose(anchor, poseSpan);
+                path.ReplaceFuture(System.Array.Empty<PathPoint>());
+                body.velocity = body.angularVelocity = Vector3.zero;
+                ReleasedInPlace = true;
+                Stop();
+                return true;
+            }
+            if (aligning)
+            {
+                float before = Vector3.Distance(preSolveChest, path.Present.position);
+                float after = Vector3.Distance(Chest, path.Present.position);
+                alignmentRetries = before - after >= Mathf.Min(0.25f * nominalPace * stepDuration, 0.001f)
+                    ? 0 : alignmentRetries + 1;
                 return false;
             }
             bool advancing = pending > 0f;
@@ -395,7 +433,7 @@ namespace OtterLocomotion
         void RecordContact(IReadOnlyList<Vector3> positions, Vector3 normal)
         {
             contactNormal = normal;
-            blockedRetry = 0;
+            blockedRetry = alignmentRetries = 0;
             leavingContact = true;
             PathPoint from = path.Present;
             Vector3 after = positions.Count == 0 ? from.position : positions[positions.Count - 1];
@@ -433,7 +471,7 @@ namespace OtterLocomotion
             return axis == Vector3.zero ? 0f : 2f * Mathf.Atan2(sine, Mathf.Abs(q.w));
         }
 
-        bool Reroute(float hitAt, Vector3 normal)
+        bool Reroute(PathPoint start, float hitAt, Vector3 normal)
         {
             float at = Progress;
             float blend = path.Future.Count == 0 ? remainingFrameBlend : 0f;
@@ -451,7 +489,7 @@ namespace OtterLocomotion
                 {
                     // A waypoint at the unvisited apex still needs a full connector after it.
                     join = Mathf.Min(latestJoin, Mathf.Max(join, planner.ApexS + gap - blend));
-                    if (planner.TryCreateRejoinCandidate(path, join, planner.CommittedAt(planner.ApexS), blend, contactFrame, out var viaApex)
+                    if (planner.TryCreateRejoinCandidate(path, start, join, planner.CommittedAt(planner.ApexS), blend, contactFrame, out var viaApex)
                         && CommitIfClear(viaApex)) return true;
                 }
                 else
@@ -465,7 +503,7 @@ namespace OtterLocomotion
                         if (later > join && TryJoin(later)) return true;
                     }
                 }
-                Vector3 heading = Level(path.Present.Ahead), side = Vector3.Cross(Vector3.up, heading);
+                Vector3 heading = Level(start.Ahead), side = Vector3.Cross(Vector3.up, heading);
                 if (Vector3.Dot(normal, side) < 0f) side = -side;
                 float station = at + Mathf.Max(0.45f * length, hitAt);
                 if (!planner.ApexAbandoned && at < planner.ApexS && join >= planner.ApexS) station = planner.ApexS;
@@ -475,7 +513,7 @@ namespace OtterLocomotion
                     {
                         PathPoint waypoint = planner.CommittedAt(station);
                         waypoint.position += sign * side * (2.5f * clearance.Radius);
-                        if (planner.TryCreateRejoinCandidate(path, join, waypoint, blend, contactFrame, out var bypass)
+                        if (planner.TryCreateRejoinCandidate(path, start, join, waypoint, blend, contactFrame, out var bypass)
                             && CommitIfClear(bypass)) return true;
                     }
                 }
@@ -488,13 +526,13 @@ namespace OtterLocomotion
                 for (int i = 0; i < 7; i++)
                 {
                     float reach = (0.24f + 0.32f * i) * length;
-                    if (planner.TryCreateRecoveryCandidate(path, blend, contactFrame, reach, Wave.Reach, out var recovery)
+                    if (planner.TryCreateRecoveryCandidate(path, start, blend, contactFrame, reach, Wave.Reach, out var recovery)
                         && CommitIfClear(recovery)) return true;
                 }
                 return false;
             }
             if (Stage >= DolphinJumpStage.Reentry) return false;
-            Vector3 on = Level(path.Present.Ahead);
+            Vector3 on = Level(start.Ahead);
             Vector3 lateral = Vector3.Cross(Vector3.up, on);
             if (Vector3.Dot(normal, lateral) < 0f) lateral = -lateral;
             float angle = settings.reentryAngleDeg * Mathf.Deg2Rad;
@@ -502,16 +540,16 @@ namespace OtterLocomotion
             for (int span = 0; span < 3; span++)
             for (int side = 0; side < 3; side++)
             {
-                Vector3 point = path.Present.position + on * ((1.4f + span * 0.6f) * length)
+                Vector3 point = start.position + on * ((1.4f + span * 0.6f) * length)
                     + (side == 0 ? Vector3.zero : (side == 1 ? lateral : -lateral) * (2.5f * clearance.Radius));
                 point.y = surface;
                 var entry = new PathPoint { position = point, frame = down, weight = 1f };
-                if (planner.TryCreateSafeEntryCandidate(path, entry, blend, contactFrame, out var shorter) && CommitIfClear(shorter)) return true;
+                if (planner.TryCreateSafeEntryCandidate(path, start, entry, blend, contactFrame, out var shorter) && CommitIfClear(shorter)) return true;
             }
             return false;
 
             bool TryJoin(float station) =>
-                planner.TryCreateRejoinCandidate(path, station, blend, contactFrame, out var direct) && CommitIfClear(direct);
+                planner.TryCreateRejoinCandidate(path, start, station, null, blend, contactFrame, out var direct) && CommitIfClear(direct);
         }
 
         bool CommitIfClear(DolphinJumpPlanner.RouteCandidate candidate)
@@ -521,8 +559,9 @@ namespace OtterLocomotion
             foreach (float station in new[] { candidate.AirborneEnd, candidate.ReentryEnd, candidate.RecoveryEnd })
                 if (station > Progress && float.IsNegativeInfinity(water.Depth(candidate.Sample(station - Progress).position)))
                     return false;
-            return !clearance.Sweep(candidate.Sample, end, end, Progress, leavingContact, true, out _, out _, out _)
-                && planner.TryCommitCandidate(path, candidate);
+            Vector3 anchorOffset = candidate.Start.position - path.Present.position;
+            return !clearance.Sweep(candidate.Sample, end, end, Progress, leavingContact, true, out _, out _, out _, anchorOffset)
+                && planner.TryCommitCandidate(path, candidate, poseSpan);
         }
 
         static Vector3 Level(Vector3 v) => Vector3.ProjectOnPlane(v, Vector3.up).normalized;

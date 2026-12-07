@@ -249,6 +249,10 @@ namespace OtterLocomotion.EditorTools
                 Check("a tail-only convex overlap can be left without chest contact", TailOnlyEscape);
                 Check("non-contact drift preserves route, history and unvisited milestones", NonContactDrift);
                 Check("contact after drift measures only the contact step", ContactAfterDrift);
+                Check("launch preserves the rendered spine and tail across the anchor", RenderedLaunchSeam);
+                Check("a blocked non-contact correction recovers or releases without false progress", BlockedCorrection);
+                Check("rear-only non-convex overlaps can separate without chest contact", RearMeshEscape);
+                Check("takeoff pace changes reach while preserving the physical apex", PaceSetsReach);
             }
             finally { Physics.simulationMode = saved; }
             lines.Insert(0, $"# dolphin jump runtime: {lines.Count - failed}/{lines.Count} pass");
@@ -911,6 +915,187 @@ namespace OtterLocomotion.EditorTools
                 && Vector3.Distance(f.path.Sample(-0.005f - recorded).position, behind.position) < 2e-6f,
                 $"contact step recorded {recorded:F4} m instead of its own movement, or changed the preceding route");
             return $"recorded {recorded:F4} m of contact, excluding the earlier drift";
+        }
+
+        static string RenderedLaunchSeam()
+        {
+            using var f = new Fixture();
+            Transform Node(string name, Transform parent, float behind)
+            {
+                var t = new GameObject(name).transform;
+                t.SetParent(parent, false);
+                t.localPosition = Vector3.back * (behind * f.length);
+                return t;
+            }
+
+            var parent = f.body.transform;
+            var hip = Node(OtterRig.Hip, parent, 0.36f);
+            var torso = Node("Torso shadow", parent, 0.18f);
+            var chest = Node(OtterRig.Chest, parent, 0f);
+            var tailRoot = Node(OtterRig.TailRoot, hip, 0.10f);
+            Node("c_tail_01.x", tailRoot, 0.21f);
+            var decoupler = parent.gameObject.AddComponent<SpineDecouplerWithShadows>();
+            decoupler.spineJoints = Array.Empty<Transform>();
+            decoupler.shadowNodes.AddRange(new[] { hip, torso, chest });
+            var composer = parent.gameObject.AddComponent<SpineComposer>();
+            composer.decoupler = decoupler;
+            f.rider.composer = composer;
+            Call(composer, "Start");
+            Call(f.rider, "Start");
+            Set(f.rider, "water", f.water);
+            Set(f.rider, "laid", 1f);
+            var tail = parent.gameObject.AddComponent<TailRudder>();
+            tail.track = f.rider;
+            Call(tail, "Start");
+            var tailGoal = (Vector3[])typeof(TailRudder).GetField("goal", Instance).GetValue(tail);
+            Vector3[] Pose()
+            {
+                Call(f.rider, "Lay", true);
+                Call(composer, "LateUpdate");
+                Call(tail, "Shape", 0f, true, 0f);
+                return new[] { torso.position, hip.position, tailGoal[tailGoal.Length - 1] };
+            }
+
+            f.path.Shift(new Vector3(0.04f, -0.19f * f.length, 0f));
+            PathPoint tip = f.path.Sample(-0.001f);
+            Vector3[] before = Pose();
+            f.Begin();
+            Vector3[] after = Pose();
+            Require(tip.Equals(f.path.Sample(-0.001f)), "the pose bridge rewrote factual history");
+            float first = before.Zip(after, Vector3.Distance).Max(), largest = 0f;
+            for (int tick = 0; tick < 48; tick++)
+            {
+                f.Step();
+                before = after;
+                after = Pose();
+                largest = Mathf.Max(largest, before.Zip(after, Vector3.Distance).Max());
+            }
+            Require(first < 0.004f * f.length && largest < 0.12f * f.length,
+                $"anchor changed torso/hips/tail before any physics by {first:F4} m; max crossing step={largest:F4} m");
+            return $"takeoff shift {first:F5} m, max rendered crossing step {largest:F4} m with unchanged factual history";
+        }
+
+        static string BlockedCorrection()
+        {
+            var results = new List<string>();
+            foreach (var (early, blockExit) in new[] { (true, false), (false, false), (true, true) })
+            {
+                using var f = new Fixture();
+                if (early)
+                {
+                    f.Begin();
+                    f.DriveTo(DolphinJumpStage.Airborne);
+                }
+                else ToLateRecovery(f);
+
+                float progress = f.Progress, travelled = f.path.Travelled, phase = f.Phase;
+                bool visited = f.ApexVisited;
+                DolphinJumpStage stage = f.Stage;
+                Vector3 approved = f.path.Present.position;
+                f.Presolve();
+                f.body.AddForce(Vector3.right * (0.96f * f.length / f.dt), ForceMode.VelocityChange);
+                Physics.Simulate(f.dt);
+                Call(f.rider, "FinishJumpStep");
+                Vector3 actual = f.body.position;
+                Require(f.Progress == progress && f.path.Travelled == travelled && f.path.Present.position.Equals(approved),
+                    "the injected solver drift was recorded as contact");
+                float barrierX = 0.5f * (approved.x + actual.x);
+                var wall = f.Box(new Vector3(barrierX, actual.y, actual.z), f.length * new Vector3(0.035f, 4f, 4f));
+                if (blockExit)
+                    f.Box(actual + 0.42f * f.length * Vector3.forward, f.length * new Vector3(20f, 20f, 0.05f));
+                int ticks = 0;
+                while (f.Active && approved.Equals(f.path.Present.position) && ticks++ < 40)
+                {
+                    f.Step();
+                    Require(f.body.position.x > wall.bounds.max.x + 0.22f * f.length, "drift correction crossed the barrier");
+                }
+                Require(!f.Active || !f.path.Present.position.Equals(approved),
+                    $"blocked {stage} correction remained on the unreachable route after {ticks} ticks");
+                Require(f.Progress == progress && f.path.Travelled == travelled && f.Phase == phase
+                    && f.ApexVisited == visited && (!f.Active || f.Stage == stage)
+                    && Vector3.Distance(f.body.position, f.path.Present.position) < 0.001f,
+                    "recovering from drift snapped the body or counted the untraversed distance");
+                results.Add($"{stage}: {(f.Active ? "clear route" : "atomic release")} after {ticks} ticks");
+                if (blockExit)
+                {
+                    Require(!f.Active && f.path.Future.Count == 0 && f.body.velocity.sqrMagnitude < 1e-10f
+                        && f.body.useGravity && f.body.drag == 4f
+                        && Mathf.Abs(f.rider.Height(actual) - (actual.y - f.water.SurfaceY)) < 0.001f,
+                        "an obstructed exit did not release at the physical pose with ordinary ownership restored");
+                }
+                else if (f.Active)
+                {
+                    for (int i = 0; i < 12 && f.Progress == progress; i++) f.Step();
+                    Require(f.Progress > progress && f.body.position.x > wall.bounds.max.x + 0.22f * f.length,
+                        "the new connector did not resume forward travel on the safe side of the barrier");
+                }
+            }
+            return string.Join("; ", results);
+        }
+
+        static string RearMeshEscape()
+        {
+            foreach (bool readable in new[] { true, false })
+            {
+                using var f = new Fixture();
+                var mesh = new Mesh();
+                try
+                {
+                    // A folded, open mesh lies wholly behind the tail probe; the first face
+                    // overlaps even the uninflated hull. Moving forward only increases the gap.
+                    var offsets = new[] { new Vector3(-0.16f, -0.2f, -1.16f), new Vector3(0.16f, -0.2f, -1.16f),
+                        new Vector3(0.16f, 0.2f, -1.16f), new Vector3(-0.16f, 0.2f, -1.16f),
+                        new Vector3(-0.16f, -0.2f, -1.32f), new Vector3(-0.16f, 0.2f, -1.32f) };
+                    mesh.vertices = offsets.Select(p => p * f.length).ToArray();
+                    mesh.triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 0, 3, 4, 3, 5 };
+                    var wall = f.Wall(mesh);
+                    if (!readable) mesh.UploadMeshData(true);
+                    Require(!wall.convex && wall.sharedMesh.isReadable == readable, "rear mesh setup did not preserve its read mode");
+                    f.Request();
+                    Require(f.Active, $"a separating rear-only {(readable ? "readable" : "unreadable")} mesh vetoed takeoff");
+                    for (int i = 0; i < 18; i++) f.Step();
+                    Require(f.Progress > 0.32f * f.length && f.Progress == f.path.Travelled,
+                        "the rear overlap stalled or was recorded as chest contact");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(mesh); }
+            }
+            return "left both readable and unreadable rear mesh overlaps while retaining factual route progress";
+        }
+
+        static string PaceSetsReach()
+        {
+            (float horizontal, float apex, int ticks) TakeoffAt(float paceBL)
+            {
+                using var f = new Fixture();
+                f.Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
+                f.Input(GestureKind.GoRelease);
+                f.Input(GestureKind.GoPress);
+                f.body.velocity = Vector3.forward * (paceBL * f.length);
+                Call(f.rider, "StartRequestedJump");
+                Require(f.Requests == 1 && f.Active, $"could not launch at {paceBL:F2} BL/s");
+                Vector3 start = f.body.position;
+                float expected = start.y + f.tuning.apexHeightBL * f.length;
+                Vector3 plannedEntry = f.path.Sample(f.Planner.AirborneEnd).position;
+                float maxBend = f.path.Future.Max(p => p.Curvature);
+                int ticks = 0;
+                while (!f.ApexVisited && f.Active && ticks++ < 400) f.Step();
+                float apex = f.body.position.y;
+                Require(f.ApexVisited && Mathf.Abs(apex - expected) < 1e-5f
+                    && Mathf.Abs(f.body.velocity.y) < 1e-5f && maxBend <= 1.001f / (f.tuning.minRadiusBL * f.length),
+                    "pace changed the physical apex, its tangent, or the radius bound");
+                f.DriveTo(DolphinJumpStage.Reentry);
+                Require(Vector3.Distance(f.body.position, plannedEntry) < 0.001f,
+                    "physical water crossing did not match the committed route");
+                return (f.body.position.z - start.z, apex, ticks);
+            }
+            var slow = TakeoffAt(1.2f);
+            var fast = TakeoffAt(2f);
+            Require(fast.horizontal > slow.horizontal + 0.12f && fast.ticks < slow.ticks && fast.apex == slow.apex,
+                $"same height yielded reaches {slow.horizontal:F3}/{fast.horizontal:F3} m and apex ticks {slow.ticks}/{fast.ticks}");
+            Require(typeof(DolphinJumpSettings).GetFields().Where(p => !p.IsStatic && p.FieldType == typeof(float)
+                && !p.IsDefined(typeof(HideInInspector), false)).Select(p => p.Name)
+                .SequenceEqual(new[] { nameof(DolphinJumpSettings.apexHeightBL) }), "derived geometry appeared as a primary controller setting");
+            return $"water crossing reach {slow.horizontal:F3} → {fast.horizontal:F3} m; apex in {slow.ticks} → {fast.ticks} ticks";
         }
 
         static object Call(object target, string name, params object[] args) =>

@@ -146,8 +146,26 @@ namespace OtterLocomotion
         // When a physical anchor replaces a posed target, the old and new branches share a station
         // but not a position. Negative samples still terminate at the old, frozen endpoint.
         private PathPoint? historyTip;
+        private readonly List<PoseBridge> poseBridges = new List<PoseBridge>();
         // how far the present is on from the last point the past keeps a point at (m, 0 .. Spacing)
         private double onGrid;
+
+        private struct PoseBridge
+        {
+            public float station, span;
+            public Vector3 offset;
+
+            public void AddAt(float s, ref Vector3 shift, ref Vector3 slope)
+            {
+                if (s >= station) return;
+                // Carry the entire posed chain across the anchor without changing segment lengths.
+                // Farther back, return to the factual path with zero slope at both ends.
+                float taper = Mathf.Max(span, 4f * offset.magnitude);
+                float u = Mathf.Clamp01((station - s - span) / taper), v = 1f - u;
+                shift += offset * (v * v * v * (1f + u * (3f + 6f * u)));
+                slope += offset * (30f * u * u * v * v / taper);
+            }
+        }
 
         public SwimPath(float pastLength) => PastLength = Mathf.Max(Spacing, pastLength);
 
@@ -178,6 +196,7 @@ namespace OtterLocomotion
             past.Clear();
             future.Clear();
             historyTip = null;
+            poseBridges.Clear();
             onGrid = 0f;
             ExactTravelled = ExactForwardTravelled = 0.0;
             present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
@@ -228,10 +247,14 @@ namespace OtterLocomotion
 
         // Keep both sides of the branch; refitting the final historical span to the physical
         // anchor would move already-travelled interpolated samples, even if Past's knots stayed put.
-        internal void AnchorPresent(PathPoint anchor)
+        internal void AnchorPresent(PathPoint anchor) => AnchorWithPose(anchor, 0f);
+
+        internal void AnchorWithPose(PathPoint anchor, float poseSpan)
         {
             Revision++;
             historyTip ??= present;
+            if (poseSpan > 0f && !present.position.Equals(anchor.position))
+                poseBridges.Add(new PoseBridge { span = poseSpan, offset = anchor.position - present.position });
             anchor.s = 0f;
             anchor.curve = null;
             anchor.curveS = 0.0;
@@ -246,6 +269,17 @@ namespace OtterLocomotion
             past.Add(tip);
             historyTip = null;
             return true;
+        }
+
+        private void MovePoseBridges(double distance)
+        {
+            for (int i = poseBridges.Count - 1; i >= 0; i--)
+            {
+                PoseBridge bridge = poseBridges[i];
+                bridge.station = (float)(bridge.station - distance);
+                if (bridge.station < past[0].s) poseBridges.RemoveAt(i);
+                else poseBridges[i] = bridge;
+            }
         }
 
         /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
@@ -286,6 +320,7 @@ namespace OtterLocomotion
             ExactTravelled += distance;
             ExactForwardTravelled += distance;
             while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
+            MovePoseBridges(distance);
         }
 
         /// <summary>Moves the present on to a point, the path running there from where it was, locking what it passes;
@@ -382,6 +417,7 @@ namespace OtterLocomotion
             present.s = 0f;
             onGrid = (onGrid + distance) % Spacing;
             ExactTravelled += distance;
+            MovePoseBridges(distance);
         }
 
         /// <summary>How far the body lies along the path from the present on (0..1), until planned or moved on afresh.</summary>
@@ -417,6 +453,12 @@ namespace OtterLocomotion
             if (historyTip is PathPoint tip) historyTip = RotatedAround(tip, pivot, rotation);
             for (int i = 0; i < past.Count; i++) past[i] = RotatedAround(past[i], pivot, rotation);
             for (int i = 0; i < future.Count; i++) future[i] = RotatedAround(future[i], pivot, rotation);
+            for (int i = 0; i < poseBridges.Count; i++)
+            {
+                PoseBridge bridge = poseBridges[i];
+                bridge.offset = rotation * bridge.offset;
+                poseBridges[i] = bridge;
+            }
         }
 
         /// <summary>Rolls the whole path over about its own way at every point by an angle (deg, the positive way about
@@ -464,6 +506,23 @@ namespace OtterLocomotion
 
         /// <summary>The path a distance from the present (m; behind it negative), straight on past either end.</summary>
         public PathPoint Sample(float s) => s >= 0f ? Ahead(s) : Behind(s);
+
+        /// <summary>Display/clearance view of the same route, continuous across physical anchors. A preview
+        /// may supply the proposed offset before it is approved. Factual samples and travelled metres stay put.</summary>
+        internal PathPoint SamplePose(float s, Vector3 proposedOffset = default, float poseSpan = 0f)
+        {
+            if (s >= 0f || (poseBridges.Count == 0 && poseSpan <= 0f)) return Sample(s);
+            float at = past.Count == 0 ? s : Mathf.Max(s, past[0].s);
+            PathPoint point = Sample(at);
+            Vector3 shift = Vector3.zero, slope = Vector3.zero;
+            foreach (PoseBridge bridge in poseBridges) bridge.AddAt(at, ref shift, ref slope);
+            if (poseSpan > 0f)
+                new PoseBridge { span = poseSpan, offset = proposedOffset }.AddAt(at, ref shift, ref slope);
+            point.position += shift;
+            if (slope.sqrMagnitude > 1e-12f)
+                point.frame = Quaternion.FromToRotation(point.Ahead, point.Ahead + slope) * point.frame;
+            return point.Straight(s - at);
+        }
 
         private PathPoint Ahead(float s)
         {

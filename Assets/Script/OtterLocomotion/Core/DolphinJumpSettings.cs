@@ -11,39 +11,40 @@ namespace OtterLocomotion
         Recovery,
     }
 
-    /// <summary>Distances and limits used to plan one dolphin jump. Distances are in body lengths.</summary>
+    /// <summary>Distances and limits used to plan one dolphin jump. Distances are in body lengths.
+    /// Height is the controller's inspector control; the other values are retained for scripted tuning.</summary>
     [System.Serializable]
     public class DolphinJumpSettings
     {
         [Tooltip("Chest apex above the launch point (body lengths).")]
         [Range(0.45f, 3f)] public float apexHeightBL = 1.25f;
-        [Tooltip("Preferred launch-stage length (body lengths). May extend to meet apex and curvature.")]
+        [HideInInspector, Tooltip("Preferred launch-stage length (body lengths). May extend to meet apex and curvature.")]
         public float launchLengthBL = 1.4f;
-        [Tooltip("Preferred airborne length after launch (body lengths). May extend to meet apex and curvature.")]
+        [HideInInspector, Tooltip("Preferred airborne length after launch (body lengths). May extend to meet apex and curvature.")]
         public float airborneLengthBL = 4f;
-        [Tooltip("Downward chest tangent at water entry (degrees).")]
+        [HideInInspector, Tooltip("Downward chest tangent at water entry (degrees).")]
         public float reentryAngleDeg = 35f;
-        [Tooltip("Depth traversed before recovery (body lengths).")]
+        [HideInInspector, Tooltip("Depth traversed before recovery (body lengths).")]
         public float reentryDepthBL = 0.35f;
-        [Tooltip("Length over which the path flattens after reentry (body lengths).")]
+        [HideInInspector, Tooltip("Length over which the path flattens after reentry (body lengths).")]
         public float recoveryLengthBL = 2.2f;
-        [Tooltip("Tightest planner-generated bend radius (body lengths).")]
+        [HideInInspector, Tooltip("Tightest planner-generated bend radius (body lengths).")]
         public float minRadiusBL = 0.45f;
-        [Tooltip("Maximum horizontal steering from the launch heading (degrees).")]
+        [HideInInspector, Tooltip("Maximum horizontal steering from the launch heading (degrees).")]
         public float steerAngleDeg = 22f;
-        [Tooltip("Maximum accepted steering change per second (degrees).")]
+        [HideInInspector, Tooltip("Maximum accepted steering change per second (degrees).")]
         public float steerRateDeg = 30f;
-        [Tooltip("Future distance left unchanged before steering begins (body lengths).")]
+        [HideInInspector, Tooltip("Future distance left unchanged before steering begins (body lengths).")]
         public float steerLookAheadBL = 0.4f;
-        [Tooltip("Required obstacle clearance (body lengths).")]
+        [HideInInspector, Tooltip("Required obstacle clearance (body lengths).")]
         public float clearanceBL = 0.2f;
-        [Tooltip("Obstacle prediction distance (body lengths).")]
+        [HideInInspector, Tooltip("Obstacle prediction distance (body lengths).")]
         public float collisionLookAheadBL = 2f;
-        [Tooltip("Distance over which a contact frame correction is distributed (body lengths).")]
+        [HideInInspector, Tooltip("Distance over which a contact frame correction is distributed (body lengths).")]
         public float contactFrameBlendBL = 0.8f;
-        [Tooltip("Minimum collision connector length (body lengths).")]
+        [HideInInspector, Tooltip("Minimum collision connector length (body lengths).")]
         public float rejoinLengthBL = 1.8f;
-        [Tooltip("Distance for wet strokes to return during reentry and ordinary wave hold to blend after release (body lengths).")]
+        [HideInInspector, Tooltip("Distance for wet strokes to return during reentry and ordinary wave hold to blend after release (body lengths).")]
         public float forceBlendBL = 0.5f;
 
         private static readonly DolphinJumpSettings Defaults = new DolphinJumpSettings();

@@ -30,6 +30,9 @@ namespace OtterLocomotion.EditorTools
         static bool leaveBuoyancyOff, enableBuoyancyLate;
         static float strongestWetPush, largestSeamShift, largestTailTurn, largestSpineTurn, largestPhaseStep;
         static float jumpBuoyancyPush, releaseY, largestReleasedHeave;
+        static float priorVerticalSpeed, priorChestY, priorTargetHeight, returnAccel, returnStep, returnTargetStep, returnError;
+        static int ordinaryHoldTicks;
+        static bool sawRecoveryWave, heldOrdinaryWave;
         static int seamSamples;
         static bool queuedJumpImpulse, observedBatch;
         static Vector3 lastTailDirection, lastSpineDirection;
@@ -37,6 +40,7 @@ namespace OtterLocomotion.EditorTools
         static WebThrust webs;
         static LimbStrokeAnimator limbs;
         static readonly FieldInfo queuedImpulse = typeof(WebThrust).GetField("impulse", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo followingWave = typeof(PathRider).GetField("followingJumpWave", BindingFlags.Instance | BindingFlags.NonPublic);
         static Vector3 originalGravity, lastChest;
         static float obstructionProgress, obstructionTravel, contactArc;
         static int obstructionFrame;
@@ -81,6 +85,10 @@ namespace OtterLocomotion.EditorTools
             requests = lastFrame = 0;
             largestStep = strongestWetPush = largestSeamShift = largestTailTurn = largestSpineTurn = largestPhaseStep = 0f;
             jumpBuoyancyPush = largestReleasedHeave = 0f;
+            returnAccel = returnStep = returnTargetStep = returnError = 0f;
+            ordinaryHoldTicks = 0;
+            sawRecoveryWave = false;
+            heldOrdinaryWave = true;
             seamSamples = 0;
             queuedJumpImpulse = observedBatch = false;
             lastFixedTime = 0f;
@@ -110,8 +118,15 @@ namespace OtterLocomotion.EditorTools
             playback.captureFramerate = Mathf.RoundToInt(1f / Time.fixedDeltaTime);
             playback.segments = OtterInputPlayback.DolphinScript().Take(4).ToList();
             playback.segments.Add(new OtterInputPlayback.Segment("release W in Dolphin", 0.18f, OtterInputPlayback.Action.Idle));
-            playback.segments.Add(new OtterInputPlayback.Segment("repress W for jump", 0.3f, OtterInputPlayback.Action.Go, 0f));
-            playback.segments.Add(new OtterInputPlayback.Segment("airborne and recovery", 9f, OtterInputPlayback.Action.Idle));
+            // The baseline scenario measures ordinary dolphin hold, not the drift to the
+            // hull's natural flotation height when the player lets the dolphin gait expire.
+            if (enableBuoyancyLate)
+                playback.segments.Add(new OtterInputPlayback.Segment("repress W and continue Dolphin through handoff", 9.3f, OtterInputPlayback.Action.GoHold));
+            else
+            {
+                playback.segments.Add(new OtterInputPlayback.Segment("repress W for jump", 0.3f, OtterInputPlayback.Action.Go));
+                playback.segments.Add(new OtterInputPlayback.Segment("airborne and recovery", 9f, OtterInputPlayback.Action.Idle));
+            }
             deadline = EditorApplication.timeSinceStartup + 120.0;
         }
 
@@ -157,6 +172,20 @@ namespace OtterLocomotion.EditorTools
                 if (!completed) releaseY = body.position.y;
                 completed = true;
                 largestReleasedHeave = Mathf.Max(largestReleasedHeave, Mathf.Abs(body.position.y - releaseY));
+                if (enableBuoyancyLate && ordinaryHoldTicks < 8 && Time.fixedTime > lastFixedTime)
+                {
+                    bool following = (bool)followingWave.GetValue(rider);
+                    sawRecoveryWave |= following;
+                    if (!following && sawRecoveryWave)
+                    {
+                        ordinaryHoldTicks++;
+                        heldOrdinaryWave &= rider.Weight > 0.95f;
+                        returnError = Mathf.Abs(chest - (surface + rider.middle));
+                    }
+                    returnAccel = Mathf.Max(returnAccel, Mathf.Abs(body.velocity.y - priorVerticalSpeed) / (Time.fixedTime - lastFixedTime));
+                    returnStep = Mathf.Max(returnStep, Mathf.Abs(chest - priorChestY));
+                    returnTargetStep = Mathf.Max(returnTargetStep, Mathf.Abs(rider.Height(chestAt) - priorTargetHeight));
+                }
                 if (seamSamples < 6)
                 {
                     largestSeamShift = Mathf.Max(largestSeamShift, Vector3.Distance(chestAt, lastChest));
@@ -170,6 +199,9 @@ namespace OtterLocomotion.EditorTools
             lastSpineDirection = anchors[1].position - anchors[2].position;
             lastTailDirection = anchors[2].position - anchors[3].position;
             lastPhase = limbs.FlukePhase;
+            priorVerticalSpeed = body.velocity.y;
+            priorChestY = chest;
+            priorTargetHeight = rider.Height(chestAt);
             lastFixedTime = Time.fixedTime;
             previousY = ys;
             if (!playback.Finished && EditorApplication.timeSinceStartup < deadline) return;
@@ -187,10 +219,12 @@ namespace OtterLocomotion.EditorTools
             bool flotation = leaveBuoyancyOff
                 ? !buoyancy.enabled && !body.useGravity && frozenY && largestReleasedHeave < 0.001f
                 : buoyancy.enabled && restoredBuoyancy && body.useGravity && !frozenY;
+            bool baseline = !enableBuoyancyLate || ordinaryHoldTicks == 8 && heldOrdinaryWave && returnAccel < 8f
+                && returnStep < 0.008f && returnTargetStep < 0.008f && returnError < 0.008f;
             bool pass = requests == 1 && completed && strictOrder && route
                 && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
                 && (!batchedTicks || observedBatch)
-                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation);
+                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline;
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
@@ -199,7 +233,9 @@ namespace OtterLocomotion.EditorTools
                 + (testContact ? $", contact arc={contactArc:F4} m, factual contact={observedContact}, rejoined={rejoined}"
                     + $", route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
                 + (testForces ? $", changed flotation={changedForces}, active buoyancy push={jumpBuoyancyPush:F4} N, "
-                    + $"release flotation mode correct={flotation}, released heave={largestReleasedHeave:F4} m" : "");
+                    + $"release flotation mode correct={flotation}, released heave={largestReleasedHeave:F4} m" : "")
+                + (enableBuoyancyLate ? $", ordinary hold ticks={ordinaryHoldTicks}, wave kept={heldOrdinaryWave}, heave accel={returnAccel:F2} m/s², "
+                    + $"chest/target step={returnStep:F4}/{returnTargetStep:F4} m, final wave error={returnError:F4} m" : "");
             if (pass) Debug.Log(message);
             else
             {
@@ -257,6 +293,10 @@ namespace OtterLocomotion.EditorTools
                     && rider.Path.FutureLength < 0.18f * body.GetComponent<OtterLocomotionBrain>().BodyLength)
                 {
                     Vector3 position = body.position, velocity = body.velocity;
+                    // Move the current ordinary baseline away from the frozen launch height,
+                    // and isolate its transition from any heave of the usual periodic wave.
+                    rider.middle = startY - surface - 0.22f * body.GetComponent<OtterLocomotionBrain>().BodyLength;
+                    rider.rise = 0f;
                     bool uninitialized = buoyancy.Volume == 0f;
                     buoyancy.enabled = true;
                     changedForces = true;

@@ -7,6 +7,7 @@ namespace OtterLocomotion
 {
     public partial class PathRider
     {
+        private const float RecoveryBaselineAccel = 1.5f; // Desired maximum heave feed-forward from the baseline blend (m/s²).
         private OtterControls jumpControls;
         private DolphinJumpRuntime jump;
         private bool jumpRequested;
@@ -14,7 +15,7 @@ namespace OtterLocomotion
         private SphereCollider jumpCollider;
         private bool followingJumpWave;
         private double jumpReleasedAt, recoverySwum;
-        private float jumpForceBlend, recoveryRate, recoverySeamLength;
+        private float jumpForceBlend, recoveryRate, recoverySeamLength, recoveryBaselineLength;
         private DolphinJumpWave recoveryWave;
         private Vector3 lastRecoveryChest, recoverySeam;
 
@@ -74,7 +75,10 @@ namespace OtterLocomotion
                 frozenHeight ? chest.y : water.SurfaceY + middle, reach, animator.Fluke);
             float pace = Mathf.Clamp(Vector3.Dot(body.velocity, path.Present.Ahead), Cruise,
                 Mathf.Max(Cruise, jumpControls.gears.sprintSpeedBL * length));
-            var runtime = new DolphinJumpRuntime(body, path, water, settings, length, chestFromBody, headReach, tailReach, pace, wave, pose);
+            // Faster takeoff stretches the derived approach, not the apex control.
+            float reachScale = 1f + 0.18f * Mathf.Clamp01(pace / Cruise - 1f);
+            var runtime = new DolphinJumpRuntime(body, path, water, settings, length, chestFromBody,
+                headReach, tailReach, pace, reachScale, wave, pose);
             if (!runtime.TryBegin()) return;
 
             jump = runtime;
@@ -159,7 +163,12 @@ namespace OtterLocomotion
             recoveryWave = jump.Wave;
             jumpReleasedAt = path.ExactTravelled;
             recoverySwum = 0.0;
-            recoveryRate = Mathf.Max(0f, Vector3.Dot(body.velocity, now.Ahead)) / recoveryWave.Stride;
+            float releasePace = Mathf.Max(0f, Vector3.Dot(body.velocity, now.Ahead));
+            recoveryRate = releasePace / recoveryWave.Stride;
+            // The maximum second derivative of quintic ease is < 6. Size the transition at the
+            // release pace so a changed draft (including late buoyancy enable) does not jerk the heave servo.
+            recoveryBaselineLength = Mathf.Max(jumpForceBlend, Mathf.Max(Cruise, releasePace)
+                * Mathf.Sqrt(6f * Mathf.Abs(RecoveryBaselineOffset) / RecoveryBaselineAccel));
             lastRecoveryChest = jump.Chest;
             recoverySeamLength = 0f;
             recoverySeam = Vector3.zero;
@@ -230,8 +239,8 @@ namespace OtterLocomotion
             Vector3 chest = jump.Chest;
             float actualStep = Vector3.Distance(chest, lastRecoveryChest);
             lastRecoveryChest = chest;
-            // Keep the common wave through the force blend, and until the tail has passed any off-wave seam.
-            float settle = Mathf.Max(jumpForceBlend, recoverySeamLength + path.PastLength);
+            // Keep the common wave through the force and baseline blends, and until the tail has passed any off-wave seam.
+            float settle = Mathf.Max(recoveryBaselineLength, recoverySeamLength + path.PastLength);
             if (water == null || actualStep > 0.5f || recoverySwum >= settle || brain.Posture.Current != rolledTo
                 || Standing > 1e-3f || dive != null && (dive.Under || dive.DivingOrSurfacing) || w <= 1e-3f)
             {
@@ -265,13 +274,20 @@ namespace OtterLocomotion
         private PathPoint RecoveryPoint(float ahead, Vector3 heading, Vector3 anchor, float weight)
         {
             float distance = (float)recoverySwum + ahead;
-            float u = Mathf.Clamp01(distance / jumpForceBlend);
-            float blend = u * u * u * (10f + u * (-15f + 6f * u));
-            float change = rise * waveSize * waving - recoveryWave.Amplitude, v = 1f - u;
+            Vector3 amplitude = (rise * waveSize * waving - recoveryWave.Amplitude) * BlendAt(distance, jumpForceBlend);
+            Vector3 baseline = RecoveryBaselineOffset * BlendAt(distance, recoveryBaselineLength);
             return recoveryWave.Sample(wavePhase + ahead / recoveryWave.Stride, heading, anchor,
-                recoveryWave.Amplitude + blend * change, weight,
-                30f * u * u * v * v * change / jumpForceBlend,
-                60f * u * v * (1f - 2f * u) * change / (jumpForceBlend * jumpForceBlend), RecoverySeamAt(distance));
+                recoveryWave.Amplitude + amplitude.x, weight, amplitude.y, amplitude.z, RecoverySeamAt(distance) + baseline);
+        }
+
+        private float RecoveryBaselineOffset => water.SurfaceY + middle - recoveryWave.Baseline;
+
+        // Quintic value and its first two derivatives in route metres.
+        private static Vector3 BlendAt(float distance, float span)
+        {
+            float u = Mathf.Clamp01(distance / span), v = 1f - u;
+            return new Vector3(u * u * u * (10f + u * (-15f + 6f * u)),
+                30f * u * u * v * v / span, 60f * u * v * (1f - 2f * u) / (span * span));
         }
 
         private Vector3 RecoverySeamAt(float distance)

@@ -177,7 +177,7 @@ namespace OtterLocomotion
             : 1f - Mathf.Abs(planner.Coil.roll.left) / Mathf.Max(1e-4f, Mathf.Abs(planner.Coil.roll.total));
 
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
-        public Vector3 WayAhead(float distance) => path.Sample(distance + JumpShownAt).position;
+        public Vector3 WayAhead(float distance) => path.SamplePose(distance + JumpShownAt).position;
 
         /// <summary>How the way round a roll's coil turns the body that rides it, on average between two whiles from now
         /// (s): the coil and any turn under it as one, its roll about its own length too, as the body's own turn (rad/s,
@@ -253,9 +253,9 @@ namespace OtterLocomotion
         private float JumpHeight(Vector3 point)
         {
             float at = JumpShownAt;
-            PathPoint now = path.Sample(at);
+            PathPoint now = path.SamplePose(at);
             float along = Vector3.Dot(point - shadows[shadows.Length - 1].position, now.Ahead);
-            return path.Sample(at + along).position.y - water.SurfaceY;
+            return path.SamplePose(at + along).position.y - water.SurfaceY;
         }
 
         /// <summary>How far the way the hips came rises above the line straight back from them along their slope (m)
@@ -265,7 +265,7 @@ namespace OtterLocomotion
         {
             if (laid <= 0f || path == null) return 0f;
             Vector3 heading = Heading;
-            PathPoint hips = path.Sample(laidAt[0]);
+            PathPoint hips = path.SamplePose(laidAt[0]);
             float w = hips.weight;
             float behind = Vector3.Dot(point - shadows[0].position, heading);
             if (behind >= 0f) return 0f;
@@ -276,7 +276,7 @@ namespace OtterLocomotion
             for (int k = 0; k < 14; k++)
             {
                 float mid = 0.5f * (near + far);
-                PathPoint p = path.Sample(mid);
+                PathPoint p = path.SamplePose(mid);
                 y = p.position.y;
                 if (Vector3.Dot(p.position - hips.position, heading) > behind) near = mid;
                 else far = mid;
@@ -433,7 +433,7 @@ namespace OtterLocomotion
             Lay(laid > 1e-3f);
             // the posture as far over as the hips are, which carry the legs: held to the path as its frames have it, over
             // the top of a loop as well, and let go as they lie in the world
-            PathPoint hipsAt = path.Sample(laidAt[0]);
+            PathPoint hipsAt = path.SamplePose(laidAt[0]);
             brain.Posture.Roll(-Mathf.Lerp(WorldRoll(hipsAt), hipsAt.roll, hipsAt.weight));
             // the roll goes down the body as the path has it, not trailing down the chain or after it as well
             twist = 0f;
@@ -742,7 +742,7 @@ namespace OtterLocomotion
             int n = shadows.Length;
             Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
             float shownAt = maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : JumpShownAt;
-            PathPoint present = path.Sample(shownAt);
+            PathPoint present = path.SamplePose(shownAt);
             Vector3 chest = present.position, ahead = Vector3.zero;
             Vector3 up = fromRoot * (restBody * Vector3.up), bodyUp = Vector3.ProjectOnPlane(up, present.Ahead);
             // over the top of a loop the frames lie belly up (PathPoint.Level); and the body's roll about a way all but
@@ -760,14 +760,14 @@ namespace OtterLocomotion
                 for (int k = 0; k < 16; k++)
                 {
                     float mid = 0.5f * (near + far);
-                    PathPoint p = path.Sample(mid);
+                    PathPoint p = path.SamplePose(mid);
                     at = toRoot * (p.position - chest + p.Level * (roll * restOff[i]));
                     if ((at - ahead).sqrMagnitude < length * length) near = mid;
                     else far = mid;
                 }
                 laidAt[i] = 0.5f * (near + far);
                 Vector3 joint = ahead + (at - ahead).normalized * length;
-                PathPoint along = path.Sample(0.5f * (aheadAt + laidAt[i]));
+                PathPoint along = path.SamplePose(0.5f * (aheadAt + laidAt[i]));
                 float over = WorldRoll(along);
                 rollAt[i + 1] = rollSign * over;
                 if (based)
@@ -780,7 +780,7 @@ namespace OtterLocomotion
                 aheadAt = laidAt[i];
             }
             // the hips' own bone, which carries the tail and legs, along the path there
-            PathPoint hipsAt = path.Sample(laidAt[0]);
+            PathPoint hipsAt = path.SamplePose(laidAt[0]);
             float hipsOver = WorldRoll(hipsAt);
             rollAt[0] = rollSign * hipsOver;
             if (!based)
