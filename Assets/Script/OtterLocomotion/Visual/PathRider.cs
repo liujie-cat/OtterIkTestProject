@@ -245,8 +245,11 @@ namespace OtterLocomotion
             if (water == null || shadows == null) return 0f;
             if (JumpActive) return JumpHeight(point);
             float along = Vector3.Dot(point - shadows[shadows.Length - 1].position, Heading);
-            if (followingJumpWave)
+            if (blendingJumpHeave)
+            {
+                if (maneuvering) return path.SamplePose(along + JumpShownAt).position.y - water.SurfaceY;
                 return RecoveryPoint(along, Flat(path.Present.Ahead).normalized, point, Weight).position.y - water.SurfaceY;
+            }
             return middle + Track(along + Lead, wavePhase);
         }
 
@@ -453,13 +456,13 @@ namespace OtterLocomotion
         // the chest along its way instead (Steer), until it is over, or the body stands up or goes under
         private void Record(float w)
         {
-            rollLying = 0f;
             Vector3 chest = shadows[shadows.Length - 1].position, shown = transform.position;
             Vector3 actual = body.position - lastPosition;
             Vector3 moved = Flat(actual), went = Flat(shown - lastShown);
             lastPosition = body.position;
             lastShown = shown;
-            if (HasJumpWave) return;
+            if (JumpActive || blendingJumpHeave) return;
+            rollLying = 0f;
             bool fresh = !recording || moved.magnitude > 0.5f || went.magnitude > 0.5f;
             float travel = fresh ? 0f : moved.magnitude / Stride, t = Time.time, dt = Mathf.Max(1e-4f, Time.deltaTime);
             float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
@@ -472,8 +475,7 @@ namespace OtterLocomotion
             waving = w <= 1e-3f || fresh ? beating : Mathf.MoveTowards(waving, beating, travel / Mathf.Max(1e-3f, waveRamp));
             float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
             var gears = brain.controls != null ? brain.controls.Gears : null;
-            bool sentUnderParked = gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering;
-            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under) || sentUnderParked;
+            bool inPlace = PostureInPlace(gears);
             if (maneuvering && (fresh || inPlace)) Resume();
             if (!fresh && brain.Posture.Current != rolledTo)
             {
@@ -549,6 +551,10 @@ namespace OtterLocomotion
             rollVelocity = (path.Present.position - present.position) / dt;
         }
 
+        private bool PostureInPlace(GearMachine gears) =>
+            Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under)
+            || (gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering);
+
         // a roll over where the body is (standing up, or on its way through the depth) between the back and the belly,
         // from the roll the path has now onto the posture asked for, or back from partway if the brain turns back: over
         // the side the body is turning toward, or either at random going straight. It takes the time it takes to swim
@@ -604,7 +610,7 @@ namespace OtterLocomotion
         // a maneuver from where the chest is, up and down too rather than at the track's height the path keeps: the
         // way planned toward the posture asked for from the next physics step on (Steer); asked to turn back meanwhile,
         // the planner sees the target the other way up and starts afresh from where the way has brought the chest
-        private void BeginManeuver(Vector3 chest)
+        private void BeginManeuver(Vector3 chest, bool preserveHistory = false)
         {
             rolledTo = brain.Posture.Current;
             rolling = false;
@@ -612,9 +618,15 @@ namespace OtterLocomotion
             maneuvering = true;
             coiled = false;
             lying = 0f;
-            path.Shift(chest - path.Present.position);
+            if (preserveHistory)
+            {
+                PathPoint anchor = path.Present;
+                anchor.position = chest;
+                if (!chest.Equals(path.Present.position)) path.AnchorWithPose(anchor, path.PastLength);
+            }
+            else path.Shift(chest - path.Present.position);
             maneuverFrom = path.Travelled;
-            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, Heading));
+            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, preserveHistory ? path.Present.Ahead : Heading));
             floatHeight = chest.y - water.SurfaceY;
             target = path.Present.frame;
             planner.Release(Mathf.Abs(Mathf.DeltaAngle(0f, WorldRoll(path.Present))) > 90f);
@@ -648,7 +660,10 @@ namespace OtterLocomotion
             if (buoyancy != null && buoyancy.isActiveAndEnabled)
                 body.AddForce(Vector3.up * (body.mass * (accel.y - Physics.gravity.y) - buoyancy.Push), ForceMode.Force);
 
-            path.Advance(pace * dt);
+            // An ordinary maneuver can take over on the first recovered tick, when there is
+            // no future left. Plan from the seam before spending arc so its bend is carried.
+            bool newRecoveryManeuver = blendingJumpHeave && path.Future.Count == 0;
+            if (!newRecoveryManeuver) path.Advance(pace * dt);
             present = planner.Base(path);
             Vector3 heading = controls != null ? Flat(controls.Gears.BodyHeading) : Vector3.zero;
             heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Heading;
@@ -677,6 +692,7 @@ namespace OtterLocomotion
             float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
             float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
             planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor);
+            if (newRecoveryManeuver) path.Advance(pace * dt);
             coiled |= planner.Coil.On;
             if (!planner.Maneuvering || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
         }
@@ -716,6 +732,7 @@ namespace OtterLocomotion
             offTrack = present.position.y - Middle(lead) - waveSize * waving * Wave(lead, wavePhase);
             centre = present.position;
             centreFrame = PathPoint.Facing(Heading, false, centreFrame);
+            if (blendingJumpHeave) CarryRecoverySeam(present);
         }
 
         // how far a point's frame is rolled over from lying on its belly in the world (deg, wound on from its own
@@ -822,6 +839,7 @@ namespace OtterLocomotion
             }
             if (water == null) return;
             HandOver(Time.fixedDeltaTime);
+            if (blendingJumpHeave) PrepareRecoveryHandoff();
             if (maneuvering)
             {
                 Steer(Time.fixedDeltaTime);
@@ -838,25 +856,30 @@ namespace OtterLocomotion
                 rollAccel = k * k * (there.y - body.position.y) + 2f * holdDamping * k * (rollVelocity.y - body.velocity.y);
             }
             float w = Weight, held = Mathf.Max(w, rolled);
-            if (held <= 1e-3f || buoyancy == null || !buoyancy.isActiveAndEnabled) return;
-            float trackAccel = 0f;
-            if (followingJumpWave)
+            if (buoyancy == null || !buoyancy.isActiveAndEnabled || (!blendingJumpHeave && held <= 1e-3f)) return;
+            float accel;
+            if (blendingJumpHeave)
             {
-                trackAccel = RecoveryHold(k);
-                held = Mathf.Lerp(1f, held, Mathf.SmoothStep(0f, 1f, (float)recoverySwum / jumpForceBlend));
+                held = Mathf.Lerp(1f, held, BlendAt((float)recoverySwum, RecoveryHeaveEnd).x);
+                float rollShare = BlendAt((float)recoverySwum, jumpForceBlend).x * rolled / Mathf.Max(1e-3f, w + rolled);
+                accel = Mathf.Lerp(RecoveryHold(k), rollAccel, rollShare);
             }
-            else if (w > 1e-3f)
+            else
             {
-                float t = Time.time, phase = Phase(t), share = WaveShare;
-                float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
-                float p = 2f * Mathf.PI * phase, omega = 2f * Mathf.PI * beat;
-                float way = dive != null ? dive.Height(0f) : 0f, climb = dive != null ? dive.ClimbRate : 0f;
-                float goal = water.SurfaceY + middle + way + share * rise * Mathf.Cos(p) - (shadows[shadows.Length - 1].position.y - transform.position.y);
-                float goalSpeed = climb - share * rise * omega * Mathf.Sin(p), goalAccel = -share * rise * omega * omega * Mathf.Cos(p);
-                trackAccel = goalAccel + k * k * (goal - body.position.y) + 2f * holdDamping * k * (goalSpeed - body.velocity.y);
+                float trackAccel = 0f;
+                if (w > 1e-3f)
+                {
+                    float t = Time.time, phase = Phase(t), share = WaveShare;
+                    float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
+                    float p = 2f * Mathf.PI * phase, omega = 2f * Mathf.PI * beat;
+                    float way = dive != null ? dive.Height(0f) : 0f, climb = dive != null ? dive.ClimbRate : 0f;
+                    float goal = water.SurfaceY + middle + way + share * rise * Mathf.Cos(p) - (shadows[shadows.Length - 1].position.y - transform.position.y);
+                    float goalSpeed = climb - share * rise * omega * Mathf.Sin(p), goalAccel = -share * rise * omega * omega * Mathf.Cos(p);
+                    trackAccel = goalAccel + k * k * (goal - body.position.y) + 2f * holdDamping * k * (goalSpeed - body.velocity.y);
+                }
+                accel = (w * trackAccel + rolled * rollAccel) / (w + rolled);
             }
-            float accel = (w * trackAccel + rolled * rollAccel) / (w + rolled);
-            float gravityY = followingJumpWave && !body.useGravity ? 0f : Physics.gravity.y;
+            float gravityY = blendingJumpHeave && !body.useGravity ? 0f : Physics.gravity.y;
             float hold = body.mass * (accel - gravityY) - buoyancy.Push;
             body.AddForce(Vector3.up * (held * hold), ForceMode.Force);
         }

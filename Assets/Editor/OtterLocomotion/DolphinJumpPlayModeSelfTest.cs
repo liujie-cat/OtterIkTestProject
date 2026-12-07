@@ -27,7 +27,7 @@ namespace OtterLocomotion.EditorTools
         static bool started, completed, descending;
         static BoxCollider obstruction;
         static bool testContact, lateContact, batchedTicks, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
-        static bool leaveBuoyancyOff, enableBuoyancyLate;
+        static bool leaveBuoyancyOff, enableBuoyancyLate, diveOnRelease;
         static float strongestWetPush, largestSeamShift, largestTailTurn, largestSpineTurn, largestPhaseStep;
         static float jumpBuoyancyPush, releaseY, largestReleasedHeave;
         static float priorVerticalSpeed, priorChestY, priorTargetHeight, returnAccel, returnStep, returnTargetStep, returnError;
@@ -39,12 +39,38 @@ namespace OtterLocomotion.EditorTools
         static float lastPhase, lastFixedTime;
         static WebThrust webs;
         static LimbStrokeAnimator limbs;
+        static DiveAfterJump diveInput;
+        static bool measuredFirstDiveStep;
+        static float firstDiveBaselineStep, firstDiveAcceleration;
         static readonly FieldInfo queuedImpulse = typeof(WebThrust).GetField("impulse", BindingFlags.Instance | BindingFlags.NonPublic);
-        static readonly FieldInfo followingWave = typeof(PathRider).GetField("followingJumpWave", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo blendingHeave = typeof(PathRider).GetField("blendingJumpHeave", BindingFlags.Instance | BindingFlags.NonPublic);
         static Vector3 originalGravity, lastChest;
         static float obstructionProgress, obstructionTravel, contactArc;
         static int obstructionFrame;
         static Vector3 preContact;
+
+        // Feed the normal controls on their very first Update after the solver releases the jump.
+        sealed class DiveAfterJump : OtterControls.IInput
+        {
+            bool Ready => !Sent && !rider.JumpActive;
+            public bool Go => !Ready && !Sent && playback.Go;
+            public bool Back => Ready;
+            public Vector2 ScreenPosition => playback.ScreenPosition;
+            public bool Sent { get; private set; }
+            public float PressedAt, ReleaseTarget, ReleaseSpeed;
+            public bool Dive
+            {
+                get
+                {
+                    if (!Ready) return false;
+                    Sent = true;
+                    PressedAt = Time.fixedTime;
+                    ReleaseSpeed = body.velocity.y;
+                    ReleaseTarget = rider.Height(anchors[1].position);
+                    return true;
+                }
+            }
+        }
 
         static DolphinJumpPlayModeSelfTest() => EditorApplication.update += Tick;
 
@@ -61,6 +87,7 @@ namespace OtterLocomotion.EditorTools
         public static void RunBatchedFixed() => EnterPlay(5);
         public static void RunLeaveBuoyancyOff() => EnterPlay(6);
         public static void RunEnableBuoyancyLate() => EnterPlay(7);
+        public static void RunDiveOnRelease() => EnterPlay(8);
 
         static void EnterPlay(int mode)
         {
@@ -78,7 +105,8 @@ namespace OtterLocomotion.EditorTools
             testContact = mode == 2 || lateContact;
             batchedTicks = mode == 5;
             leaveBuoyancyOff = mode == 6;
-            enableBuoyancyLate = mode == 7;
+            diveOnRelease = mode == 8;
+            enableBuoyancyLate = mode == 7 || diveOnRelease;
             testForces = mode == 3 || leaveBuoyancyOff || enableBuoyancyLate;
             originalGravity = Physics.gravity;
             started = completed = descending = observedContact = rejoined = changedForces = restoredBuoyancy = false;
@@ -89,6 +117,9 @@ namespace OtterLocomotion.EditorTools
             ordinaryHoldTicks = 0;
             sawRecoveryWave = false;
             heldOrdinaryWave = true;
+            diveInput = null;
+            measuredFirstDiveStep = false;
+            firstDiveBaselineStep = firstDiveAcceleration = 0f;
             seamSamples = 0;
             queuedJumpImpulse = observedBatch = false;
             lastFixedTime = 0f;
@@ -150,6 +181,7 @@ namespace OtterLocomotion.EditorTools
                     apex = rider.JumpApexHeight;
                     lastChest = chestAt;
                     if (batchedTicks) Time.captureFramerate = Mathf.RoundToInt(0.5f / Time.fixedDeltaTime);
+                    if (diveOnRelease) playback.controls.InputOverride = diveInput = new DiveAfterJump();
                 }
                 else observedBatch |= Time.fixedTime - lastFixedTime > 1.5f * Time.fixedDeltaTime;
                 largestStep = Mathf.Max(largestStep, Vector3.Distance(chestAt, lastChest));
@@ -172,9 +204,16 @@ namespace OtterLocomotion.EditorTools
                 if (!completed) releaseY = body.position.y;
                 completed = true;
                 largestReleasedHeave = Mathf.Max(largestReleasedHeave, Mathf.Abs(body.position.y - releaseY));
-                if (enableBuoyancyLate && ordinaryHoldTicks < 8 && Time.fixedTime > lastFixedTime)
+                if (diveOnRelease && diveInput.Sent && !measuredFirstDiveStep && Time.fixedTime > diveInput.PressedAt)
                 {
-                    bool following = (bool)followingWave.GetValue(rider);
+                    measuredFirstDiveStep = true;
+                    firstDiveBaselineStep = Mathf.Abs(rider.Height(anchors[1].position)
+                        - playback.controls.DivePath.Height(0f) - diveInput.ReleaseTarget);
+                    firstDiveAcceleration = Mathf.Abs(body.velocity.y - diveInput.ReleaseSpeed) / (Time.fixedTime - diveInput.PressedAt);
+                }
+                if (enableBuoyancyLate && !diveOnRelease && ordinaryHoldTicks < 8 && Time.fixedTime > lastFixedTime)
+                {
+                    bool following = (bool)blendingHeave.GetValue(rider);
                     sawRecoveryWave |= following;
                     if (!following && sawRecoveryWave)
                     {
@@ -219,12 +258,14 @@ namespace OtterLocomotion.EditorTools
             bool flotation = leaveBuoyancyOff
                 ? !buoyancy.enabled && !body.useGravity && frozenY && largestReleasedHeave < 0.001f
                 : buoyancy.enabled && restoredBuoyancy && body.useGravity && !frozenY;
-            bool baseline = !enableBuoyancyLate || ordinaryHoldTicks == 8 && heldOrdinaryWave && returnAccel < 8f
+            bool baseline = !enableBuoyancyLate || diveOnRelease || ordinaryHoldTicks == 8 && heldOrdinaryWave && returnAccel < 8f
                 && returnStep < 0.008f && returnTargetStep < 0.008f && returnError < 0.008f;
+            bool dive = !diveOnRelease || measuredFirstDiveStep && firstDiveBaselineStep < 0.01f && firstDiveAcceleration < 8f
+                && playback.controls.DivePath.OverCrest && playback.controls.DivePath.Depth > 0.25f * length;
             bool pass = requests == 1 && completed && strictOrder && route
                 && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
                 && (!batchedTicks || observedBatch)
-                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline;
+                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive;
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
@@ -234,8 +275,10 @@ namespace OtterLocomotion.EditorTools
                     + $", route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
                 + (testForces ? $", changed flotation={changedForces}, active buoyancy push={jumpBuoyancyPush:F4} N, "
                     + $"release flotation mode correct={flotation}, released heave={largestReleasedHeave:F4} m" : "")
-                + (enableBuoyancyLate ? $", ordinary hold ticks={ordinaryHoldTicks}, wave kept={heldOrdinaryWave}, heave accel={returnAccel:F2} m/s², "
-                    + $"chest/target step={returnStep:F4}/{returnTargetStep:F4} m, final wave error={returnError:F4} m" : "");
+                + (enableBuoyancyLate && !diveOnRelease ? $", ordinary hold ticks={ordinaryHoldTicks}, wave kept={heldOrdinaryWave}, heave accel={returnAccel:F2} m/s², "
+                    + $"chest/target step={returnStep:F4}/{returnTargetStep:F4} m, final wave error={returnError:F4} m" : "")
+                + (diveOnRelease ? $", first dive tick={measuredFirstDiveStep}, baseline step={firstDiveBaselineStep:F4} m, "
+                    + $"accel={firstDiveAcceleration:F2} m/s², dive depth={playback.controls.DivePath.Depth:F3} m" : "");
             if (pass) Debug.Log(message);
             else
             {

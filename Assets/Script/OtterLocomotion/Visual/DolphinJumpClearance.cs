@@ -12,8 +12,9 @@ namespace OtterLocomotion
 
         readonly Rigidbody body;
         readonly SwimPath path;
+        readonly Water water;
         readonly PhysicsScene physics;
-        readonly float step, poseBlend, poseSpan, floor, hullRadius;
+        readonly float step, poseBlend, poseSpan, hullRadius;
         readonly List<(float station, Vector3 offset)> probes = new List<(float, Vector3)>();
         readonly List<(Collider collider, Escape how, Triangle[] mesh)> escapes = new List<(Collider, Escape, Triangle[])>();
         readonly Dictionary<MeshCollider, Triangle[]> meshes = new Dictionary<MeshCollider, Triangle[]>();
@@ -25,13 +26,13 @@ namespace OtterLocomotion
         public float Radius { get; }
         public float Step => step;
 
-        public DolphinJumpClearance(Rigidbody body, SwimPath path, float length, float floor,
+        public DolphinJumpClearance(Rigidbody body, SwimPath path, Water water, float length,
             float minRadius, float margin, float headReach, float tailReach, float poseSpan, Vector3 chest,
             IReadOnlyList<(float station, Vector3 position)> pose)
         {
             this.body = body;
             this.path = path;
-            this.floor = floor;
+            this.water = water;
             this.poseSpan = poseSpan;
             physics = body.gameObject.scene.GetPhysicsScene();
             step = Mathf.Min(0.045f, 0.09f * length);
@@ -112,6 +113,7 @@ namespace OtterLocomotion
             initialOverlap = false;
             bool blocked = false;
             int winner = int.MaxValue;
+            float floor = water.FloorY;
             foreach (var probe in probes)
             {
                 Vector3 a = pose(probe, 0f);

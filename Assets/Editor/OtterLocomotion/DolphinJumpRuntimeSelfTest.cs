@@ -136,7 +136,7 @@ namespace OtterLocomotion.EditorTools
                 foreach (var e in events) handler?.Invoke(e);
             }
 
-            public void Request()
+            public void Request(float? launchPaceBL = null)
             {
                 Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
                 Require(controls.Gears.Gait == Gait.Dolphin, "fixture did not enter Dolphin");
@@ -145,7 +145,21 @@ namespace OtterLocomotion.EditorTools
                 Input(GestureKind.GoRelease);
                 Input(GestureKind.GoPress);
                 Require(Requests == 1, "release/repress did not emit exactly one Jump");
+                if (launchPaceBL is float pace) body.velocity = Vector3.forward * (pace * length);
                 Call(rider, "StartRequestedJump");
+            }
+
+            public Buoyancy SetFlotation(bool afloat)
+            {
+                var buoyancy = body.gameObject.AddComponent<Buoyancy>();
+                Set(buoyancy, "body", body);
+                Set(buoyancy, "rider", rider);
+                Set(buoyancy, "water", water);
+                Set(buoyancy, "started", true);
+                buoyancy.enabled = afloat;
+                Call(buoyancy, "Float", afloat);
+                Call(rider, "Awake");
+                return buoyancy;
             }
 
             public void RepeatPress()
@@ -171,9 +185,9 @@ namespace OtterLocomotion.EditorTools
             public DolphinJumpPlanner Planner => (DolphinJumpPlanner)Jump.GetType().GetField("planner", Instance).GetValue(Jump);
             public Vector3 Steering => Planner.SteeringHeading;
 
-            public void Begin()
+            public void Begin(float? launchPaceBL = null)
             {
-                Request();
+                Request(launchPaceBL);
                 Require(Active && Stage == DolphinJumpStage.Launch && path.Future.Count > 0,
                     "the emitted Jump was never consumed into a committed Launch");
             }
@@ -190,7 +204,8 @@ namespace OtterLocomotion.EditorTools
                 Call(drag, "FixedUpdate");
                 Call(controls, "FixedUpdate");
                 Call(webs, "FixedUpdate");
-                Call(rider, "StepJump", dt);
+                if (Active) Call(rider, "StepJump", dt);
+                else Call(rider, "FixedUpdate");
             }
 
             public void DriveTo(DolphinJumpStage stage)
@@ -250,9 +265,14 @@ namespace OtterLocomotion.EditorTools
                 Check("non-contact drift preserves route, history and unvisited milestones", NonContactDrift);
                 Check("contact after drift measures only the contact step", ContactAfterDrift);
                 Check("launch preserves the rendered spine and tail across the anchor", RenderedLaunchSeam);
-                Check("a blocked non-contact correction recovers or releases without false progress", BlockedCorrection);
+                Check("a blocked non-contact correction uses a clear route without false progress", BlockedCorrection);
+                Check("an airborne blocked reroute retains control across later ticks in both buoyancy modes", ObstructedCorrection);
+                Check("a dry late recovery cannot hand off; it finds a nearby wet exit", DryRecoveryExit);
+                Check("dive on the first ordinary tick preserves the heave baseline and takes over", ImmediateDiveHandoff);
+                Check("posture on the first ordinary tick replans from the heave seam", ImmediatePostureHandoff);
                 Check("rear-only non-convex overlaps can separate without chest contact", RearMeshEscape);
                 Check("takeoff pace changes reach while preserving the physical apex", PaceSetsReach);
+                Check("a blocked pace extension retries the clear base launch", ObstructedPaceExtension);
             }
             finally { Physics.simulationMode = saved; }
             lines.Insert(0, $"# dolphin jump runtime: {lines.Count - failed}/{lines.Count} pass");
@@ -489,7 +509,7 @@ namespace OtterLocomotion.EditorTools
             Vector3 end, peak, direction;
             using (var clear = new Fixture())
             {
-                clear.Begin();
+                clear.Begin(1.2f);
                 end = clear.path.Sample(clear.path.FutureLength).position;
                 peak = clear.path.Sample(clear.Planner.ApexS).position;
                 direction = clear.path.Sample(clear.path.FutureLength).Ahead;
@@ -497,7 +517,7 @@ namespace OtterLocomotion.EditorTools
             using (var f = new Fixture())
             {
                 f.Box(end + 0.51f * f.length * direction, f.length * new Vector3(0.13f, 0.3f, 0.04f));
-                f.Request();
+                f.Request(1.2f);
                 head = !f.Active;
             }
             using (var f = new Fixture())
@@ -515,7 +535,7 @@ namespace OtterLocomotion.EditorTools
             using (var f = new Fixture())
             {
                 f.Box(peak + Vector3.up * (0.28f * f.length), f.length * new Vector3(1f, 0.05f, 0.55f));
-                f.Request();
+                f.Request(1.2f);
                 ceiling = !f.Active;
             }
             Require(tail && head && front && ceiling, $"blocked: historical tail={tail}, head lead={head}, front={front}, low ceiling={ceiling}");
@@ -640,11 +660,11 @@ namespace OtterLocomotion.EditorTools
             using var f = new Fixture();
             ToLateRecovery(f);
             bool final = false;
-            for (int i = 0; i < 30 && !final; i++)
+            for (int i = 0; i < 180 && !final; i++)
             {
                 f.Presolve();
                 float pending = (float)f.Jump.GetType().GetField("pending", Instance).GetValue(f.Jump);
-                final = pending == f.path.FutureLength;
+                final = pending > 0f && pending == f.path.FutureLength && f.water.Depth(f.path.Sample(pending).position) >= 0f;
                 Physics.Simulate(f.dt);
                 if (!final) Call(f.rider, "FinishJumpStep");
             }
@@ -978,7 +998,7 @@ namespace OtterLocomotion.EditorTools
         static string BlockedCorrection()
         {
             var results = new List<string>();
-            foreach (var (early, blockExit) in new[] { (true, false), (false, false), (true, true) })
+            foreach (bool early in new[] { true, false })
             {
                 using var f = new Fixture();
                 if (early)
@@ -1001,8 +1021,6 @@ namespace OtterLocomotion.EditorTools
                     "the injected solver drift was recorded as contact");
                 float barrierX = 0.5f * (approved.x + actual.x);
                 var wall = f.Box(new Vector3(barrierX, actual.y, actual.z), f.length * new Vector3(0.035f, 4f, 4f));
-                if (blockExit)
-                    f.Box(actual + 0.42f * f.length * Vector3.forward, f.length * new Vector3(20f, 20f, 0.05f));
                 int ticks = 0;
                 while (f.Active && approved.Equals(f.path.Present.position) && ticks++ < 40)
                 {
@@ -1016,14 +1034,7 @@ namespace OtterLocomotion.EditorTools
                     && Vector3.Distance(f.body.position, f.path.Present.position) < 0.001f,
                     "recovering from drift snapped the body or counted the untraversed distance");
                 results.Add($"{stage}: {(f.Active ? "clear route" : "atomic release")} after {ticks} ticks");
-                if (blockExit)
-                {
-                    Require(!f.Active && f.path.Future.Count == 0 && f.body.velocity.sqrMagnitude < 1e-10f
-                        && f.body.useGravity && f.body.drag == 4f
-                        && Mathf.Abs(f.rider.Height(actual) - (actual.y - f.water.SurfaceY)) < 0.001f,
-                        "an obstructed exit did not release at the physical pose with ordinary ownership restored");
-                }
-                else if (f.Active)
+                if (f.Active)
                 {
                     for (int i = 0; i < 12 && f.Progress == progress; i++) f.Step();
                     Require(f.Progress > progress && f.body.position.x > wall.bounds.max.x + 0.22f * f.length,
@@ -1031,6 +1042,159 @@ namespace OtterLocomotion.EditorTools
                 }
             }
             return string.Join("; ", results);
+        }
+
+        static string ObstructedCorrection()
+        {
+            foreach (bool afloat in new[] { false, true })
+            {
+                using var f = new Fixture();
+                var buoyancy = f.SetFlotation(afloat);
+                var constraints = f.body.constraints;
+                f.Begin();
+                f.DriveTo(DolphinJumpStage.Airborne);
+                float progress = f.Progress, travelled = f.path.Travelled;
+                Vector3 approved = f.path.Present.position;
+                f.Presolve();
+                f.body.AddForce(Vector3.right * (0.96f * f.length / f.dt), ForceMode.VelocityChange);
+                Physics.Simulate(f.dt);
+                Call(f.rider, "FinishJumpStep");
+                Vector3 held = f.body.position;
+                var correctionWall = f.Box(new Vector3(0.5f * (approved.x + held.x), held.y, held.z),
+                    f.length * new Vector3(0.035f, 4f, 4f));
+                var exitWall = f.Box(held + 0.20f * f.length * Vector3.forward, f.length * new Vector3(20f, 20f, 0.05f));
+                for (int i = 0; i < 16; i++)
+                {
+                    // Exercise the would-be ordinary producers both during failed repair and on the ticks after it.
+                    Call(buoyancy, "FixedUpdate");
+                    f.Step();
+                    Require(f.Active && f.Stage == DolphinJumpStage.Airborne && f.GearBody().airborne
+                        && !f.body.useGravity && (f.body.constraints & RigidbodyConstraints.FreezePositionY) == 0
+                        && f.body.drag == 0f && f.Progress == progress && f.path.Travelled == travelled
+                        && Vector3.Distance(f.body.position, held) < 0.001f,
+                        $"blocked airborne correction relinquished ownership or moved at tick {i + 1} (buoyancy {afloat})");
+                }
+                correctionWall.enabled = exitWall.enabled = false;
+                for (int i = 0; i < 650 && f.Active; i++) f.Step();
+                Require(!f.Active && f.water.Depth(f.body.position) >= 0f
+                    && f.body.constraints == constraints && f.body.useGravity == afloat && f.body.drag == 4f,
+                    $"did not restore ordinary ownership at a clear water exit (buoyancy {afloat})");
+                float release = f.body.position.y;
+                for (int i = 0; i < 4; i++)
+                {
+                    Call(buoyancy, "FixedUpdate");
+                    f.Step();
+                    Require(!f.Active && f.body.useGravity == afloat && f.body.constraints == constraints
+                        && (afloat ? Mathf.Abs(f.body.position.y - release) < 0.12f * f.length : f.body.position.y == release),
+                        $"ordinary physics did not resume cleanly after the wet exit (buoyancy {afloat})");
+                }
+            }
+            return "held 16 blocked ticks, then restored each flotation mode at a clear wet exit and stepped ordinary physics";
+        }
+
+        static string DryRecoveryExit()
+        {
+            using var f = new Fixture();
+            f.SetFlotation(false);
+            ToLateRecovery(f);
+            // The previously approved wave is now dry. Contact invalidates its residual future,
+            // and a clearance-only check of the dry pose must not hand back ordinary physics.
+            f.water.transform.position -= 0.36f * f.length * Vector3.up;
+            Physics.SyncTransforms();
+            Call(f.Jump, "RecordContact", new[] { f.body.position }, Vector3.back);
+            Vector3 start = f.body.position;
+            Require(f.water.Depth(start) < -0.15f * f.length, "fixture recovery was not suspended above the new water level");
+            float largest = 0f, bend = 0f;
+            for (int i = 0; i < 500 && f.Active; i++)
+            {
+                Vector3 previous = f.body.position;
+                f.Step();
+                largest = Mathf.Max(largest, Vector3.Distance(previous, f.body.position));
+                foreach (PathPoint p in f.path.Future) bend = Mathf.Max(bend, p.Curvature);
+            }
+            Require(!f.Active && f.water.Depth(f.body.position) >= 0f
+                && f.body.position.z > start.z && largest < 0.1f * f.length && bend <= 1.001f / (f.tuning.minRadiusBL * f.length),
+                $"dry recovery did not use a bounded nearby water exit: active={f.Active}, depth={f.water.Depth(f.body.position):F4} m, step={largest:F4} m");
+            float y = f.body.position.y;
+            for (int i = 0; i < 4; i++) f.Step();
+            Require(f.body.position.y == y && !f.body.useGravity
+                && (f.body.constraints & RigidbodyConstraints.FreezePositionY) != 0, "ordinary ticks froze at the wrong height");
+            return $"followed a bounded wet exit (depth {f.water.Depth(f.body.position):F3} m, max step {largest:F4} m)";
+        }
+
+        static string ImmediateDiveHandoff()
+        {
+            using var f = new Fixture();
+            f.SetFlotation(true);
+            f.rider.rise = 0f;
+            Set(f.rider, "dive", f.controls.DivePath);
+            ToLateRecovery(f);
+            f.rider.middle -= 0.22f * f.length;
+            Set(f.controls, "lastPosition", f.body.position - 0.3f * f.length * Vector3.forward);
+            for (int i = 0; f.Active && i < 60; i++) f.Step();
+            Require(!f.Active, "did not reach the ordinary heave seam");
+            float before = f.rider.Height(f.body.position), previous = before, previousWay = 0f, largestBaselineStep = 0f;
+            float releasePace = f.body.velocity.z;
+            // Bound the added baseline motion separately from the steep dive's natural vertical travel.
+            float span = (float)typeof(PathRider).GetField("recoveryBaselineLength", Instance).GetValue(f.rider);
+            float maxBaselineSlope = 1.875f * Mathf.Abs(f.rider.middle - before) / span;
+            f.Input(GestureKind.BackPress, GestureKind.DivePress);
+            Set(f.rider.animator, "<Fluke>k__BackingField", 0f);
+            Require(f.controls.Gears.Diving && f.controls.Gears.Gait != Gait.Dolphin, "first ordinary input did not request a dive off-gait");
+            for (int i = 0; i < 65; i++)
+            {
+                if (i == 0) Call(f.controls, "StepDive");
+                else f.controls.DivePath.Step(f.controls.dive, true, false, releasePace * f.dt, 0f, 8f, f.dt);
+                f.body.velocity = new Vector3(0f, f.body.velocity.y, releasePace);
+                Vector3 position = f.body.position;
+                f.Step();
+                float height = f.rider.Height(f.body.transform.position);
+                float way = f.controls.DivePath.Height(0f);
+                float baselineStep = Mathf.Abs((height - way) - (previous - previousWay));
+                largestBaselineStep = Mathf.Max(largestBaselineStep, baselineStep);
+                if (i == 0)
+                    Require(Mathf.Abs(height - before) < 0.008f && f.controls.DivePath.Under && way == 0f
+                        && Mathf.Abs(f.body.velocity.y) < 0.08f && f.path.Present.Ahead.y > -0.1f,
+                        $"first dive tick skipped the heave seam: target {before:F4}->{height:F4} m, dive={way:F4} m, vy={f.body.velocity.y:F3} m/s");
+                Require(baselineStep <= maxBaselineSlope * Vector3.Distance(position, f.body.position) + 0.001f,
+                    $"baseline skipped at dive tick {i + 1}: {baselineStep:F4} m of heave outside the distance blend");
+                previous = height;
+                previousWay = way;
+            }
+            float ordinaryTarget = f.rider.middle + f.controls.DivePath.Height(0f);
+            Require(f.controls.DivePath.OverCrest && Mathf.Abs(previous - ordinaryTarget) < 0.015f
+                && f.body.position.y < Surface - 0.2f * f.length,
+                $"the ordinary dive did not take over smoothly: target={previous:F4}/{ordinaryTarget:F4} m, max baseline step={largestBaselineStep:F4} m");
+            return $"first tick preserved the launch baseline, then handed to the ordinary dive (max baseline step {largestBaselineStep:F4} m)";
+        }
+
+        static string ImmediatePostureHandoff()
+        {
+            using var f = new Fixture();
+            f.SetFlotation(true);
+            f.rider.rise = 0f;
+            ToLateRecovery(f);
+            f.rider.middle -= 0.22f * f.length;
+            for (int i = 0; f.Active && i < 60; i++) f.Step();
+            Require(!f.Active, "did not reach the ordinary heave seam");
+            float before = f.rider.Height(f.body.position), releaseY = f.body.position.y;
+            PathPoint seam = f.path.Present;
+            PathPoint old = f.path.Sample(-0.08f);
+            float travelled = f.path.Travelled;
+            f.Input(GestureKind.BackPress, GestureKind.BackPress);
+            var brain = f.body.GetComponent<OtterLocomotionBrain>();
+            brain.Posture.Step(f.controls.Gears.Posture, "first ordinary tick", 0f);
+            Require(brain.Posture.Current == Posture.Supine, "did not request the next posture");
+            f.Step();
+            Require(f.rider.Maneuvering && f.path.Future.Count > 0
+                && Mathf.Abs(f.rider.Height(f.body.position) - before) < 0.01f && Mathf.Abs(f.body.position.y - releaseY) < 0.01f,
+                "posture neither replanned immediately nor kept the heave seam on its first tick");
+            float ds = f.path.Travelled - travelled;
+            PathPoint carried = f.path.Sample(-ds);
+            Require(Vector3.Distance(carried.position, seam.position) < 0.001f && Vector3.Angle(carried.Ahead, seam.Ahead) < 0.1f
+                && Vector3.Distance(f.path.Sample(-0.08f - ds).position, old.position) < 2e-6f,
+                "the posture replan discarded or re-anchored the jump's recorded pose");
+            return $"new maneuver planned on the first ordinary tick, with the same height, tangent and target baseline";
         }
 
         static string RearMeshEscape()
@@ -1096,6 +1260,41 @@ namespace OtterLocomotion.EditorTools
                 && !p.IsDefined(typeof(HideInInspector), false)).Select(p => p.Name)
                 .SequenceEqual(new[] { nameof(DolphinJumpSettings.apexHeightBL) }), "derived geometry appeared as a primary controller setting");
             return $"water crossing reach {slow.horizontal:F3} → {fast.horizontal:F3} m; apex in {slow.ticks} → {fast.ticks} ticks";
+        }
+
+        static string ObstructedPaceExtension()
+        {
+            Vector3 Extent(float pace)
+            {
+                using var f = new Fixture();
+                f.rider.rise = 0f;
+                f.Begin(pace);
+                return f.path.Sample(f.path.FutureLength).position;
+            }
+
+            Vector3 baseEnd = Extent(1.2f), longEnd = Extent(2f);
+            Vector3 obstacle = Vector3.Lerp(baseEnd, longEnd, 0.95f);
+            Require(longEnd.z - baseEnd.z > 0.5f * 0.8f, "fixture did not create distinct route extents");
+            using (var slow = new Fixture())
+            {
+                slow.rider.rise = 0f;
+                slow.Box(obstacle, slow.length * new Vector3(4f, 4f, 0.03f));
+                slow.Begin(1.2f);
+            }
+            using var fast = new Fixture();
+            fast.rider.rise = 0f;
+            fast.Box(obstacle, fast.length * new Vector3(4f, 4f, 0.03f));
+            fast.Request(2f);
+            Require(fast.Active && fast.Requests == 1 && fast.path.Travelled == 0f,
+                "clear base reach existed but the blocked pace-stretched route rejected the gesture");
+            float accepted = fast.path.Sample(fast.path.FutureLength).position.z;
+            float expectedApex = fast.body.position.y + ApexBL * fast.length;
+            fast.DriveTo(DolphinJumpStage.Reentry);
+            Require(accepted < obstacle.z && accepted >= baseEnd.z - 1e-5f
+                && fast.ApexVisited && fast.rider.JumpApexHeight == expectedApex
+                && fast.path.Past.Max(p => p.Curvature) <= 1.001f / (fast.tuning.minRadiusBL * fast.length),
+                "fallback changed the apex, curvature, or water-entry feasibility");
+            return $"base/stretch/accepted extent {baseEnd.z:F3}/{longEnd.z:F3}/{accepted:F3} m; exact apex {expectedApex:F4} m";
         }
 
         static object Call(object target, string name, params object[] args) =>

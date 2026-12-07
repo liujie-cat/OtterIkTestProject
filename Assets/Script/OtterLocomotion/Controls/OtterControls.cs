@@ -227,6 +227,10 @@ namespace OtterLocomotion
             };
         }
 
+        // The next render can request a dive before it sees a single ordinary physics tick.
+        // Its travel budget starts at the actual handoff, not at the last airborne render.
+        internal void ObserveJumpRelease() => lastPosition = body.position;
+
         // the way through the depth on by how far the body swam ahead this frame: not by a drift back, which would run
         // the way on ahead of the body, nor by a jump of the body (placed anew)
         private void StepDive()

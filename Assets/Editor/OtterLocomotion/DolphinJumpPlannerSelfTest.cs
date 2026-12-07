@@ -128,6 +128,7 @@ namespace OtterLocomotion.EditorTools
             Check("combined pitch and yaw obey geometric curvature cap", () => CombinedCurvature(api));
             Check("unchanged steering leaves Future untouched", () => UnchangedSteering(api));
             Check("launch is sweepable before it replaces the ordinary path", LaunchPreview);
+            Check("base and pace-stretched launch previews are independent", LaunchReachOptions);
             Check("blocked and stale steering retain the last clear route", () => SteeringPreview(api));
             Check("same inputs produce identical samples", () => Determinism(api));
             Check("collision entry connects from actual chest with bounded curvature", () => CollisionRejoin(api));
@@ -792,6 +793,35 @@ namespace OtterLocomotion.EditorTools
                 && SameBits(start, path.Present) && SameBits(past, path.Past) && path.Travelled == travelled,
                 "committing launch or rejecting its stale sibling rewrote path history or geometry");
             return "ceiling veto left ordinary travel intact; clear candidate published exactly once";
+        }
+
+        static string LaunchReachOptions()
+        {
+            SwimPath path = NewPath(new Vector3(0f, -0.035f, 0f));
+            var tuning = new DolphinJumpSettings { apexHeightBL = 1.12f };
+            var planner = new DolphinJumpPlanner(tuning, BodyLength, 0.23f);
+            var past = path.Past.ToArray();
+            PathPoint Track(float s, Vector3 heading, Vector3 origin)
+            {
+                Vector3 position = origin + 2.2f * BodyLength * heading;
+                position.y = -0.035f;
+                return new PathPoint { position = position, frame = Quaternion.LookRotation(heading), weight = 1f };
+            }
+
+            bool longer = planner.TryCreateBeginCandidate(path, 0f, Track, 1.12f, out var stretched);
+            bool shorter = planner.TryCreateBeginCandidate(path, 0f, Track, out var baseline);
+            Require(longer && shorter && path.Future.Count == 0 && SameBits(past, path.Past),
+                "previewing launch alternatives committed a path or lost a feasible option");
+            float limit = 1.001f / (tuning.minRadiusBL * BodyLength);
+            Require(stretched.ApexHeight == baseline.ApexHeight
+                && stretched.Sample(stretched.ApexS).Ahead.y == baseline.Sample(baseline.ApexS).Ahead.y
+                && stretched.RecoveryTarget.position.z > baseline.RecoveryTarget.position.z + 0.1f
+                && stretched.Samples.Concat(baseline.Samples).All(p => p.Curvature <= limit),
+                "stretched reach changed height/tangent, did not extend the route or exceeded curvature");
+            Require(planner.TryCommitCandidate(path, baseline) && !planner.TryCommitCandidate(path, stretched)
+                && SameBits(baseline.Samples, path.Future) && SameBits(past, path.Past),
+                "committing the clear base did not invalidate its stretched sibling");
+            return $"same exact apex, base/stretched end {baseline.RecoveryTarget.position.z:F3}/{stretched.RecoveryTarget.position.z:F3} m";
         }
 
         static string SteeringPreview(Api api)
