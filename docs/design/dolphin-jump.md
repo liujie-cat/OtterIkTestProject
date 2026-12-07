@@ -51,9 +51,12 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 
 始终成立的不变量：
 
-1. 位置和切线在阶段边界连续；曲率连续且不超过 `minRadiusBL` 所定义的上限。
-2. `Past` 只由 `Advance` 增长；规划、转向和避障不得调用会整体改写已走路径的操作。
-3. 胸口速度方向与 `PathPoint.Ahead` 一致；身体各节按 `PathRider` 现有方式落在胸口走过的路径上。
+1. 位置和切线在阶段边界连续；planner-generated 路径的曲率连续且不超过 `minRadiusBL` 所定义的上限。外部碰撞
+   造成的实测接触段适用第 7 节的明确例外。
+2. `Past` 只由正常 `Advance` 或第 7 节的本步 contact-motion 记录增长；规划、转向和避障不得调用会整体改写
+   已走路径的操作，碰撞前的 `Past` 始终不可变。
+3. 无碰撞跟随时胸口速度方向与 `PathPoint.Ahead` 一致；碰撞实测段的显示标架按第 7 节有界运输。身体各节按
+   `PathRider` 现有方式落在胸口实际走过的路径上。
 4. 无意外碰撞时，起跳点之后只有一个解析且被实际胸口经过的顶点；正常入水时头先于胸、胸先于臀和尾穿过水面。
 5. `Recovery` 的末端高度、切线、滚转和曲率与海豚轨道连续，不以位置或旋转吸附结束。
 6. 海豚波相位按累计弧长继续。跃水暂时取代波的竖直偏移，但不重置、重抽或追赶相位；恢复后同一相位继续驱动
@@ -89,7 +92,8 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 
 1. 接收合法 `Jump`，冻结本次跳跃的起点、精确顶点和相位基准。
 2. 每个 `FixedUpdate` 按路径 pace 推进 `Advance(ds)`，再根据受限输入与碰撞信息重建未来；若碰撞使实际胸口
-   没有走在该步原计划上，则改按第 7 节把本步实际位移锁为新历史，不能把 stale curve 的 `ds` 锁进去。
+   没有走在该步原计划上，则改按第 7 节把本步 contact motion 重采样为新历史，不能把 stale curve 的 `ds` 锁入，
+   也不能把 raw displacement chord 当成新切线。
 3. 使用路径位置/切线的前馈加速度和阻尼误差校正驱动刚体；用现有 `Lay`、`NeckLook`、`TailRudder` 与
    `SpineComposer` 消费路径。
 4. 在 `Recovery` 完成交还普通海豚轨道，并让臀和尾按历史段自然通过，不清空 `Past`。
@@ -136,6 +140,7 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 | `steerLookAheadBL` | 转向只作用于距现在至少该距离以后的未来段 |
 | `clearanceBL` | 路径扫掠体与障碍/水底之间的最小余量 |
 | `collisionLookAheadBL` | 每步预测碰撞的未来距离 |
+| `contactFrameBlendBL` | 碰撞历史的标架修正至少分布在这么长的路径上，防止后半身瞬时折转 |
 | `rejoinLengthBL` | 避障后以受限曲率重新并入原计划所需的最小长度 |
 | `forceBlendBL` | 入水和恢复时浮力/水阻重新接管的弧长 |
 
@@ -175,11 +180,24 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
    未来开始生成曲率受限的脱离/入水路径。绝不 `transform.position`、`Rigidbody.position`、旋转或清空路径来
    脱困。
 
-任何实际接触都先使旧未来失效。该物理步结束时，以胸口碰撞前后位置的差作为**实际已走位移**，以实际位移方向
-（位移过小时用接触后胸口速度投影，再退回上一实际切线）作为新切线，构造实际 `PathPoint`；将这一个新段追加为
-本步新走过的历史并推进 `Travelled`，但绝不移动、旋转或重采样更早的 `Past`。随后从这个实际位置、实际切线及
-可连续承接的曲率出发，用曲率受限 connector 接到仍安全的剩余入水/恢复路线；若原顶点尚未访问，可以为安全入口
-放弃它。
+任何实际接触都先使旧未来失效。该物理步结束时，胸口碰撞前后的位移是必须记录的**实际已走运动**，但它的首尾
+弦绝不直接成为一个无上限的新切线。实现须优先使用本步可取得的 contact-motion 位置（求解前位置、连续碰撞/接触
+位置和求解后实际胸口位置）按实际行进次序重采样；若只有首尾位置，则构造从碰撞前 `Present` 位置与标架到实际
+胸口位置的单调 connector。这里“单调”指沿本步实际位移的进度不倒退、不产生环或越过实际终点，而不是把两点
+简化为直线。
+
+该实测/重建段以先前 `Present.frame` 开始，沿各小段平行传输标架，并限制每个样点的显示标架变化；朝接触后运动
+方向所需的剩余标架修正至少分布在 `contactFrameBlendBL * bodyLength` 的累计路径上，未能在本步实测段内完成的
+部分继续由后续 connector 承担。这样胸、臀和尾依次读到有界的标架变化，不会因为一帧的接触弦而折转或 snap。
+这些重采样点作为本物理步唯一新增的 travelled history 依序追加并推进 `Travelled`；碰撞前已经存在的 `Past`
+逐点不可变，不得移动、旋转、删除或重采样。
+
+必须区分“物理世界已经造成的实测接触段”和“规划器生成的未来”。外部碰撞可能在一个物理步内造成比
+`minRadiusBL` 更尖锐的实际折线；实测段是事实，允许其估算曲率超过规划上限，不能为满足上限而篡改实际位置。
+即使如此，它也必须位置连续，供显示的标架变化受上述速率/距离限制。规划器随后从实际胸口位置和已运输的有界
+标架出发，生成长度至少为 `rejoinLengthBL * bodyLength`、且足以走完 `contactFrameBlendBL * bodyLength` 剩余
+标架修正距离的 connector，接到仍安全的入水/恢复路线；这段 planner-generated future 以及其后的所有未来必须
+遵守 `minRadiusBL`。若原顶点尚未访问，可以为安全入口放弃它。
 
 从检测到实际接触的那一步起，follower 立即停止朝旧曲线的目标点/速度施加恢复力，直到新 connector 成为唯一
 未来；它只能沿新路线平滑收敛，不能把胸口拉回 stale curve，也不能把路径或刚体 snap 到新路线。碰撞响应不得把
@@ -192,7 +210,9 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 
 - 同一输入运行两次，逐样点比较位置、标架、`turn`、阶段边界和决策，结果一致。
 - 对多种身长验证无碰撞规划顶点样点误差小于 `1e-4 m`。
-- 所有阶段边界的位置/切线连续；数值曲率不超过 `1 / (minRadiusBL * bodyLength)`，边界曲率无尖峰。
+- 所有阶段边界的位置/切线连续；planner-generated 路径的数值曲率不超过
+  `1 / (minRadiusBL * bodyLength)`，边界曲率无尖峰。外部碰撞造成的实测 contact segment 单独标记和测量，
+  可以超限但不能位置断裂或产生无界显示标架跳变。
 - 每次 live steering 前后逐字节比较 `Past` 和 `Travelled`；仅 `Future` 改变，水平偏转与变化率均受限。
 - 验证正常次序 `Launch -> Airborne -> Reentry -> Recovery`、空中输入消费、单次 W press 只触发一次。
 - 验证相位按弧长连续，恢复后首个海豚波样点与未跳跃的相位预测一致，不发生 phase reset。
@@ -208,10 +228,13 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 - 逐帧确认头、胸、臀、尾的入水顺序；恢复无位置、旋转、速度、脊椎或波相位跳变。
 - 分别开启/关闭重力、浮力、蹼推进扰动做权威测试；路径和阶段相同，只有允许的跟踪误差不同。
 - 放置正面、侧面和低顶障碍：验证平滑绕行并入、缩短安全入水和无解受控停留；记录最大曲率、净空与单帧位移，
-  不得出现 snapping。额外断言碰撞步的实际胸口位移/切线成为唯一新增历史、较早 `Past` 逐字节不变、follower
-  不再拉向旧曲线；顶点前碰撞可安全提前入水而不要求到达原顶点。
+  不得出现 snapping。额外断言碰撞步的 contact-motion 重采样点成为唯一新增历史，raw displacement chord
+  未被直接用作新切线，较早 `Past` 逐字节不变，显示标架修正在至少 `contactFrameBlendBL` 内有界分布，follower
+  不再拉向旧曲线；强制尖锐接触时只允许实测段超过曲率上限，生成的 rejoin future 仍满足 `minRadiusBL`。顶点前
+  碰撞可安全提前入水而不要求到达原顶点。
 - 保持现有 baseline、turns、speeds、circles、dolphin、dive、diveturn 与控件自测通过；未触发跃水时生产行为
   和遥测不变。
 
 完成标准是轨迹与阶段由曲线唯一决定、无碰撞时实际顶点精确、较早历史不可变、转向有界、入水和恢复连续；发生
-碰撞时，本步实际位移成为唯一新增历史，之后只从该实际状态建立安全未来。
+碰撞时，本步实际 contact motion 经有界标架运输和重采样后成为唯一新增历史，之后只从该实际状态建立满足
+`minRadiusBL` 的安全未来。
