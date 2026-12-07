@@ -49,6 +49,9 @@ namespace OtterLocomotion
         public GearSettings gears = new GearSettings();
         public DiveSettings dive = new DiveSettings();
 
+        [Header("Dolphin jump")]
+        public DolphinJumpSettings dolphinJump = new DolphinJumpSettings();
+
         [Header("Body")]
         [Tooltip("Time for the body's turning to follow the brain's yaw rate target (s).")]
         public float turnResponse = 0.1f;
@@ -154,8 +157,6 @@ namespace OtterLocomotion
         private void Update()
         {
             if (body == null) return;
-            // Read the result of the last solver step before deciding which key presses are spent.
-            if (rider != null) rider.FinishJumpStep();
             Vector2 screen;
             bool goDown = false, backDown = false, diveDown = false;
             if (InputOverride != null)
@@ -193,7 +194,6 @@ namespace OtterLocomotion
 
         private void FixedUpdate()
         {
-            if (rider != null) rider.FinishJumpStep();
             if (body == null || (rider != null && rider.JumpActive)) return;
             float dt = Time.fixedDeltaTime;
             // toward the heading at the brain's yaw rate target, swinging round mostly while the turning strokes push

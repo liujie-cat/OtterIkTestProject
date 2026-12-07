@@ -67,6 +67,15 @@ namespace OtterLocomotion.EditorTools
             }
 
             public Sim Wait(float seconds) => Run(seconds);
+            public Sim GestureAt(float timestamp, GestureKind kind)
+            {
+                time = timestamp;
+                gestures.Clear();
+                gestures.Add(new Gesture { kind = kind, time = time });
+                gears.Step(settings, gestures, time, point, true, Body, events);
+                return this;
+            }
+
             public Sim LetGo() => Run(gs.releaseTime + Frame);
             public Sim Go() => Run(0.1f, go: true).LetGo();
             public Sim HoldGo(float seconds) => Run(seconds, go: true).LetGo();
@@ -277,6 +286,12 @@ namespace OtterLocomotion.EditorTools
             s.airborne = true;
             s.Go().Wait(0.5f);
             Check("空中的按键作废", s.Jumps == 0, s);
+
+            s = InWave();
+            s.speedBL = s.settings.cruiseSpeedBL;
+            s.settings.jumpGrace = 0.25f;
+            s.GestureAt(1f, GestureKind.GoRelease).GestureAt(1.25f, GestureKind.GoPress);
+            Check("expiry and W on the same tick do not publish an ineligible Jump", s.Jumps == 0 && s.gears.Gait != Gait.Dolphin, s);
 
             s = InWave().LetGo();
             s.airborne = true;

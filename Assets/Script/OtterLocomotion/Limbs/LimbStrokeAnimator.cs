@@ -1055,7 +1055,7 @@ namespace OtterLocomotion
         /// stepped with physics, run on to it; where it stopped while the hind feet rest.</summary>
         public float FlukePhaseAt(float time)
         {
-            if (track != null && track.JumpActive) return track.JumpFlukePhaseAt(time);
+            if (track != null && track.HasJumpWave) return track.JumpFlukePhaseAt(time);
             if (brain == null) return FlukePhase;
             var a = brain.Rhythm.limbs[(int)LimbId.HL];
             var lead = a.active ? a : brain.Rhythm.limbs[(int)LimbId.HR];

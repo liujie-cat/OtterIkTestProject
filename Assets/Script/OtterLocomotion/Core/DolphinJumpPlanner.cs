@@ -54,6 +54,10 @@ namespace OtterLocomotion
         /// </summary>
         public bool TryCreateBeginCandidate(SwimPath path, float waterSurfaceY,
             Func<float, Vector3, Vector3, PathPoint> ordinaryTrack, out RouteCandidate candidate)
+            => TryCreateBeginCandidate(path, path == null ? default : path.Present, waterSurfaceY, ordinaryTrack, out candidate);
+
+        internal bool TryCreateBeginCandidate(SwimPath path, PathPoint start, float waterSurfaceY,
+            Func<float, Vector3, Vector3, PathPoint> ordinaryTrack, out RouteCandidate candidate)
         {
             if (path == null) throw new ArgumentNullException(nameof(path));
             if (ordinaryTrack == null) throw new ArgumentNullException(nameof(ordinaryTrack));
@@ -62,7 +66,6 @@ namespace OtterLocomotion
             int revision = path.Revision;
             Route basis = live;
             DolphinJumpSettings settings = sourceSettings.Sanitized();
-            PathPoint start = path.Present;
             Vector3 heading = Horizontal(start.Ahead, Vector3.forward);
             float limit = 1f / (settings.minRadiusBL * bodyLength);
             if (!PointFits(start, limit) || !PitchProfile.TryCreate(start, heading, waterSurfaceY, settings,
@@ -70,7 +73,7 @@ namespace OtterLocomotion
                 return false;
 
             var proposed = new Jump(path, settings, bodyLength, waterSurfaceY, heading, pitch, ordinaryTrack);
-            return TryNormal(proposed, path, 0f, false, out Route route)
+            return TryNormal(proposed, path, start, 0f, false, out Route route)
                 && Preview(proposed, basis, revision, 0f, route, out candidate);
         }
 
@@ -91,7 +94,7 @@ namespace OtterLocomotion
             float limit = active.settings.steerAngleDeg;
             float accepted = Mathf.MoveTowards(steeringAngle, Mathf.Clamp(requested, -limit, limit),
                 active.settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime));
-            return accepted != steeringAngle && TryNormal(active, path, accepted, true, out Route route)
+            return accepted != steeringAngle && TryNormal(active, path, path.Present, accepted, true, out Route route)
                 && Preview(active, basis, revision, accepted, route, out candidate);
         }
 
@@ -170,6 +173,7 @@ namespace OtterLocomotion
                 if (owner != planner || jump.path != path || basis != planner.live || revision != path.Revision)
                     return false;
                 path.ReplaceFuture(Samples);
+                if (!path.Present.position.Equals(Start.position)) path.AnchorPresent(Start);
                 planner.jump = jump;
                 planner.live = proposed;
                 planner.steeringAngle = steeringAngle;
@@ -308,6 +312,26 @@ namespace OtterLocomotion
             return Preview(jump, live, revision, angle, route, out candidate);
         }
 
+        /// <summary>A new, phase-matched endpoint after wet entry, even when the old route has no suffix left.</summary>
+        internal bool TryCreateRecoveryCandidate(SwimPath path, float remainingFrameBlend, Quaternion contactFrame,
+            float targetReach, float ordinaryReach, out RouteCandidate candidate)
+        {
+            RequirePath(path);
+            candidate = null;
+            double at = jump.Distance(path);
+            if ((float)at + 5e-6f < live.reentry) return false;
+            var builder = new RouteBuilder(path.Present, at);
+            if (!AppendContactBlend(builder, jump.limit, remainingFrameBlend, contactFrame, out float blendEnd))
+                return false;
+            Vector3 heading = Horizontal(builder.End.Ahead, jump.Heading(steeringAngle));
+            Vector3 origin = builder.End.position + (targetReach - ordinaryReach) * heading;
+            if (!AppendRecovery(jump, builder, heading, origin, !live.apexAbandoned, out PathPoint target))
+                return false;
+            var route = builder.Build(live.launch, live.apex, live.airborne, live.reentry, target, origin,
+                true, live.apexAbandoned, (float)builder.At, blendEnd);
+            return Preview(jump, live, path.Revision, steeringAngle, route, out candidate);
+        }
+
         /// <summary>
         /// Call only after clearance passes. Publishes the exact candidate samples; advance, other path edits,
         /// or another commit expire a candidate without altering the current route.
@@ -378,11 +402,11 @@ namespace OtterLocomotion
             return false;
         }
 
-        static bool TryNormal(Jump jump, SwimPath path, float accepted, bool steer, out Route route)
+        static bool TryNormal(Jump jump, SwimPath path, PathPoint present, float accepted, bool steer, out Route route)
         {
             route = null;
             PitchProfile pitch = jump.pitch;
-            var builder = new RouteBuilder(path.Present, jump.Distance(path));
+            var builder = new RouteBuilder(present, jump.Distance(path));
             if (steer)
             {
                 if (path.Future.Count == 0) return false;
@@ -774,7 +798,7 @@ namespace OtterLocomotion
                 fallShape = dive;
                 ascent = new Integral(u => apex * Math.Sin(UpPitch(u)), 1.0);
                 descent = new Integral(u => -fallLength * Math.Sin(DownPitch(u)), 1.0);
-                Launch = settings.launchLengthBL * body;
+                Launch = apex * settings.launchLengthBL / (settings.launchLengthBL + 0.5f * settings.airborneLengthBL);
                 if (Height(Launch) < water)
                 {
                     double low = Launch, high = apex;
@@ -801,8 +825,29 @@ namespace OtterLocomotion
                     || !(Math.Abs(rate) <= limit) || !Finite(limit))
                     return false;
                 double Baseline(double u) => startPitch * (1.0 - Ease(u)) + rate * apex * Carry(u);
-                if (!TryAmplitude(Baseline, apex, rise, out double lift) || !SingleCrest(startPitch, rate * apex, lift))
-                    return false;
+                double lift = 0.0;
+                bool found = false;
+                for (int i = 0; i < 18 && SpanLengthFits(apex); i++)
+                {
+                    if (TryAmplitude(Baseline, apex, rise, out lift, out bool tooHigh))
+                    {
+                        if (!SingleCrest(startPitch, rate * apex, lift)) return false;
+                        found = true;
+                        for (int k = 0; k <= 256; k++)
+                        {
+                            double u = k / 256.0;
+                            double d = (-startPitch * EaseRate(u) + rate * apex * CarryRate(u) + lift * BumpRate(u)) / apex;
+                            if (Math.Abs(d) > limit) { found = false; break; }
+                        }
+                        if (found) break;
+                    }
+                    else if (!tooHigh) return false; // Lengthening cannot rescue an already unavoidable rise.
+
+                    // A bounded pitch has a maximum rise per metre, and pitch change requires radius * angle.
+                    // Retry at longer spans; never lower the requested point or replace the incoming frame.
+                    apex = (float)Math.Max(apex * 1.22, Math.Max(rise / 0.74, Math.Sqrt(4.0 * rise / limit)));
+                }
+                if (!found) return false;
 
                 double FallBaseline(double u) => entry * Ease(u);
                 double baseFall = Integrate(u => Math.Sin(FallBaseline(u)), 0, 1, 64);
@@ -813,7 +858,7 @@ namespace OtterLocomotion
                     // Float-valued public station, double integrals on exactly that published station.
                     float crossing = (float)(apex + length);
                     double span = (double)crossing - apex;
-                    if (TryAmplitude(FallBaseline, span, fall, out double dive))
+                    if (TryAmplitude(FallBaseline, span, fall, out double dive, out _))
                     {
                         var profile = new PitchProfile(start, heading, water, settings, body, apex, crossing, lift, dive);
                         if (profile.Launch < apex && SpanLengthFits(profile.Reentry)
@@ -829,9 +874,10 @@ namespace OtterLocomotion
                 return false;
             }
 
-            static bool TryAmplitude(Func<double, double> baseline, double length, double height, out double shape)
+            static bool TryAmplitude(Func<double, double> baseline, double length, double height, out double shape, out bool tooHigh)
             {
                 shape = 0;
+                tooHigh = false;
                 if (!SpanLengthFits(length)) return false;
                 double high = double.PositiveInfinity;
                 for (int i = 0; i <= 256; i++)
@@ -842,7 +888,8 @@ namespace OtterLocomotion
                 }
                 double Rise(double amplitude) => length * Integrate(u => Math.Sin(baseline(u) + amplitude * Bump(u)), 0, 1, 64);
                 double minimum = Rise(0.0);
-                if (height < minimum - 2e-7 || height > Rise(high)) return false;
+                if (height < minimum - 2e-7) return false;
+                if (height > Rise(high)) { tooHigh = true; return false; }
                 double low = 0;
                 for (int i = 0; i < 34; i++)
                 {

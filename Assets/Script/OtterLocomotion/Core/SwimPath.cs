@@ -220,6 +220,15 @@ namespace OtterLocomotion
             future.AddRange(points);
         }
 
+        // Ordinary swimming records a posed target, not the rigidbody's chest. At takeoff replace
+        // that one untravelled station with its physical anchor, without translating Past or spending arc.
+        internal void AnchorPresent(PathPoint anchor)
+        {
+            Revision++;
+            present = anchor;
+            present.s = 0f;
+        }
+
         /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
         /// into the past.</summary>
         public void Advance(float distance) => Advance(distance, false);

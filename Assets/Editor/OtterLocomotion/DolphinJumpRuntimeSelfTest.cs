@@ -24,6 +24,8 @@ namespace OtterLocomotion.EditorTools
             public readonly OtterControls controls;
             public readonly PathRider rider;
             public readonly SwimPath path;
+            public readonly Water water;
+            public readonly DolphinJumpSettings tuning = new DolphinJumpSettings { apexHeightBL = ApexBL };
             public readonly float length;
             public float dt;
             public int Requests { get; private set; }
@@ -36,10 +38,10 @@ namespace OtterLocomotion.EditorTools
                 var waterObject = ObjectInScene("Water");
                 waterObject.transform.SetPositionAndRotation(new Vector3(FixtureX, Surface - 4f, 0f), Quaternion.identity);
                 waterObject.transform.localScale = new Vector3(80f, 8f, 80f);
-                var water = waterObject.AddComponent<Water>();
+                water = waterObject.AddComponent<Water>();
                 var otter = ObjectInScene("Otter");
+                otter.transform.position = new Vector3(FixtureX, Surface - 0.035f, 0f);
                 body = otter.AddComponent<Rigidbody>();
-                body.position = new Vector3(FixtureX, Surface - 0.035f, 0f);
                 body.useGravity = true;
                 body.drag = 4f;
                 body.angularDrag = 3f;
@@ -74,8 +76,8 @@ namespace OtterLocomotion.EditorTools
                 path = new SwimPath(2.5f * length);
                 path.Reset(body.position, Quaternion.identity, 1f);
                 Set(rider, "path", path);
-                var settings = typeof(PathRider).GetField("dolphinJump");
-                settings?.SetValue(rider, new DolphinJumpSettings { apexHeightBL = ApexBL });
+                typeof(OtterControls).GetField("dolphinJump")?.SetValue(controls, tuning);
+                typeof(PathRider).GetField("dolphinJump")?.SetValue(rider, tuning);
                 Call(rider, "Awake");
                 Call(rider, "OnEnable");
                 Call(drag, "Awake");
@@ -99,6 +101,26 @@ namespace OtterLocomotion.EditorTools
                 obstacle.AddComponent<BoxCollider>().size = new Vector3(0.12f * length, 3f * length, 0.22f * length);
                 Physics.SyncTransforms();
                 return obstacle;
+            }
+
+            public BoxCollider Box(Vector3 position, Vector3 size)
+            {
+                GameObject obstacle = ObjectInScene("Clearance obstruction");
+                obstacle.transform.position = position;
+                var collider = obstacle.AddComponent<BoxCollider>();
+                collider.size = size;
+                Physics.SyncTransforms();
+                return collider;
+            }
+
+            public MeshCollider Wall(Mesh mesh)
+            {
+                var obstacle = ObjectInScene("Non-convex clearance obstruction");
+                obstacle.transform.position = body.position;
+                var collider = obstacle.AddComponent<MeshCollider>();
+                collider.sharedMesh = mesh;
+                Physics.SyncTransforms();
+                return collider;
             }
 
             public GearBody GearBody() => (GearBody)Call(controls, "Body");
@@ -145,7 +167,8 @@ namespace OtterLocomotion.EditorTools
             public bool ApexVisited => rider.JumpApexVisited;
             public float Phase => (float)Property(rider, "JumpWavePhase");
             public object Jump => typeof(PathRider).GetField("jump", Instance).GetValue(rider);
-            public Vector3 Steering => ((DolphinJumpPlanner)Jump.GetType().GetField("planner", Instance).GetValue(Jump)).SteeringHeading;
+            public DolphinJumpPlanner Planner => (DolphinJumpPlanner)Jump.GetType().GetField("planner", Instance).GetValue(Jump);
+            public Vector3 Steering => Planner.SteeringHeading;
 
             public void Begin()
             {
@@ -156,12 +179,17 @@ namespace OtterLocomotion.EditorTools
 
             public void Step()
             {
+                Presolve();
+                Physics.Simulate(dt);
+                Call(rider, "FinishJumpStep");
+            }
+
+            public void Presolve()
+            {
                 Call(drag, "FixedUpdate");
                 Call(controls, "FixedUpdate");
                 Call(webs, "FixedUpdate");
                 Call(rider, "StepJump", dt);
-                Physics.Simulate(dt);
-                Call(rider, "FinishJumpStep");
             }
 
             public void DriveTo(DolphinJumpStage stage)
@@ -201,6 +229,17 @@ namespace OtterLocomotion.EditorTools
                 Check("physically steered jumps retain the exact apex and yaw limits", Steering);
                 Check("active jump cannot retrigger or queue another jump", NoRetrigger);
                 Check("handoff preserves position, velocity, phase and travelled spine history", Handoff);
+                Check("launch is anchored on actual chest without modifying prior history", LaunchSeam);
+                Check("exact physical apex also has horizontal velocity", ApexTangent);
+                Check("clearance includes the historical tail and the head past the endpoint", WholeEnvelope);
+                Check("late recovery contact waits, then returns to the wave from the actual pose", LateRecovery);
+                Check("clear late recovery with no feasible connector hands off at its factual pose", LateRecoveryNoConnector);
+                Check("a separating non-convex overlap is allowed, but not a second face", ConcaveEscape);
+                Check("only the post-physics ownership boundary can release", FixedBoundary);
+                Check("buoyancy toggles preserve the saved state and cancel safely", RestoreOnDisable);
+                Check("destroyed water cancels safely on the fixed boundary", LostWater);
+                Check("the controller owns the jump tuning snapshot", ControllerSetting);
+                Check("ordinary fixed steps carry the seam phase and tangent without Update", PostReleaseWave);
             }
             finally { Physics.simulationMode = saved; }
             lines.Insert(0, $"# dolphin jump runtime: {lines.Count - failed}/{lines.Count} pass");
@@ -267,8 +306,7 @@ namespace OtterLocomotion.EditorTools
                     Require(!f.body.useGravity, "gravity stayed on while the curve owned translation");
                     float highest = f.body.position.y;
                     var web = f.body.GetComponent<WebThrust>();
-                    var settings = (DolphinJumpSettings)typeof(PathRider).GetField("dolphinJump").GetValue(f.rider);
-                    settings.apexHeightBL *= 2f;
+                    f.tuning.apexHeightBL *= 2f;
                     int steps = 0;
                     while (f.Active && steps++ < 800)
                     {
@@ -381,6 +419,288 @@ namespace OtterLocomotion.EditorTools
             f.path.MoveTo(f.path.Present.Straight(0.1f * f.length));
             Require(f.Progress == finishedAt, "ordinary swimming advanced the completed jump's route clock");
             return $"phase {phase:F5} cycles, release tangent error {tangentError:F3}°";
+        }
+
+        static string LaunchSeam()
+        {
+            using var f = new Fixture();
+            f.path.Shift(Vector3.down * 0.07f);
+            Vector3 prior = f.path.Past[0].position, actual = f.body.position;
+            f.Begin();
+            Require(f.path.Past[0].position == prior && f.path.Travelled == 0f, "takeoff rewrote or invented travelled history");
+            Require(Vector3.Distance(f.path.Present.position, actual) < 1e-5f, "launch committed a different start from the physical chest");
+            Require(Mathf.Abs(f.rider.JumpApexHeight - (actual.y + ApexBL * f.length)) < 1e-5f,
+                "apex height was measured from the virtual swim track");
+            for (int i = 0; i < 20; i++)
+            {
+                f.Step();
+                Require(Vector3.Distance(f.path.Present.position, f.body.position) < 1e-4f,
+                    "the followed target and recorded route disagree during launch");
+            }
+            return "same chest, route and history on each of the first 20 solver ticks";
+        }
+
+        static string ApexTangent()
+        {
+            var heights = new List<string>();
+            foreach (float height in new[] { 0.45f, 1.25f, 3f })
+            {
+                using var f = new Fixture(dt: 0.055f);
+                f.tuning.apexHeightBL = height;
+                float expected = f.body.position.y + height * f.length;
+                f.Begin();
+                for (int i = 0; i < 300 && !f.ApexVisited; i++) f.Step();
+                Require(f.ApexVisited && Mathf.Abs(f.body.position.y - expected) < 1e-5f
+                    && Mathf.Abs(f.path.Present.Ahead.y) < 1e-5f && Mathf.Abs(f.body.velocity.y) < 1e-5f,
+                    $"{height} BL: apex={f.body.position.y:F6}/{expected:F6} m, Y velocity={f.body.velocity.y:F6} m/s");
+                heights.Add($"{f.body.position.y:F6}");
+            }
+            return $"min/default/max physical apex {string.Join("/", heights)} m with zero vertical velocity";
+        }
+
+        static string WholeEnvelope()
+        {
+            bool tail, head, front, ceiling;
+            Vector3 end, peak, direction;
+            using (var clear = new Fixture())
+            {
+                clear.Begin();
+                end = clear.path.Sample(clear.path.FutureLength).position;
+                peak = clear.path.Sample(clear.Planner.ApexS).position;
+                direction = clear.path.Sample(clear.path.FutureLength).Ahead;
+            }
+            using (var f = new Fixture())
+            {
+                f.Box(end + 0.51f * f.length * direction, f.length * new Vector3(0.13f, 0.3f, 0.04f));
+                f.Request();
+                head = !f.Active;
+            }
+            using (var f = new Fixture())
+            {
+                f.Box(f.body.position - Vector3.forward * (0.83f * f.length), f.length * new Vector3(0.25f, 0.2f, 0.12f));
+                f.Request();
+                tail = !f.Active;
+            }
+            using (var f = new Fixture())
+            {
+                f.Box(f.body.position + Vector3.forward * (0.8f * f.length), f.length * new Vector3(1f, 2f, 0.08f));
+                f.Request();
+                front = !f.Active;
+            }
+            using (var f = new Fixture())
+            {
+                f.Box(peak + Vector3.up * (0.28f * f.length), f.length * new Vector3(1f, 0.05f, 0.55f));
+                f.Request();
+                ceiling = !f.Active;
+            }
+            Require(tail && head && front && ceiling, $"blocked: historical tail={tail}, head lead={head}, front={front}, low ceiling={ceiling}");
+            return "all four candidates rejected before changing ownership";
+        }
+
+        static void ToLateRecovery(Fixture f)
+        {
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Recovery);
+            for (int i = 0; i < 300 && f.Active && f.path.FutureLength > 0.29f * f.length; i++) f.Step();
+            Require(f.Active && f.path.FutureLength > 0f && f.path.FutureLength < 0.3f * f.length, "missed late recovery");
+        }
+
+        static string LateRecovery()
+        {
+            using var f = new Fixture();
+            ToLateRecovery(f);
+            float progress = f.Progress, travelled = f.path.Travelled;
+            Vector3 contact = f.body.position - Vector3.forward * (0.015f * f.length);
+            var wall = f.Box(contact + Vector3.forward * (0.3f * f.length), f.length * new Vector3(4f, 2f, 0.08f));
+            f.body.position = contact;
+            Call(f.Jump, "RecordContact", new[] { contact }, Vector3.back);
+            for (int i = 0; i < 24; i++) f.Step();
+            Require(f.Active && f.Progress == progress && f.path.Travelled > travelled,
+                "persistent obstacle was crossed or spent contact as forward route progress");
+            wall.enabled = false;
+            float largest = 0f, curvature = 0f;
+            for (int i = 0; i < 400 && f.Active; i++)
+            {
+                Vector3 before = f.body.position;
+                f.Step();
+                largest = Mathf.Max(largest, Vector3.Distance(before, f.body.position));
+                foreach (PathPoint p in f.path.Future) curvature = Mathf.Max(curvature, p.Curvature);
+            }
+            Require(!f.Active && largest < 0.1f * f.length && curvature <= 1.001f / (f.tuning.minRadiusBL * f.length),
+                $"late recovery stranded or snapped: active={f.Active}, max step={largest:F4}, curvature={curvature:F4}");
+            return $"24 blocked ticks, then clean handoff; max step {largest:F4} m";
+        }
+
+        static string ConcaveEscape()
+        {
+            (bool finished, float progress) TryEscape(bool secondFace)
+            {
+                using var f = new Fixture();
+                ToLateRecovery(f);
+                float p = f.Progress, l = f.length;
+                var mesh = new Mesh();
+                try
+                {
+                    var vertices = new List<Vector3>();
+                    var triangles = new List<int>();
+                    void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+                    {
+                        int n = vertices.Count;
+                        vertices.AddRange(new[] { a * l, b * l, c * l, d * l });
+                        triangles.AddRange(new[] { n, n + 1, n + 2, n, n + 2, n + 3 });
+                    }
+                    // The tail also starts beside the wall. Shortening the wall behind the chest
+                    // would require the tail to enter a *new* overlap, which is not separation.
+                    Quad(new Vector3(0.28f, -1, -1.6f), new Vector3(0.28f, -1, 0.05f),
+                        new Vector3(0.28f, 1, 0.05f), new Vector3(0.28f, 1, -1.6f));
+                    if (secondFace)
+                        Quad(new Vector3(-2, -1, 0.64f), new Vector3(-2, 1, 0.64f),
+                            new Vector3(2, 1, 0.64f), new Vector3(2, -1, 0.64f));
+                    mesh.SetVertices(vertices);
+                    mesh.SetTriangles(triangles, 0);
+                    f.Wall(mesh);
+                    Call(f.Jump, "RecordContact", new[] { f.body.position }, Vector3.left);
+                    for (int i = 0; i < 250 && f.Active; i++) f.Step();
+                    return (!f.Active, f.Progress - p);
+                }
+                finally { UnityEngine.Object.DestroyImmediate(mesh); }
+            }
+            var clear = TryEscape(false);
+            var blocked = TryEscape(true);
+            Require(clear.finished && !blocked.finished && blocked.progress < 0.025f,
+                $"non-convex escape={clear.finished}, crossing second face={blocked.progress:F4} m");
+            return "left the initial overlap, but rejected another face of the same mesh";
+        }
+
+        static string LateRecoveryNoConnector()
+        {
+            using var f = new Fixture();
+            // A valid recovery can take longer than the history ring (normally 1.5 BL on the rig).
+            f.tuning.recoveryLengthBL = 3.5f;
+            ToLateRecovery(f);
+            f.body.position -= Vector3.up * (0.12f * f.length);
+            Vector3 chest = f.body.position;
+            Call(f.Jump, "RecordContact", new[] { chest }, Vector3.back);
+            PathPoint at = f.path.Present;
+            // Model a connector that cannot carry its remaining contact-frame correction within a legal span.
+            Set(f.Jump, "remainingFrameBlend", 2000f);
+            Set(f.Jump, "contactFrame", at.frame);
+            float progress = f.Progress, phase = f.Phase;
+            for (int i = 0; i < 30 && f.Active; i++) f.Step();
+            Require(!f.Active && f.Progress == progress && Vector3.Distance(chest, f.body.position) < 0.001f,
+                "no-connector recovery remained active or snapped to a new position");
+            Require(Vector3.Angle(f.path.Present.Ahead, at.Ahead) < 0.01f && Mathf.Abs(Mathf.DeltaAngle(f.Phase * 360f, phase * 360f)) < 0.01f
+                && Mathf.Abs(f.rider.Height(f.body.position) - (at.position.y - Surface)) < 0.001f,
+                "fallback reset the phase, position, or frame at release");
+            Require(f.body.velocity.sqrMagnitude < 1e-8f && Mathf.Abs((float)Call(f.rider, "RecoveryHold", 12f)) < 0.01f,
+                "the stopped fallback launched or immediately pulled back toward the old wave");
+            // Feed ordinary forward motion without render updates. Outliving the old history must
+            // not end the seam while its off-wave correction still has distance left to blend.
+            float swum = 0f;
+            while (swum < f.path.PastLength + 0.15f * f.length)
+            {
+                Vector3 before = f.body.position;
+                f.body.position += 0.028f * f.path.Present.Ahead;
+                swum += Vector3.Distance(before, f.body.position);
+                float previous = f.Phase;
+                Call(f.rider, "FinishJumpStep");
+                Require(Mathf.DeltaAngle(previous * 360f, f.Phase * 360f) > 0.1f,
+                    "off-wave recovery stopped tracking its phase before the seam finished");
+            }
+            return "returned ownership in place and carried the off-wave seam beyond the old history window";
+        }
+
+        static string FixedBoundary()
+        {
+            using var f = new Fixture();
+            ToLateRecovery(f);
+            bool final = false;
+            for (int i = 0; i < 30 && !final; i++)
+            {
+                f.Presolve();
+                float pending = (float)f.Jump.GetType().GetField("pending", Instance).GetValue(f.Jump);
+                final = pending == f.path.FutureLength;
+                Physics.Simulate(f.dt);
+                if (!final) Call(f.rider, "FinishJumpStep");
+            }
+            Require(final && f.Active && !f.body.useGravity, "could not stage the completed solver pose");
+            Call(f.controls, "FixedUpdate"); // No Update between the two fixed ticks.
+            Require(f.Active && !f.body.useGravity && f.body.drag == 0f, "controls released partway through a fixed tick");
+            Call(f.rider, "FinishJumpStep");
+            Require(!f.Active && f.body.useGravity && f.body.drag == 4f, "fixed ownership boundary did not restore the entire body");
+            return "no force owner changed until the post-solver boundary";
+        }
+
+        static string RestoreOnDisable()
+        {
+            using var f = new Fixture();
+            var constraints = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationY;
+            f.body.constraints = constraints;
+            var buoyancy = f.body.gameObject.AddComponent<Buoyancy>();
+            Set(buoyancy, "body", f.body);
+            Set(buoyancy, "rider", f.rider);
+            Physics.SyncTransforms();
+            f.Request();
+            Require(f.Active, $"configuration fixture did not launch: physical {f.body.position:F4}, shown {f.body.transform.position:F4}, "
+                + $"track {f.path.Present.position:F4}, constraints {f.body.constraints}, gravity {f.body.useGravity}");
+            f.DriveTo(DolphinJumpStage.Airborne);
+            Vector3 command = f.body.velocity;
+            Call(buoyancy, "Float", true);
+            Call(buoyancy, "Float", false);
+            Require(f.body.velocity == command && !f.body.useGravity, "buoyancy toggle disturbed the active command");
+            Call(f.rider, "CancelJump");
+            Require(!f.Active && f.body.useGravity && f.body.constraints == constraints && f.body.drag == 4f
+                && f.body.angularDrag == 3f, "cancel did not restore the original rigidbody configuration");
+            Require(Mathf.Abs(f.body.velocity.y) < 1e-5f && f.body.velocity.z > 0.01f,
+                $"cancel left a stale vertical command or erased the safe tangent: {f.body.velocity}");
+            return "both toggles left the command intact; cancel restored the snapshot and safe planar motion";
+        }
+
+        static string LostWater()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Airborne);
+            UnityEngine.Object.DestroyImmediate(f.water);
+            f.Step();
+            Require(!f.Active && f.body.useGravity && Mathf.Abs(f.body.velocity.y) < 1e-5f, "destroyed water left the route active");
+            return "safe cancellation on the next fixed boundary";
+        }
+
+        static string ControllerSetting()
+        {
+            using var f = new Fixture();
+            Require(typeof(OtterControls).GetField("dolphinJump") != null && typeof(PathRider).GetField("dolphinJump") == null,
+                "the serialized settings still live on PathRider");
+            f.tuning.apexHeightBL = 1.58f;
+            f.Begin();
+            float apex = f.rider.JumpApexHeight;
+            f.tuning.apexHeightBL = 2.5f;
+            Require(Mathf.Abs(apex - (f.body.position.y + 1.58f * f.length)) < 1e-5f && f.rider.JumpApexHeight == apex,
+                "controller tuning was not snapshotted");
+            return "controller tuning is applied once per takeoff";
+        }
+
+        static string PostReleaseWave()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            for (int i = 0; i < 500 && f.Active; i++) f.Step();
+            Require(!f.Active, "could not reach the wave seam");
+            PathPoint seam = f.path.Present;
+            float phase = f.Phase;
+            for (int i = 0; i < 2; i++)
+            {
+                Physics.Simulate(f.dt);
+                Call(f.rider, "FinishJumpStep"); // No render Update between the two solver steps.
+            }
+            PathPoint now = f.path.Present;
+            float phaseDelta = Mathf.DeltaAngle(phase * 360f, f.Phase * 360f);
+            Require(phaseDelta > 0f && phaseDelta < 30f && Vector3.Distance(seam.position, now.position) > 0.01f
+                && Vector3.Angle(seam.Ahead, now.Ahead) < 20f, "ordinary fixed steps froze or reset the wave at the seam");
+            Require(Mathf.Abs(f.rider.Height(f.body.position) - (now.position.y - Surface)) < 0.001f,
+                "the force/pose height does not use the recorded wave");
+            return $"two fixed steps; phase moved {phaseDelta:F2}°, tangent changed {Vector3.Angle(seam.Ahead, now.Ahead):F2}°";
         }
 
         static object Call(object target, string name, params object[] args) =>

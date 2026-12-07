@@ -99,11 +99,8 @@ namespace OtterLocomotion
         private void Float(bool on)
         {
             if (body == null) return;
-            if (rider != null && rider.JumpActive)
-            {
-                rider.SetJumpBuoyancyState(on);
-                return;
-            }
+            // Toggling the force producer does not change the route's command or saved body settings.
+            if (rider != null && rider.JumpActive) return;
             body.useGravity = on;
             if (on)
             {
@@ -117,10 +114,15 @@ namespace OtterLocomotion
         }
 
         // after the pose is made for the frame
-        private void LateUpdate() => skin.Bake();
+        private void LateUpdate() => skin?.Bake();
 
         private void FixedUpdate()
         {
+            if (water == null || skin == null)
+            {
+                Submerged = Push = 0f;
+                return;
+            }
             Submerged = skin.Below(water.SurfaceY - body.position.y) / Volume;
             float lift = Submerged / density;
             // the water stills the bob the more of the body is in it

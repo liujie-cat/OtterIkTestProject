@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
@@ -5,16 +7,16 @@ namespace OtterLocomotion
 {
     public partial class PathRider
     {
-        [Header("Dolphin jump")]
-        public DolphinJumpSettings dolphinJump = new DolphinJumpSettings();
-
         private OtterControls jumpControls;
         private DolphinJumpRuntime jump;
         private bool jumpRequested;
+        private Coroutine jumpSteps;
         private SphereCollider jumpCollider;
         private bool followingJumpWave;
-        private float jumpReleasedAt, jumpForceBlend;
+        private double jumpReleasedAt, recoverySwum;
+        private float jumpForceBlend, recoveryRate, recoverySeamLength;
         private DolphinJumpWave recoveryWave;
+        private Vector3 lastRecoveryChest, recoverySeam;
 
         /// <summary>PathRider owns rigidbody translation through all four stages, including recovery.</summary>
         public bool JumpActive => jump != null && jump.Active;
@@ -27,6 +29,7 @@ namespace OtterLocomotion
         internal float JumpPose => JumpActive ? jump.PoseWeight : 0f;
         internal float JumpWaterWeight => JumpActive ? jump.WaterWeight : 1f;
         internal float JumpStreamline => JumpPose * (1f - JumpWaterWeight);
+        internal bool HasJumpWave => JumpActive || followingJumpWave;
         internal bool OnPostureManeuver => maneuvering || rolling || trailing;
 
         private void OnControl(ControlEvent e)
@@ -44,27 +47,34 @@ namespace OtterLocomotion
                 || (dive != null && (dive.Under || dive.DivingOrSurfacing || dive.Weight > 1e-3f)))
                 return;
 
-            DolphinJumpSettings settings = (dolphinJump ?? new DolphinJumpSettings()).Sanitized(out bool adjusted);
+            DolphinJumpSettings settings = (jumpControls.dolphinJump ?? new DolphinJumpSettings()).Sanitized(out bool adjusted);
             if (adjusted) Debug.LogWarning("[PathRider] Invalid dolphin jump settings were clamped for this jump.", this);
             float length = BodyLength;
-            if (path.Present.position.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.SurfaceY)
+            Vector3 shownChest = shadows[shadows.Length - 1].position;
+            Vector3 chestFromBody = Quaternion.Inverse(transform.rotation) * (shownChest - transform.position);
+            Vector3 chest = body.position + body.rotation * chestFromBody;
+            if (chest.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.SurfaceY)
             {
                 Debug.LogWarning("[PathRider] Dolphin jump apex does not clear the water at this launch point.", this);
                 return;
             }
-            Vector3 chest = shadows[shadows.Length - 1].position;
-            Vector3 chestFromBody = Quaternion.Inverse(transform.rotation) * (chest - transform.position);
             Transform head = OtterRig.FindActiveBone(transform, OtterRig.Head);
             var tail = OtterRig.TailBones(transform);
-            float headReach = head == null ? 0.23f * length : Vector3.Distance(head.position, chest);
-            float tailReach = tail.Count == 0 ? length : Mathf.Max(length, Vector3.Distance(tail[tail.Count - 1].position, chest));
+            var pose = new List<(float station, Vector3 position)>();
+            float headReach = head == null ? 0.23f * length : Vector3.Distance(head.position, shownChest);
+            if (head != null && headReach > 1e-5f) pose.Add((headReach, Physical(head.position)));
+            float tailReach = 0f;
+            Vector3 last = shownChest;
+            for (int i = shadows.Length - 2; i >= 0; i--) AddBehind(shadows[i]);
+            foreach (Transform segment in tail) AddBehind(segment);
+            tailReach = Mathf.Max(tailReach, length);
             float reach = Mathf.Max(settings.recoveryLengthBL * length, tailReach + settings.forceBlendBL * length);
             bool frozenHeight = (body.constraints & RigidbodyConstraints.FreezePositionY) != 0;
             var wave = new DolphinJumpWave(path.ExactTravelled, wavePhase, Stride, frozenHeight ? 0f : rise * waveSize * waving,
                 frozenHeight ? chest.y : water.SurfaceY + middle, reach, animator.Fluke);
             float pace = Mathf.Clamp(Vector3.Dot(body.velocity, path.Present.Ahead), Cruise,
                 Mathf.Max(Cruise, jumpControls.gears.sprintSpeedBL * length));
-            var runtime = new DolphinJumpRuntime(body, path, water, settings, length, chestFromBody, headReach, tailReach, pace, wave);
+            var runtime = new DolphinJumpRuntime(body, path, water, settings, length, chestFromBody, headReach, tailReach, pace, wave, pose);
             if (!runtime.TryBegin()) return;
 
             jump = runtime;
@@ -82,32 +92,89 @@ namespace OtterLocomotion
                     jumpCollider = gameObject.AddComponent<SphereCollider>();
                     jumpCollider.hideFlags = HideFlags.HideInInspector | HideFlags.DontSave;
                 }
-                jumpCollider.center = transform.InverseTransformPoint(chest);
+                jumpCollider.center = transform.InverseTransformPoint(shownChest);
                 Vector3 scale = transform.lossyScale;
                 jumpCollider.radius = 0.16f * length / Mathf.Max(1e-3f, Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
                 jump.SetContactCollider(jumpCollider);
             }
             SyncJumpBeat();
+            if (Application.isPlaying && jumpSteps == null) jumpSteps = StartCoroutine(ObserveFixedSteps());
+
+            Vector3 Physical(Vector3 shown) =>
+                body.position + body.rotation * (Quaternion.Inverse(transform.rotation) * (shown - transform.position));
+
+            void AddBehind(Transform segment)
+            {
+                float span = Vector3.Distance(last, segment.position);
+                if (span < 1e-5f) return;
+                tailReach += span;
+                last = segment.position;
+                pose.Add((-tailReach, Physical(last)));
+            }
         }
 
         private void StepJump(float dt)
         {
-            FinishJumpStep();
-            if (JumpActive) jump.Drive(dt, jumpControls.Gears.BodyHeading);
+            if (JumpActive) jump.Drive(dt, jumpControls != null ? jumpControls.Gears.BodyHeading : Heading);
+        }
+
+        private IEnumerator ObserveFixedSteps()
+        {
+            // WaitForFixedUpdate resumes after PhysX and collision callbacks, even if Unity runs
+            // several fixed steps before rendering. No force producer can see a half-released tick.
+            var afterPhysics = new WaitForFixedUpdate();
+            while (JumpActive || followingJumpWave)
+            {
+                yield return afterPhysics;
+                FinishJumpStep();
+            }
+            jumpSteps = null;
         }
 
         internal void FinishJumpStep()
         {
-            if (!JumpActive) return;
+            if (!JumpActive)
+            {
+                if (followingJumpWave) AdvanceAfterJumpStep();
+                return;
+            }
+            if (!jump.WaterAvailable)
+            {
+                CancelJump();
+                return;
+            }
             bool finished = jump.Observe();
             wavePhase = jump.WavePhase;
-            SyncJumpBeat();
-            if (!finished) return;
+            if (!finished)
+            {
+                SyncJumpBeat();
+                return;
+            }
 
             PathPoint now = path.Present;
             recoveryWave = jump.Wave;
-            jumpReleasedAt = path.Travelled;
+            jumpReleasedAt = path.ExactTravelled;
+            recoverySwum = 0.0;
+            recoveryRate = Mathf.Max(0f, Vector3.Dot(body.velocity, now.Ahead)) / recoveryWave.Stride;
+            lastRecoveryChest = jump.Chest;
+            recoverySeamLength = 0f;
+            recoverySeam = Vector3.zero;
+            if (jump.ReleasedInPlace)
+            {
+                PathPoint wave = recoveryWave.Sample(wavePhase, Flat(now.Ahead).normalized,
+                    lastRecoveryChest, recoveryWave.Amplitude, now.weight);
+                float height = lastRecoveryChest.y - wave.position.y;
+                float slope = now.Ahead.y - wave.Ahead.y;
+                float bend = Vector3.Cross(now.turn, now.Ahead).y - Vector3.Cross(wave.turn, wave.Ahead).y;
+                recoverySeamLength = Mathf.Max(recoveryWave.Reach, 2f * Mathf.Abs(height));
+                // (a + b*s + c*s²/2) * (1 - s/L)^3 matches height, slope and bend at release
+                // and vanishes with its first two derivatives on the ordinary wave.
+                float inv = 1f / recoverySeamLength;
+                float b = slope + 3f * height * inv;
+                recoverySeam = new Vector3(height, b, bend + 6f * inv * (b - height * inv));
+            }
             followingJumpWave = true;
+            SyncJumpBeat();
             centre = now.position - Vector3.up * (recoveryWave.Amplitude * Mathf.Cos(2f * Mathf.PI * wavePhase));
             centreFrame = now.Level;
             going = now.Ahead;
@@ -118,6 +185,7 @@ namespace OtterLocomotion
             lastShown = transform.position;
             handingOver = true;
             yawWas = body.angularVelocity.y;
+            GetComponent<WebThrust>()?.DiscardMotion();
         }
 
         private void CancelJump()
@@ -126,9 +194,10 @@ namespace OtterLocomotion
             if (jump == null) return;
             if (jump.Active)
             {
-                jump.Stop();
+                jump.Stop(interrupted: true);
                 path.ReplaceFuture(System.Array.Empty<PathPoint>());
             }
+            GetComponent<WebThrust>()?.DiscardMotion();
             jump = null;
         }
 
@@ -141,53 +210,90 @@ namespace OtterLocomotion
             if (JumpActive) body.AddForce(-force, ForceMode.Force);
         }
 
-        internal void SetJumpBuoyancyState(bool on) => jump.SetBuoyancyState(on);
-
         private void SyncJumpBeat()
         {
-            float phase = jump.WavePhase + hipsCrest + hipsAlong / jump.Wave.Stride;
-            brain.Rhythm.FollowDolphinPhase(phase, jump.PhaseRate);
+            float phase = JumpFlukePhaseAt(Time.fixedTime);
+            brain.Rhythm.FollowDolphinPhase(phase, JumpActive ? jump.PhaseRate : recoveryRate);
             animator.FollowDolphinPhase(phase);
         }
 
-        internal float JumpFlukePhaseAt(float time) => Mathf.Repeat(jump.WavePhase + hipsCrest + hipsAlong / jump.Wave.Stride
-            + (time - Time.fixedTime) * jump.PhaseRate, 1f);
+        internal float JumpFlukePhaseAt(float time) => Mathf.Repeat(JumpWavePhase + hipsCrest + hipsAlong / jump.Wave.Stride
+            + (time - Time.fixedTime) * (JumpActive ? jump.PhaseRate : recoveryRate), 1f);
 
         private float JumpShownAt => JumpActive ? jump.ShownAt(Time.time, Time.fixedDeltaTime)
             : followingJumpWave && body.interpolation == RigidbodyInterpolation.Interpolate
                 ? Mathf.Min(0f, Vector3.Dot(transform.position - body.position, path.Present.Ahead)) : 0f;
 
-        // Once the route has handed back force ownership, the old geometry remains history while the ordinary
-        // dolphin wave is sampled from the same phase, height and analytic frame at the seam.
-        private bool RecordAfterJump(float w, Vector3 shownChest, float actualStep, float dt, bool fresh)
+        // The old geometry remains history. Both the ordinary heave servo and the spine use this wave,
+        // advanced after each ordinary solver step rather than from a render-timed fluke sample.
+        private void AdvanceAfterJumpStep()
         {
-            if (!followingJumpWave) return false;
-            if (fresh || path.Travelled - jumpReleasedAt >= path.PastLength || brain.Posture.Current != rolledTo
-                || Standing > 1e-3f || dive != null && dive.Under || w <= 1e-3f)
+            float w = Weight;
+            Vector3 chest = jump.Chest;
+            float actualStep = Vector3.Distance(chest, lastRecoveryChest);
+            lastRecoveryChest = chest;
+            // Keep the common wave through the force blend, and until the tail has passed any off-wave seam.
+            float settle = Mathf.Max(jumpForceBlend, recoverySeamLength + path.PastLength);
+            if (water == null || actualStep > 0.5f || recoverySwum >= settle || brain.Posture.Current != rolledTo
+                || Standing > 1e-3f || dive != null && (dive.Under || dive.DivingOrSurfacing) || w <= 1e-3f)
             {
                 followingJumpWave = false;
-                return false;
+                return;
             }
 
+            float dt = Mathf.Max(1e-4f, Time.fixedDeltaTime);
             float cycles = actualStep / recoveryWave.Stride;
-            wavePhase = Mathf.Repeat(wavePhase + cycles, 1f);
+            recoverySwum += actualStep;
+            wavePhase = recoveryWave.Phase(jumpReleasedAt + recoverySwum);
+            recoveryRate = cycles / dt;
+            SyncJumpBeat();
             waving = Mathf.MoveTowards(waving, Beating ? 1f : 0f, cycles / Mathf.Max(1e-3f, waveRamp));
             waveSize = Mathf.MoveTowards(waveSize, animator.Fluke, cycles / Mathf.Max(1e-3f, waveRamp));
-            if (actualStep <= 1e-6f) return true;
+            lastPosition = body.position;
+            lastShown = transform.position;
+            if (actualStep <= 1e-6f) return;
 
             PathPoint previous = path.Present;
-            float blend = Mathf.SmoothStep(0f, 1f, (path.Travelled - jumpReleasedAt) / jumpForceBlend);
-            float amplitude = Mathf.Lerp(recoveryWave.Amplitude, rise * waveSize * waving, blend);
             Vector3 heading = Vector3.RotateTowards(Flat(previous.Ahead).normalized, Heading,
                 actualStep / Mathf.Max(0.01f, turnRadiusBL * BodyLength), 1f);
-            Vector3 chest = body.position + body.rotation * (Quaternion.Inverse(transform.rotation) * (shownChest - transform.position));
-            PathPoint next = recoveryWave.Sample(wavePhase, heading, chest, amplitude, w);
+            PathPoint next = RecoveryPoint(0f, heading, chest, w);
             path.MoveTo(next, preserveTurn: true);
-            centre = next.position - Vector3.up * (amplitude * Mathf.Cos(2f * Mathf.PI * wavePhase));
+            centre = new Vector3(next.position.x, water.SurfaceY + middle, next.position.z);
             centreFrame = Quaternion.LookRotation(heading);
             going = next.Ahead;
             rollVelocity = (next.position - previous.position) / dt;
-            return true;
+        }
+
+        private PathPoint RecoveryPoint(float ahead, Vector3 heading, Vector3 anchor, float weight)
+        {
+            float distance = (float)recoverySwum + ahead;
+            float u = Mathf.Clamp01(distance / jumpForceBlend);
+            float blend = u * u * u * (10f + u * (-15f + 6f * u));
+            float change = rise * waveSize * waving - recoveryWave.Amplitude, v = 1f - u;
+            return recoveryWave.Sample(wavePhase + ahead / recoveryWave.Stride, heading, anchor,
+                recoveryWave.Amplitude + blend * change, weight,
+                30f * u * u * v * v * change / jumpForceBlend,
+                60f * u * v * (1f - 2f * u) * change / (jumpForceBlend * jumpForceBlend), RecoverySeamAt(distance));
+        }
+
+        private Vector3 RecoverySeamAt(float distance)
+        {
+            if (recoverySeam == Vector3.zero || distance >= recoverySeamLength) return Vector3.zero;
+            float s = Mathf.Max(0f, distance), inv = 1f / recoverySeamLength, v = 1f - s * inv;
+            float q = recoverySeam.x + s * (recoverySeam.y + 0.5f * s * recoverySeam.z);
+            float slope = recoverySeam.y + s * recoverySeam.z;
+            return new Vector3(q * v * v * v, v * v * (slope * v - 3f * q * inv),
+                v * (recoverySeam.z * v * v - 6f * slope * v * inv + 6f * q * inv * inv));
+        }
+
+        private float RecoveryHold(float frequency)
+        {
+            PathPoint goal = RecoveryPoint(0f, Flat(path.Present.Ahead).normalized, jump.Chest, Weight);
+            float speed = Mathf.Max(0f, Vector3.Dot(body.velocity, goal.Ahead));
+            float yRate = goal.Ahead.y * speed;
+            float yAccel = Vector3.Cross(goal.turn, goal.Ahead).y * speed * speed;
+            return yAccel + frequency * frequency * (goal.position.y - jump.Chest.y)
+                + 2f * holdDamping * frequency * (yRate - body.velocity.y);
         }
     }
 

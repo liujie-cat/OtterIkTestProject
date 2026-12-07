@@ -109,6 +109,7 @@ namespace OtterLocomotion.EditorTools
 
             var api = new Api();
             Check("exact apex and normalized geometry scale in body lengths", () => ExactApex(api));
+            Check("low, default and high apex adjust span without changing apex or entry angle", () => HeightRange(api));
             Check("one apex and strict stage order", () => ApexAndStages(api));
             Check("stage endpoints and tangents are continuous", () => Continuity(api));
             Check("recovery returns to the supplied level-track fixture", () => RecoveryEndpoint(api));
@@ -156,6 +157,30 @@ namespace OtterLocomotion.EditorTools
             File.WriteAllLines(LogPath, lines);
             Debug.Log($"[DolphinJumpPlannerSelfTest] {(failed == 0 ? "GREEN" : "RED")} — {passed} passed, {failed} failed, see {LogPath}");
             if (Application.isBatchMode) EditorApplication.Exit(failed == 0 ? 0 : 1);
+        }
+
+        static string HeightRange(Api api)
+        {
+            float defaultFlight = 0f, highFlight = 0f;
+            foreach (float height in new[] { 0.45f, 1.25f, 3f })
+            {
+                var settings = new DolphinJumpSettings { apexHeightBL = height };
+                var path = new SwimPath(1.6f);
+                path.Reset(Vector3.zero, Quaternion.identity, 1f);
+                var jump = (DolphinJumpPlanner)api.NewPlanner(settings);
+                Require(api.Begin(jump, path), $"could not plan a {height} BL apex");
+                PathPoint apex = path.Sample(jump.ApexS), entry = path.Sample(jump.AirborneEnd);
+                Require(Mathf.Abs(apex.position.y - height * BodyLength) < 1e-5f && Mathf.Abs(apex.Ahead.y) < 1e-5f,
+                    $"{height} BL apex was lowered or tilted");
+                Require(Mathf.Abs(entry.Ahead.y + Mathf.Sin(settings.reentryAngleDeg * Mathf.Deg2Rad)) < 1e-5f,
+                    "height adaptation changed the entry angle");
+                Require(path.Future.All(p => p.Curvature <= 1.001f / (settings.minRadiusBL * BodyLength)),
+                    "height adaptation exceeded curvature");
+                if (height == 1.25f) defaultFlight = jump.AirborneEnd;
+                if (height == 3f) highFlight = jump.AirborneEnd;
+            }
+            Require(highFlight > defaultFlight, "higher apex did not extend the path");
+            return $"0.45/1.25/3 BL; flight span {defaultFlight:F3} -> {highFlight:F3} m";
         }
 
         static string ExactApex(Api api)

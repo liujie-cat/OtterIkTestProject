@@ -193,6 +193,7 @@ namespace OtterLocomotion
         public void Step(GearSettings s, List<Gesture> gestures, float time, Vector3 pointer, bool pointerOnOtter, in GearBody b, List<ControlEvent> events)
         {
             under = b.underwater;
+            bool jumpPress = false;
             foreach (var g in gestures)
             {
                 switch (g.kind)
@@ -211,7 +212,7 @@ namespace OtterLocomotion
                             events.Add(new ControlEvent { kind = ControlEventKind.Select, time = time });
                         }
                         else if (JumpEligible && !b.divingOrSurfacing && !b.maneuvering && !b.postureManeuver)
-                            events.Add(new ControlEvent { kind = ControlEventKind.Jump, time = time });
+                            jumpPress = true;
                         else if (Gear < Gear.Cruise) Shift(Underwater ? Gear.Cruise : Gear + 1, "go", time, events);
                         break;
                     case GestureKind.GoHoldBegin:
@@ -317,6 +318,10 @@ namespace OtterLocomotion
             };
             if (b.divingOrSurfacing || Descending) SpeedBL = Mathf.Max(SpeedBL, s.diveSpeedBL);
             if (b.maneuvering && !Braking) SpeedBL = Mathf.Max(SpeedBL, s.maneuverSpeedBL);
+            // The press required Dolphin already, but grace expiry, back/dive, or aim can still
+            // end eligibility this tick. Observers must never receive a Jump from the expired state.
+            if (jumpPress && Selected && JumpEligible && !Braking)
+                events.Add(new ControlEvent { kind = ControlEventKind.Jump, time = time });
         }
 
         private void Dive(bool on, float time, List<ControlEvent> events)

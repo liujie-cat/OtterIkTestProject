@@ -173,7 +173,9 @@ namespace OtterLocomotion
         // after the limb IK and the flippers' turn (AfterLimbIK, 370)
         private void LateUpdate()
         {
-            if (track != null && track.JumpActive)
+            bool routeOwned = track != null && track.JumpActive;
+            float wetResume = routeOwned ? track.JumpWaterWeight : 1f;
+            if (wetResume <= 0f)
             {
                 DiscardMotion();
                 return;
@@ -266,12 +268,13 @@ namespace OtterLocomotion
                 w.wetLast = w.wet;
                 w.previous = p;
                 w.frames = Mathf.Min(w.frames + 1, 3);
-                w.push = Vector3.Dot(f, Way(w, heading));
-                w.lift = f.y;
+                w.push = wetResume * Vector3.Dot(f, Way(w, heading));
+                w.lift = wetResume * f.y;
                 total += span * (1f - standing) * (heading * w.push + Vector3.up * (lifting * w.lift));
             }
             if (wave > 0f)
-                total += dt * heading * (wavePush * wave * animator.FlukeDrive * (1f + waveSurge * Mathf.Cos(2f * Mathf.PI * (animator.FlukePhase - wavePushAt))));
+                total += dt * heading * (wetResume * wavePush * wave * animator.FlukeDrive
+                    * (1f + waveSurge * Mathf.Cos(2f * Mathf.PI * (animator.FlukePhase - wavePushAt))));
             previousPivot = pivot;
             previousHeading = facing;
             previousRaised = raised;
@@ -279,9 +282,9 @@ namespace OtterLocomotion
             previousWayOff = wayOff;
             previousHipsWay = hipsWay;
             if (hips != null) previousHips = hips.rotation;
-            // through a maneuver the way it swims carries the body at its pace (PathRider.Steer), the strokes all spent
-            // on it
-            if (track == null || !track.isActiveAndEnabled || !track.Maneuvering) impulse += total;
+            // Wet strokes have real pose and thrust telemetry during recovery, but their entire impulse
+            // is spent against the path authority here. It must not be queued for the next owner.
+            if (!routeOwned && (track == null || !track.isActiveAndEnabled || !track.Maneuvering)) impulse += total;
         }
 
         // A web's push through the frame before this one (N), now this one shows where it went on to. The water pushes
@@ -344,7 +347,7 @@ namespace OtterLocomotion
             if (body == null) return;
             if (track != null && track.JumpActive)
             {
-                DiscardMotion();
+                impulse = Vector3.zero;
                 return;
             }
             // the frames' pushes since the last physics step, each counted once: averaged over the frames and held for

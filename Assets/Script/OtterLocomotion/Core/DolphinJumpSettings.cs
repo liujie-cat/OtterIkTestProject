@@ -16,10 +16,10 @@ namespace OtterLocomotion
     public class DolphinJumpSettings
     {
         [Tooltip("Chest apex above the launch point (body lengths).")]
-        [Min(0.01f)] public float apexHeightBL = 1.25f;
-        [Tooltip("Expected launch-stage length (body lengths).")]
+        [Range(0.45f, 3f)] public float apexHeightBL = 1.25f;
+        [Tooltip("Preferred launch-stage length (body lengths). May extend to meet apex and curvature.")]
         public float launchLengthBL = 1.4f;
-        [Tooltip("Expected airborne length after launch (body lengths).")]
+        [Tooltip("Preferred airborne length after launch (body lengths). May extend to meet apex and curvature.")]
         public float airborneLengthBL = 4f;
         [Tooltip("Downward chest tangent at water entry (degrees).")]
         public float reentryAngleDeg = 35f;

@@ -26,7 +26,15 @@ namespace OtterLocomotion.EditorTools
         static double deadline;
         static bool started, completed, descending;
         static BoxCollider obstruction;
-        static bool testContact, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
+        static bool testContact, lateContact, batchedTicks, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
+        static float strongestWetPush, largestSeamShift, largestTailTurn, largestSpineTurn, largestPhaseStep;
+        static int seamSamples;
+        static bool queuedJumpImpulse, observedBatch;
+        static Vector3 lastTailDirection, lastSpineDirection;
+        static float lastPhase, lastFixedTime;
+        static WebThrust webs;
+        static LimbStrokeAnimator limbs;
+        static readonly FieldInfo queuedImpulse = typeof(WebThrust).GetField("impulse", BindingFlags.Instance | BindingFlags.NonPublic);
         static Vector3 originalGravity, lastChest;
         static float obstructionProgress, obstructionTravel, contactArc;
         static int obstructionFrame;
@@ -43,6 +51,9 @@ namespace OtterLocomotion.EditorTools
         [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump Forces in Play Mode")]
         public static void RunForces() => EnterPlay(3);
 
+        public static void RunLateContact() => EnterPlay(4);
+        public static void RunBatchedFixed() => EnterPlay(5);
+
         static void EnterPlay(int mode)
         {
             EditorSceneManager.OpenScene(OtterTestSceneSetup.ScenePath);
@@ -55,17 +66,24 @@ namespace OtterLocomotion.EditorTools
         {
             int mode = SessionState.GetInt(State, 0);
             if (mode == 0) return;
-            testContact = mode == 2;
+            lateContact = mode == 4;
+            testContact = mode == 2 || lateContact;
+            batchedTicks = mode == 5;
             testForces = mode == 3;
             started = completed = descending = observedContact = rejoined = changedForces = restoredBuoyancy = false;
             requests = lastFrame = 0;
-            largestStep = 0f;
+            largestStep = strongestWetPush = largestSeamShift = largestTailTurn = largestSpineTurn = largestPhaseStep = 0f;
+            seamSamples = 0;
+            queuedJumpImpulse = observedBatch = false;
+            lastFixedTime = 0f;
             previousY = null;
             obstruction = null;
             stages.Clear();
             Array.Clear(entry, 0, entry.Length);
             body = OtterTestSceneSetup.FindBody();
             rider = body.GetComponent<PathRider>();
+            webs = body.GetComponent<WebThrust>();
+            limbs = body.GetComponent<LimbStrokeAnimator>();
             var controls = body.GetComponent<OtterControls>();
             anchors = new[]
             {
@@ -105,7 +123,9 @@ namespace OtterLocomotion.EditorTools
                     startY = rider.Path.Present.position.y;
                     apex = rider.JumpApexHeight;
                     lastChest = chestAt;
+                    if (batchedTicks) Time.captureFramerate = Mathf.RoundToInt(0.5f / Time.fixedDeltaTime);
                 }
+                else observedBatch |= Time.fixedTime - lastFixedTime > 1.5f * Time.fixedDeltaTime;
                 largestStep = Mathf.Max(largestStep, Vector3.Distance(chestAt, lastChest));
                 lastChest = chestAt;
                 if (stages.Count == 0 || stages[stages.Count - 1] != stage) stages.Add(stage);
@@ -117,8 +137,27 @@ namespace OtterLocomotion.EditorTools
                         if (entry[i] == 0 && previousY[i] > surface && ys[i] <= surface) entry[i] = lastFrame;
                 if (testContact) StepContact(stage);
                 if (testForces) StepForces(stage);
+                if (stage >= DolphinJumpStage.Reentry)
+                    strongestWetPush = Mathf.Max(strongestWetPush, Mathf.Abs(webs.Push(LimbId.HL)), Mathf.Abs(webs.Push(LimbId.HR)));
+                queuedJumpImpulse |= ((Vector3)queuedImpulse.GetValue(webs)).sqrMagnitude > 1e-10f;
             }
-            else if (started) completed = true;
+            else if (started)
+            {
+                completed = true;
+                if (seamSamples < 6)
+                {
+                    largestSeamShift = Mathf.Max(largestSeamShift, Vector3.Distance(chestAt, lastChest));
+                    largestSpineTurn = Mathf.Max(largestSpineTurn, Vector3.Angle(lastSpineDirection, anchors[1].position - anchors[2].position));
+                    largestTailTurn = Mathf.Max(largestTailTurn, Vector3.Angle(lastTailDirection, anchors[2].position - anchors[3].position));
+                    largestPhaseStep = Mathf.Max(largestPhaseStep, Mathf.Abs(Mathf.DeltaAngle(lastPhase * 360f, limbs.FlukePhase * 360f)));
+                    seamSamples++;
+                }
+            }
+            lastChest = chestAt;
+            lastSpineDirection = anchors[1].position - anchors[2].position;
+            lastTailDirection = anchors[2].position - anchors[3].position;
+            lastPhase = limbs.FlukePhase;
+            lastFixedTime = Time.fixedTime;
             previousY = ys;
             if (!playback.Finished && EditorApplication.timeSinceStartup < deadline) return;
 
@@ -127,13 +166,18 @@ namespace OtterLocomotion.EditorTools
             bool headFirst = entry[0] > 0 && entry[0] < entry[1];
             bool bodyOrder = headFirst && entry[1] < entry[2] && entry[2] <= entry[3];
             bool route = testContact ? observedContact && rejoined && headFirst : bodyOrder && Mathf.Abs(highest - apex) <= 0.001f;
+            float length = body.GetComponent<OtterLocomotionBrain>().BodyLength;
+            bool seam = seamSamples == 6 && largestSeamShift < 0.25f * length
+                && largestSpineTurn < 18f && largestTailTurn < 24f && largestPhaseStep < 35f;
             bool pass = requests == 1 && completed && strictOrder && route
-                && largestStep < 0.25f * body.GetComponent<OtterLocomotionBrain>().BodyLength
+                && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
+                && (!batchedTicks || observedBatch)
                 && (!testForces || changedForces && restoredBuoyancy && body.useGravity && body.GetComponent<Buoyancy>().enabled);
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
-                + $", largest chest step={largestStep:F4} m"
+                + $", largest chest step={largestStep:F4} m, wet push={strongestWetPush:F4} N, queued={queuedJumpImpulse}, "
+                + $"post-release Δchest/spine/tail/phase={largestSeamShift:F4} m/{largestSpineTurn:F1}°/{largestTailTurn:F1}°/{largestPhaseStep:F1}°"
                 + (testContact ? $", contact arc={contactArc:F4} m, factual contact={observedContact}, rejoined={rejoined}"
                     + $", route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
                 + (testForces ? $", changed gravity and suspended buoyancy={changedForces}, restored buoyancy={restoredBuoyancy}" : "");
@@ -153,7 +197,9 @@ namespace OtterLocomotion.EditorTools
         {
             float length = body.GetComponent<OtterLocomotionBrain>().BodyLength;
             Vector3 chest = anchors[1].position + body.position - body.transform.position;
-            if (obstruction == null && stage == DolphinJumpStage.Airborne)
+            if (obstruction == null && (lateContact
+                ? stage == DolphinJumpStage.Recovery && rider.Path.FutureLength < 0.3f * length
+                : stage == DolphinJumpStage.Airborne))
             {
                 // A tiny side obstruction appears inside the already-committed route after launch.
                 obstruction = new GameObject("Unexpected dolphin jump obstruction").AddComponent<BoxCollider>();
