@@ -116,7 +116,7 @@ namespace OtterLocomotion
         private void FixedUpdate()
         {
             Lift = 0f;
-            if (Weight <= 1e-3f || body == null) return;
+            if (Weight <= 1e-3f || body == null || (track != null && track.JumpActive)) return;
             Vector3 drift = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
             body.AddForce(-Weight * uprightDrag * drift.magnitude * drift, ForceMode.Force);
             float w = Weight * (1f - (track != null && track.isActiveAndEnabled ? track.Weight : 0f));

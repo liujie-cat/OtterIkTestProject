@@ -87,7 +87,9 @@ namespace OtterLocomotion
         /// <summary>Going under or coming back up, which it swims however slow its gear.</summary>
         public bool divingOrSurfacing;
         /// <summary>Swimming a maneuver along the way planned for it, which it swims however slow its gear.</summary>
-        public bool maneuvering;
+        public bool maneuvering, postureManeuver;
+        /// <summary>A curve-owned jump is still in progress, including the wet launch and recovery.</summary>
+        public bool jumping;
     }
 
     /// <summary>
@@ -158,7 +160,7 @@ namespace OtterLocomotion
         private Gear goGear;
         private float sprintSince, releasedAt, aimUntil, aimReach;
         // under water by the body's way through the depth; and the dive key's press under water, a tap until it is held
-        private bool under, diveTap;
+        private bool under, diveTap, backSpent;
         // picked up and parked at the surface since then, standing up once standDelay has gone by; lying meanwhile as it
         // lay the step before
         private float parkedSince;
@@ -173,7 +175,7 @@ namespace OtterLocomotion
         {
             Gear = initial;
             Dolphin = WideTurn = Accelerating = Braking = false;
-            Diving = Descending = under = diveTap = standing = false;
+            Diving = Descending = under = diveTap = backSpent = standing = false;
             Selected = initial > Gear.Park;
             Guided = false;
             parkedSince = float.PositiveInfinity;
@@ -197,14 +199,19 @@ namespace OtterLocomotion
                 {
                     case GestureKind.GoPress:
                         // only a press that came cruising or sprinting goes on to sprint when held
+                        if (b.airborne || b.jumping)
+                        {
+                            goGear = Gear.Park; // Its hold may arrive after landing; the whole press was spent.
+                            break;
+                        }
                         goGear = Selected ? Gear : Gear.Park;
-                        if (b.airborne) break;
                         if (!Selected)
                         {
                             Selected = true;
                             events.Add(new ControlEvent { kind = ControlEventKind.Select, time = time });
                         }
-                        else if (JumpEligible) events.Add(new ControlEvent { kind = ControlEventKind.Jump, time = time });
+                        else if (JumpEligible && !b.divingOrSurfacing && !b.maneuvering && !b.postureManeuver)
+                            events.Add(new ControlEvent { kind = ControlEventKind.Jump, time = time });
                         else if (Gear < Gear.Cruise) Shift(Underwater ? Gear.Cruise : Gear + 1, "go", time, events);
                         break;
                     case GestureKind.GoHoldBegin:
@@ -223,20 +230,23 @@ namespace OtterLocomotion
                         if (!Dolphin) Shift(Gear.Cruise, "let go before the wave", time, events);
                         break;
                     case GestureKind.BackPress:
+                        backSpent = b.jumping;
+                        if (backSpent) break;
                         Accelerating = false;
                         if (Gear > Gear.Park) Shift(Underwater && Gear == Gear.Cruise ? Gear.Park : Gear - 1, "back", time, events);
                         else Deselect(time, events);
                         break;
                     case GestureKind.BackHoldBegin:
+                        if (backSpent || b.jumping) break;
                         Braking = true;
                         Shift(Gear.Park, "brake", time, events);
                         Deselect(time, events);
                         break;
                     case GestureKind.BackRelease:
-                        Braking = false;
+                        Braking = backSpent = false;
                         break;
                     case GestureKind.DivePress:
-                        if (b.airborne) break;
+                        if (b.airborne || b.jumping) break;
                         diveTap = Diving;
                         if (!Diving) Dive(true, time, events);
                         break;
@@ -262,7 +272,7 @@ namespace OtterLocomotion
             standing = time - parkedSince >= s.standDelay;
             lastPosture = Posture;
 
-            if (Gear == Gear.Sprint && !b.airborne)
+            if (Gear == Gear.Sprint && !b.airborne && !b.jumping)
             {
                 float toSprint = Mathf.InverseLerp(s.cruiseSpeedBL, s.sprintSpeedBL, b.speedBL);
                 if (Accelerating && !Dolphin && (toSprint >= s.dolphinAt || time - sprintSince >= s.dolphinAfter))
@@ -296,7 +306,7 @@ namespace OtterLocomotion
             if (waiting) BodyHeading = Flat(b.forward, BodyHeading);
 
             float off = Vector3.Angle(Flat(b.forward, Heading), Heading);
-            WideTurn = Gear == Gear.Sprint && Dolphin && !b.airborne && off > (WideTurn ? s.backInWave : s.wideTurn);
+            WideTurn = Gear == Gear.Sprint && Dolphin && !b.airborne && !b.jumping && off > (WideTurn ? s.backInWave : s.wideTurn);
             bool turning = off > s.parkDriftAngle;
             SpeedBL = Gear switch
             {

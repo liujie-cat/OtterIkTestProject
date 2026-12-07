@@ -16,7 +16,7 @@ namespace OtterLocomotion
     public class DolphinJumpSettings
     {
         [Tooltip("Chest apex above the launch point (body lengths).")]
-        public float apexHeightBL = 1.25f;
+        [Min(0.01f)] public float apexHeightBL = 1.25f;
         [Tooltip("Expected launch-stage length (body lengths).")]
         public float launchLengthBL = 1.4f;
         [Tooltip("Expected airborne length after launch (body lengths).")]
@@ -46,26 +46,40 @@ namespace OtterLocomotion
         [Tooltip("Distance over which ordinary forces regain ownership (body lengths).")]
         public float forceBlendBL = 0.5f;
 
-        internal DolphinJumpSettings Sanitized()
+        private static readonly DolphinJumpSettings Defaults = new DolphinJumpSettings();
+
+        internal DolphinJumpSettings Sanitized() => Sanitized(out _);
+
+        internal DolphinJumpSettings Sanitized(out bool adjusted)
         {
-            return new DolphinJumpSettings
+            bool changed = false;
+            var snapshot = new DolphinJumpSettings
             {
-                apexHeightBL = Mathf.Max(0.01f, apexHeightBL),
-                launchLengthBL = Mathf.Max(0.01f, launchLengthBL),
-                airborneLengthBL = Mathf.Max(0.02f, airborneLengthBL),
-                reentryAngleDeg = Mathf.Clamp(reentryAngleDeg, 1f, 80f),
-                reentryDepthBL = Mathf.Max(0.01f, reentryDepthBL),
-                recoveryLengthBL = Mathf.Max(0.05f, recoveryLengthBL),
-                minRadiusBL = Mathf.Max(0.01f, minRadiusBL),
-                steerAngleDeg = Mathf.Clamp(steerAngleDeg, 0f, 89f),
-                steerRateDeg = Mathf.Max(0f, steerRateDeg),
-                steerLookAheadBL = Mathf.Max(0f, steerLookAheadBL),
-                clearanceBL = Mathf.Max(0f, clearanceBL),
-                collisionLookAheadBL = Mathf.Max(0f, collisionLookAheadBL),
-                contactFrameBlendBL = Mathf.Max(0.01f, contactFrameBlendBL),
-                rejoinLengthBL = Mathf.Max(0.01f, rejoinLengthBL),
-                forceBlendBL = Mathf.Max(0.01f, forceBlendBL),
+                apexHeightBL = Bound(apexHeightBL, Defaults.apexHeightBL, 0.01f),
+                launchLengthBL = Bound(launchLengthBL, Defaults.launchLengthBL, 0.01f),
+                airborneLengthBL = Bound(airborneLengthBL, Defaults.airborneLengthBL, 0.02f),
+                reentryAngleDeg = Bound(reentryAngleDeg, Defaults.reentryAngleDeg, 1f, 80f),
+                reentryDepthBL = Bound(reentryDepthBL, Defaults.reentryDepthBL, 0.01f),
+                recoveryLengthBL = Bound(recoveryLengthBL, Defaults.recoveryLengthBL, 0.05f),
+                minRadiusBL = Bound(minRadiusBL, Defaults.minRadiusBL, 0.01f),
+                steerAngleDeg = Bound(steerAngleDeg, Defaults.steerAngleDeg, 0f, 89f),
+                steerRateDeg = Bound(steerRateDeg, Defaults.steerRateDeg, 0f),
+                steerLookAheadBL = Bound(steerLookAheadBL, Defaults.steerLookAheadBL, 0f),
+                clearanceBL = Bound(clearanceBL, Defaults.clearanceBL, 0f),
+                collisionLookAheadBL = Bound(collisionLookAheadBL, Defaults.collisionLookAheadBL, 0f),
+                contactFrameBlendBL = Bound(contactFrameBlendBL, Defaults.contactFrameBlendBL, 0.01f),
+                rejoinLengthBL = Bound(rejoinLengthBL, Defaults.rejoinLengthBL, 0.01f),
+                forceBlendBL = Bound(forceBlendBL, Defaults.forceBlendBL, 0.01f),
             };
+            adjusted = changed;
+            return snapshot;
+
+            float Bound(float value, float fallback, float min, float max = float.PositiveInfinity)
+            {
+                float safe = float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
+                changed |= value != safe;
+                return safe;
+            }
         }
     }
 }

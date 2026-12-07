@@ -154,6 +154,8 @@ namespace OtterLocomotion
         private void Update()
         {
             if (body == null) return;
+            // Read the result of the last solver step before deciding which key presses are spent.
+            if (rider != null) rider.FinishJumpStep();
             Vector2 screen;
             bool goDown = false, backDown = false, diveDown = false;
             if (InputOverride != null)
@@ -191,7 +193,8 @@ namespace OtterLocomotion
 
         private void FixedUpdate()
         {
-            if (body == null) return;
+            if (rider != null) rider.FinishJumpStep();
+            if (body == null || (rider != null && rider.JumpActive)) return;
             float dt = Time.fixedDeltaTime;
             // toward the heading at the brain's yaw rate target, swinging round mostly while the turning strokes push
             float rate = brain != null && brain.isActiveAndEnabled ? brain.Demand.yawRateTarget * Mathf.Deg2Rad : 0f;
@@ -217,7 +220,10 @@ namespace OtterLocomotion
             {
                 position = body.position, head = HeadPoint, forward = transform.forward, speedBL = v.magnitude / BodyLength,
                 underwater = divePath.Under, divingOrSurfacing = divePath.DivingOrSurfacing,
+                airborne = rider != null && rider.JumpAirborne,
+                jumping = rider != null && rider.JumpActive,
                 maneuvering = rider != null && rider.isActiveAndEnabled && rider.Maneuvering,
+                postureManeuver = rider != null && rider.isActiveAndEnabled && rider.OnPostureManeuver,
             };
         }
 
@@ -227,6 +233,7 @@ namespace OtterLocomotion
         {
             Vector3 step = Flat(body.position - lastPosition);
             lastPosition = body.position;
+            if (rider != null && rider.JumpActive) return;
             float moved = DiveTravelDistance(step, transform.forward, machine.Diving || divePath.Under);
             float floor = water != null ? water.SurfaceY - water.FloorY : float.PositiveInfinity;
             float supine = brain != null ? brain.Posture.SupineFraction : 0f;

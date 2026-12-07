@@ -173,6 +173,11 @@ namespace OtterLocomotion
         // after the limb IK and the flippers' turn (AfterLimbIK, 370)
         private void LateUpdate()
         {
+            if (track != null && track.JumpActive)
+            {
+                DiscardMotion();
+                return;
+            }
             float dt = Time.deltaTime + unread;
             if (body == null || dt <= 0f) return;
             if (dt < shortestFrame)
@@ -337,11 +342,29 @@ namespace OtterLocomotion
         private void FixedUpdate()
         {
             if (body == null) return;
+            if (track != null && track.JumpActive)
+            {
+                DiscardMotion();
+                return;
+            }
             // the frames' pushes since the last physics step, each counted once: averaged over the frames and held for
             // the step, one frame's push between steps would count 1.2 times and two frames' 0.6 times at 60 frames a
             // second, and a kick in step with that would push harder or softer every time
             body.AddForce(impulse, ForceMode.Impulse);
             impulse = Vector3.zero;
+        }
+
+        internal void DiscardMotion()
+        {
+            impulse = Vector3.zero;
+            unread = 0f;
+            foreach (var web in webs)
+            {
+                if (web == null) continue;
+                web.frames = 0;
+                web.push = web.lift = 0f;
+                web.wet = web.bone != null ? Wet(web) : 0f;
+            }
         }
     }
 }

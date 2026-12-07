@@ -33,6 +33,7 @@ namespace OtterLocomotion
         private Rigidbody body;
         private Water water;
         private SkinVolume skin;
+        private PathRider rider;
         private bool started;
 
         /// <summary>The height <paramref name="body"/>'s position floats still at on a surface at <paramref name="surfaceY"/>, its skin as posed now; null without a skin.</summary>
@@ -51,6 +52,7 @@ namespace OtterLocomotion
         private void Start()
         {
             body = GetComponent<Rigidbody>();
+            rider = GetComponent<PathRider>();
             water = FindObjectOfType<Water>();
             var renderer = SkinVolume.FindSkin(transform);
             if (water == null || renderer == null)
@@ -70,13 +72,16 @@ namespace OtterLocomotion
             }
             // afloat from the first step, not dropped in from wherever the scene left it
             float level = skin.Level(density);
-            Vector3 p = body.position;
-            p.y = water.SurfaceY - level;
-            body.position = p;
-            transform.position = p;
+            if (rider == null || !rider.JumpActive)
+            {
+                Vector3 p = body.position;
+                p.y = water.SurfaceY - level;
+                body.position = p;
+                transform.position = p;
+            }
             const float step = 0.002f;
             float area = (skin.Below(level + step) - skin.Below(level - step)) / (2f * step);
-            Stiffness = body.mass * -Physics.gravity.y * area / (density * Volume);
+            Stiffness = body.mass * Mathf.Max(0f, -Physics.gravity.y) * area / (density * Volume);
             started = true;
             Float(true);
         }
@@ -94,6 +99,11 @@ namespace OtterLocomotion
         private void Float(bool on)
         {
             if (body == null) return;
+            if (rider != null && rider.JumpActive)
+            {
+                rider.SetJumpBuoyancyState(on);
+                return;
+            }
             body.useGravity = on;
             if (on)
             {
@@ -116,6 +126,11 @@ namespace OtterLocomotion
             // the water stills the bob the more of the body is in it
             float damping = 2f * heaveDamping * Mathf.Sqrt(Stiffness * body.mass) * Mathf.Min(1f, lift);
             Push = body.mass * -Physics.gravity.y * lift - damping * body.velocity.y;
+            if (rider != null && rider.JumpActive)
+            {
+                Push *= rider.JumpWaterWeight;
+                rider.BalanceJumpForce(Vector3.up * Push);
+            }
             body.AddForce(Vector3.up * Push, ForceMode.Force);
         }
     }

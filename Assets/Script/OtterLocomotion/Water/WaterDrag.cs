@@ -1,3 +1,4 @@
+using OtterLocomotion;
 using UnityEngine;
 
 /// <summary>
@@ -33,12 +34,17 @@ public class WaterDrag : MonoBehaviour
     [Header("Plane")]
     [SerializeField] private bool horizontalOnly = true;
 
+    private PathRider rider;
+
     private void Reset() => rb = GetComponent<Rigidbody>();
 
     private void Awake()
     {
         if (rb == null) rb = GetComponent<Rigidbody>();
+        rider = rb != null ? rb.GetComponent<PathRider>() : null;
     }
+
+    private void Start() => rider = rb != null ? rb.GetComponent<PathRider>() : null;
 
     private void FixedUpdate()
     {
@@ -53,9 +59,16 @@ public class WaterDrag : MonoBehaviour
         {
             // F = -(linear + quadratic*|v|) * v
             float coeff = Mathf.Max(0f, linear) + Mathf.Max(0f, quadratic) * speed;
-            rb.AddForce(-coeff * v, ForceMode.Force);
+            Vector3 force = -coeff * v;
+            if (rider != null && rider.JumpActive)
+            {
+                force *= rider.JumpWaterWeight;
+                rider.BalanceJumpForce(force);
+            }
+            rb.AddForce(force, ForceMode.Force);
         }
 
+        if (rider != null && rider.JumpActive) return; // The path's horizontal tangent now owns yaw.
         // Angular drag (optional)
         Vector3 w = rb.angularVelocity;
         if (horizontalOnly)

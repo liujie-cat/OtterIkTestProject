@@ -196,6 +196,7 @@ namespace OtterLocomotion
             float upright = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
             float stroke = limbs != null ? 0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * limbs.TreadBeat) : 1f;
             float bend = Mathf.Lerp(rudder * turn + kickSway * HindBend.Now(brain, fullMoment), -scull * turn * stroke, upright);
+            if (track != null) bend *= 1f - track.JumpPose;
             Shape(-bend / n, tracked && track.Laid > 1e-3f, upright);
 
             if (!settled || (goal[n] - point[n]).sqrMagnitude > 1f)

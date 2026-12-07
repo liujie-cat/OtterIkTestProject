@@ -147,6 +147,7 @@ namespace OtterLocomotion.EditorTools
             Check("rejoin can retain the old route across the descending water crossing", () => CrossingRejoin(api));
             Check("a predicted bypass can include a clearance waypoint and expires after Advance", WaypointPreview);
             Check("safe entry candidate ends on the supplied wave and rejects a stale commit", () => SafeEntryPreview(api));
+            Check("a contact excursion cannot consume an unvisited apex or water crossing", ContactIsNotProgress);
             Check("dense interpolation agrees with its frame and turn", () => DenseInterpolation(api));
             Check("a rejected recovery replan cannot publish a second apex", RejectedRecoveryReplan);
 
@@ -887,7 +888,7 @@ namespace OtterLocomotion.EditorTools
                 $"Present-to-first-future curvature jumps {curvatureJump:F4}/m (in {V(incomingCurvature)}, out {V(outgoingCurvature)})");
 
             float connectorEnd = api.Float(planner, "CollisionConnectorEnd");
-            float connectorLength = connectorEnd - contactTravelled;
+            float connectorLength = connectorEnd - api.Float(planner, "RouteProgress");
             Require(connectorLength >= 1.8f * BodyLength - 1e-4f,
                 $"collision connector is {connectorLength:F4} m, shorter than {1.8f * BodyLength:F4} m");
             Require(connectorEnd <= api.Float(planner, "RecoveryEnd"), "collision connector ends after Recovery");
@@ -930,7 +931,8 @@ namespace OtterLocomotion.EditorTools
                 weight = 1f,
             };
             Require(api.TryShorten(planner, path, safeEntry), "curved-entry collision route was rejected");
-            float connector = api.Float(planner, "CollisionConnectorEnd") - path.Travelled;
+            float progress = api.Float(planner, "RouteProgress");
+            float connector = api.Float(planner, "CollisionConnectorEnd") - progress;
             const float H = 0.002f;
             PathPoint beforeEntry = path.Sample(connector - H);
             PathPoint entry = path.Sample(connector);
@@ -940,11 +942,11 @@ namespace OtterLocomotion.EditorTools
             float limit = 1f / (0.45f * BodyLength);
             Require(Vector3.Distance(incoming, outgoing) < 0.05f * limit,
                 $"collision recovery discarded 0.35/m entry turn: seam {V(incoming)} -> {V(outgoing)}, Δ {Vector3.Distance(incoming, outgoing):F4}/m");
-            PathPoint reentryEnd = path.Sample(api.Float(planner, "ReentryEnd") - path.Travelled);
+            PathPoint reentryEnd = path.Sample(api.Float(planner, "ReentryEnd") - progress);
             float depth = entry.position.y - reentryEnd.position.y;
             Require(Mathf.Abs(depth - 0.35f * BodyLength) < 1e-4f,
                 $"entry-turn carry changed configured reentry depth to {depth:F5} m instead of {0.35f * BodyLength:F5} m");
-            PathPoint recovery = path.Sample(api.Float(planner, "RecoveryEnd") - path.Travelled);
+            PathPoint recovery = path.Sample(api.Float(planner, "RecoveryEnd") - progress);
             Require(Mathf.Abs(recovery.position.y) < 1e-4f,
                 $"entry-turn carry shifted recovery endpoint off the surface track by {recovery.position.y:F5} m");
             return $"carried 0.35/m entry turn with seam Δκ {Vector3.Distance(incoming, outgoing):F4}/m, exact depth and recovery height";
@@ -998,7 +1000,7 @@ namespace OtterLocomotion.EditorTools
                 weight = before.weight,
             };
             RecordContact(path, actual);
-            float at = path.Travelled;
+            float at = api.Float(planner, "RouteProgress");
             string stageBefore = api.Stage(planner, at);
             Vector3 horizontal = Vector3.ProjectOnPlane(actual.Ahead, Vector3.up).normalized;
             PathPoint safeEntry = new PathPoint
@@ -1306,20 +1308,19 @@ namespace OtterLocomotion.EditorTools
             const float Surface = 1.7f;
             SwimPath path = NewPath(new Vector3(0.2f, Surface - 0.18f, -0.14f));
             path.Advance(0.61f);
-            float atLaunch = path.Travelled;
             object planner = api.NewPlanner(api.NewSettings());
             Require(api.Begin(planner, path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)),
                 "feasible water-relative wave jump was rejected");
-            CheckWaterAndTrack(api, planner, path, Surface, atLaunch);
+            CheckWaterAndTrack(api, planner, path, Surface);
             path.Advance(0.35f);
             Require(api.TrySteer(planner, path, Vector3.right, 0.2f), "feasible synthetic-wave steering was rejected");
-            CheckWaterAndTrack(api, planner, path, Surface, atLaunch);
+            CheckWaterAndTrack(api, planner, path, Surface);
             return "after launch and after steering, crossed water descending, reached exact depth, and matched phase-dependent position/frame/turn";
         }
 
-        static void CheckWaterAndTrack(Api api, object planner, SwimPath path, float surface, float atLaunch)
+        static void CheckWaterAndTrack(Api api, object planner, SwimPath path, float surface)
         {
-            float sinceLaunch = path.Travelled - atLaunch;
+            float sinceLaunch = api.Float(planner, "RouteProgress");
             float crossing = api.Float(planner, "AirborneEnd") - sinceLaunch;
             float recovery = api.Float(planner, "ReentryEnd") - sinceLaunch;
             // The local knot is authoritative when subtracting two public float accumulators would
@@ -1414,9 +1415,9 @@ namespace OtterLocomotion.EditorTools
             Quaternion carried = Quaternion.AngleAxis(4f, Vector3.up) * path.Present.frame;
             Require(planner.TryCreateRejoinCandidate(path, anchor, RemainingBlend, carried, out var candidate),
                 "rejoin candidate rejected fixture");
-            float connector = candidate.CollisionConnectorEnd - path.Travelled;
+            float connector = candidate.CollisionConnectorEnd - planner.RouteProgress;
             Require(connector >= 1.8f * BodyLength && connector > RemainingBlend, $"rejoin connector too short ({connector:F4} m)");
-            PathPoint blended = candidate.Sample(candidate.ContactBlendEnd - path.Travelled);
+            PathPoint blended = candidate.Sample(candidate.ContactBlendEnd - planner.RouteProgress);
             Require(FrameError(blended.frame, carried) < 0.03f, "outstanding contact frame was not transported before rejoin");
             Require(FrameError(candidate.Sample(0.001f).frame, path.Present.frame) < 0.3f,
                 "candidate snapped to the pending contact correction");
@@ -1428,7 +1429,7 @@ namespace OtterLocomotion.EditorTools
                 "candidate did not rejoin original position/frame/turn");
             Require(Vector3.Distance(later.position, originalLater.position) < 2e-5f, "candidate discarded the remaining original route");
             Require(!candidate.ApexAbandoned
-                && Mathf.Abs(candidate.Sample(candidate.ApexS - path.Travelled).position.y - planner.ApexHeight) < 1e-5f,
+                && Mathf.Abs(candidate.Sample(candidate.ApexS - planner.RouteProgress).position.y - planner.ApexHeight) < 1e-5f,
                 "rejoin discarded a feasible unvisited apex");
             Require(SameBits(past, path.Past) && SameBits(future, path.Future) && planner.RecoveryEnd == oldEnd,
                 "candidate creation changed the live route before clearance");
@@ -1436,7 +1437,7 @@ namespace OtterLocomotion.EditorTools
             Require(planner.TryCommitCandidate(path, candidate), "validated connector could not be committed");
             Require(SameBits(past, path.Past) && SameBits(candidate.Samples, path.Future),
                 "commit changed history or geometry tested by the sweep");
-            CheckWaterAndTrack(api, planner, path, Surface, 0f);
+            CheckWaterAndTrack(api, planner, path, Surface);
             return $"recorded backwards contact, expired the steer, rejoined {connector:F3} m ahead and committed the swept samples";
         }
 
@@ -1462,8 +1463,33 @@ namespace OtterLocomotion.EditorTools
             Require(!planner.TryCommitCandidate(path, stale), "sibling collision candidate was committable after the route changed");
             Require(SameBits(candidate.Samples, path.Future),
                 "failed stale commit changed the route");
-            CheckWaterAndTrack(api, planner, path, Surface, 0f);
+            CheckWaterAndTrack(api, planner, path, Surface);
             return "committed validated early entry on the wave, and rejected a stale sibling without mutation";
+        }
+
+        static string ContactIsNotProgress()
+        {
+            SwimPath path = NewPath(Vector3.zero);
+            // Isolate the route clock from the change in recovery wave phase.
+            var planner = (DolphinJumpPlanner)Started(new Api(), path);
+            path.Advance(0.22f);
+            PathPoint start = path.Present, excursion = start;
+            excursion.position -= planner.AirborneEnd * start.Ahead;
+            path.RecordContactMotion(new[] { excursion, start });
+            Require(path.Travelled > planner.AirborneEnd && path.Present.position == start.position && path.Future.Count == 0,
+                "fixture did not record a zero-net excursion longer than the unvisited crossing");
+            Vector3 heading = Horizontal(start.Ahead);
+            var entry = new PathPoint
+            {
+                position = OnSurface(start.position + heading * 1.35f),
+                frame = FacingDown(heading, 28f, start.frame),
+                weight = 1f,
+            };
+            Require(planner.TryCreateSafeEntryCandidate(path, entry, 0f, default, out var candidate),
+                "the solver treated the unvisited crossing as already passed");
+            Require(candidate.ApexAbandoned && candidate.AirborneEnd < path.Travelled,
+                "the solver did not identify the apex as unvisited");
+            return $"factual arc {path.Travelled:F3} m, forward route 0.22 m; early entry still available";
         }
 
         static string CrossingRejoin(Api api)
@@ -1482,13 +1508,13 @@ namespace OtterLocomotion.EditorTools
             RecordContact(path, contact);
             Require(planner.TryCreateRejoinCandidate(path, joinAt, 0f, default, out var candidate),
                 "a smooth rejoin straddling the original water crossing was rejected");
-            PathPoint joined = candidate.Sample(candidate.CollisionConnectorEnd - path.Travelled);
+            PathPoint joined = candidate.Sample(candidate.CollisionConnectorEnd - planner.RouteProgress);
             Require(Vector3.Distance(joined.position, oldJoin.position) < 1e-5f
                 && Vector3.Distance(joined.turn, oldJoin.turn) < 1e-4f, "connector did not meet the original reentry path");
             Require(candidate.ApexS == apex && !candidate.ApexAbandoned, "already-travelled apex changed");
             Require(planner.TryCommitCandidate(path, candidate), "crossing connector could not commit");
-            Require(planner.StageAt(path.Travelled) == DolphinJumpStage.Airborne, "reroute advanced the current stage prematurely");
-            CheckWaterAndTrack(api, planner, path, Surface, 0f);
+            Require(planner.StageAt(planner.RouteProgress) == DolphinJumpStage.Airborne, "reroute advanced the current stage prematurely");
+            CheckWaterAndTrack(api, planner, path, Surface);
             return "connected to the original underwater suffix and recomputed the descending crossing on the connector";
         }
 

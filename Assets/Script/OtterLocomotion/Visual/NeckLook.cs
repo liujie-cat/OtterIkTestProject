@@ -155,6 +155,7 @@ namespace OtterLocomotion
                 : 0f;
             float diving = controls != null && controls.DivePath != null ? controls.DivePath.Weight : 0f;
             float pathLook = track != null && track.isActiveAndEnabled ? Mathf.Max(coiling, Mathf.Min(track.Riding, diving)) : 0f;
+            if (track != null) pathLook = Mathf.Max(pathLook, track.JumpPose);
             if (pathLook > 0f)
             {
                 Vector3 way = track.WayAhead(wayReach) - neck;

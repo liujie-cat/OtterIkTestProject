@@ -898,6 +898,22 @@ MonoBehaviour:
   waveFlexibility: 0
   waveDamping: 0.01
   pastBL: 1.5
+  dolphinJump:
+    apexHeightBL: 1.25
+    launchLengthBL: 1.4
+    airborneLengthBL: 4
+    reentryAngleDeg: 35
+    reentryDepthBL: 0.35
+    recoveryLengthBL: 2.2
+    minRadiusBL: 0.45
+    steerAngleDeg: 22
+    steerRateDeg: 30
+    steerLookAheadBL: 0.4
+    clearanceBL: 0.2
+    collisionLookAheadBL: 2
+    contactFrameBlendBL: 0.8
+    rejoinLengthBL: 1.8
+    forceBlendBL: 0.5
 --- !u!114 &8469317021135849895
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -25,7 +25,7 @@ namespace OtterLocomotion.EditorTools
             readonly ControlGestures input = new ControlGestures();
             readonly List<Gesture> gestures = new List<Gesture>();
             public float time, speedBL;
-            public bool airborne, underwater, divingOrSurfacing;
+            public bool airborne, underwater, divingOrSurfacing, maneuvering, jumping;
             /// <summary>The keyboard reports each key going down, as OtterControls reads it; off, only the polled state comes through.</summary>
             public bool keyEvents = true;
             bool wasGo, wasBack, wasDive;
@@ -44,7 +44,7 @@ namespace OtterLocomotion.EditorTools
             GearBody Body => new GearBody
             {
                 position = Vector3.zero, head = head, forward = forward, speedBL = speedBL, airborne = airborne,
-                underwater = underwater, divingOrSurfacing = divingOrSurfacing,
+                underwater = underwater, divingOrSurfacing = divingOrSurfacing, maneuvering = maneuvering, jumping = jumping,
             };
 
             public Sim Run(float seconds, bool go = false, bool back = false, bool onOtter = false, bool dive = false)
@@ -184,6 +184,8 @@ namespace OtterLocomotion.EditorTools
             s.speedBL = 1.85f;
             s.Run(0.1f, go: true);
             Check("巡航按住 W：加速，先俯身蹬腿，到冲刺速度后转海豚", kicking && s.gears.Dolphin && s.gears.Gait == Gait.Dolphin, s);
+            s.Run(0.5f, go: true);
+            Check("a held W entering Dolphin does not request a jump", s.Jumps == 0, s);
 
             s = new Sim(Gear.Cruise) { speedBL = 1.2f }.Run(0.5f, go: true).Run(1.5f, go: true);
             Check("按住一直到不了冲刺速度：dolphinAfter 秒后也转海豚", s.gears.Dolphin, s);
@@ -276,6 +278,28 @@ namespace OtterLocomotion.EditorTools
             s.Go().Wait(0.5f);
             Check("空中的按键作废", s.Jumps == 0, s);
 
+            s = InWave().LetGo();
+            s.airborne = true;
+            s.Run(0.1f, go: true);
+            s.airborne = false;
+            s.Run(0.4f, go: true);
+            Check("W pressed airborne is consumed even if its hold begins after landing", s.Jumps == 0 && !s.gears.Accelerating, s);
+
+            s = InWave().LetGo();
+            s.maneuvering = true;
+            s.Go();
+            Check("Dolphin W cannot queue a jump during a posture maneuver", s.Jumps == 0, s);
+
+            s = InWave().LetGo().Under(false, moving: true).Go();
+            Check("Dolphin W cannot queue a jump during dive or surfacing transition", s.Jumps == 0, s);
+
+            s = InWave().LetGo().Go();
+            s.jumping = true; // in the water again, but still recovering
+            s.Go().Dive();
+            s.jumping = false;
+            s.Wait(0.3f);
+            Check("recovery consumes W and dive with no deferred action", s.Jumps == 1 && s.Dives == 0, s);
+
             s = new Sim(Gear.Cruise) { speedBL = 1.2f }.Dive().Wait(0.5f);
             Check("巡航按空格：扎猛子下潜一次，松开不上浮", s.gears.Diving && s.Dives == 1 && s.Surfacings == 0 && s.gears.Posture == Posture.Prone && s.gears.Gear == Gear.Cruise, s);
 
@@ -322,6 +346,7 @@ namespace OtterLocomotion.EditorTools
             Directory.CreateDirectory("Logs");
             File.WriteAllLines(Path.Combine("Logs", "Controls_SelfTest.txt"), lines);
             Debug.Log($"[ControlsSelfTest] {lines.Count - 1 - failed}/{lines.Count - 1} pass, see Logs/Controls_SelfTest.txt");
+            if (failed != 0) throw new System.InvalidOperationException($"{failed} controls checks failed");
         }
     }
 }

@@ -159,6 +159,8 @@ namespace OtterLocomotion
         internal float NextSampleDistance => (float)(Spacing - onGrid);
         internal int Revision { get; private set; }
         internal double ExactTravelled { get; private set; }
+        // The planned route clock does not spend distance when a solver step records contact instead of Advance.
+        internal double ExactForwardTravelled { get; private set; }
         /// <summary>How far the present has come along the path since it started afresh (m): a point s along the path
         /// is Travelled + s from its start, which re-planning never changes behind the present.</summary>
         public float Travelled => (float)ExactTravelled;
@@ -171,7 +173,7 @@ namespace OtterLocomotion
             past.Clear();
             future.Clear();
             onGrid = 0f;
-            ExactTravelled = 0.0;
+            ExactTravelled = ExactForwardTravelled = 0.0;
             present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
             for (int k = Mathf.CeilToInt(PastLength / Spacing); k >= 1; k--) past.Add(present.Straight(-k * Spacing));
         }
@@ -253,13 +255,16 @@ namespace OtterLocomotion
             present = next;
             present.s = 0f;
             ExactTravelled += distance;
+            ExactForwardTravelled += distance;
             while (past.Count > 1 && past[1].s < -PastLength) past.RemoveAt(0);
         }
 
         /// <summary>Moves the present on to a point, the path running there from where it was, locking what it passes;
         /// the future goes. The point turns as fast as its frame has turned from the present's over the way there.
         /// Use RecordContactMotion when the frame does not necessarily follow the measured displacement.</summary>
-        public void MoveTo(PathPoint next)
+        public void MoveTo(PathPoint next) => MoveTo(next, false);
+
+        internal void MoveTo(PathPoint next, bool preserveTurn)
         {
             Revision++;
             float distance = Vector3.Distance(present.position, next.position);
@@ -277,9 +282,12 @@ namespace OtterLocomotion
                 present.roll = next.roll;
                 return;
             }
-            (next.frame * Quaternion.Inverse(present.frame)).ToAngleAxis(out float angle, out Vector3 axis);
-            if (angle > 180f) angle -= 360f;
-            next.turn = Mathf.Abs(angle) > 1e-4f ? axis * (angle * Mathf.Deg2Rad / distance) : Vector3.zero;
+            if (!preserveTurn)
+            {
+                (next.frame * Quaternion.Inverse(present.frame)).ToAngleAxis(out float angle, out Vector3 axis);
+                if (angle > 180f) angle -= 360f;
+                next.turn = Mathf.Abs(angle) > 1e-4f ? axis * (angle * Mathf.Deg2Rad / distance) : Vector3.zero;
+            }
             next.s = distance;
             future.Add(next);
             Advance(distance, keepStart);

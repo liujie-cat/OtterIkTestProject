@@ -42,7 +42,7 @@ namespace OtterLocomotion
     [DefaultExecutionOrder(910)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Rigidbody))]
-    public class PathRider : MonoBehaviour
+    public partial class PathRider : MonoBehaviour
     {
         [Tooltip("Found on this object when empty.")]
         public LimbStrokeAnimator animator;
@@ -156,7 +156,8 @@ namespace OtterLocomotion
         private float packetsWeight;
 
         /// <summary>How far the body has gone over to swimming along the track (0..1): the dolphin wave's or the dive's.</summary>
-        public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled ? Mathf.Max(animator.Fluke, Diving) : 0f;
+        public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled
+            ? Mathf.Max(Mathf.Max(animator.Fluke, Diving), JumpPose) : 0f;
 
         /// <summary>How far the spine's own give and bends and the head go over to the track (0..1): its weight
         /// (Weight), coming on no faster than the dive's blendTime, so a way that takes the body at once
@@ -176,7 +177,7 @@ namespace OtterLocomotion
             : 1f - Mathf.Abs(planner.Coil.roll.left) / Mathf.Max(1e-4f, Mathf.Abs(planner.Coil.roll.total));
 
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
-        public Vector3 WayAhead(float distance) => path.Sample(distance).position;
+        public Vector3 WayAhead(float distance) => path.Sample(distance + JumpShownAt).position;
 
         /// <summary>How the way round a roll's coil turns the body that rides it, on average between two whiles from now
         /// (s): the coil and any turn under it as one, its roll about its own length too, as the body's own turn (rad/s,
@@ -216,7 +217,7 @@ namespace OtterLocomotion
 
         /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
         /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
-        public float Held => maneuvering ? 1f : rollLying;
+        public float Held => maneuvering || JumpActive ? 1f : rollLying;
 
         /// <summary>How far the hips still swim along a maneuver's way (0..1): all of it through the maneuver, and after
         /// it until they have swum on past where it ended, letting go over lieInBL further.</summary>
@@ -240,7 +241,15 @@ namespace OtterLocomotion
 
         /// <summary>How high above the water's surface the track runs (m) where a point is along the body, now.</summary>
         public float Height(Vector3 point) =>
-            middle + Track(Vector3.Dot(point - shadows[shadows.Length - 1].position, Heading) + Lead, wavePhase);
+            JumpActive ? JumpHeight(point) : middle + Track(Vector3.Dot(point - shadows[shadows.Length - 1].position, Heading) + Lead, wavePhase);
+
+        private float JumpHeight(Vector3 point)
+        {
+            float at = JumpShownAt;
+            PathPoint now = path.Sample(at);
+            float along = Vector3.Dot(point - shadows[shadows.Length - 1].position, now.Ahead);
+            return path.Sample(at + along).position.y - water.SurfaceY;
+        }
 
         /// <summary>How far the way the hips came rises above the line straight back from them along their slope (m)
         /// where a point is behind them, as far as the hips lie along it: what trails straight back from the hips lies
@@ -316,6 +325,7 @@ namespace OtterLocomotion
             body = GetComponent<Rigidbody>();
             buoyancy = GetComponent<Buoyancy>();
             periscope = GetComponent<Periscope>();
+            jumpControls = GetComponent<OtterControls>();
         }
 
         // after SpineDecouplerWithShadows has made the shadows in Awake
@@ -366,11 +376,14 @@ namespace OtterLocomotion
         {
             chance = new System.Random(seed);
             planner = new ManeuverPlanner(seed);
+            if (jumpControls != null) jumpControls.Control += OnControl;
             if (brain != null && shadows != null) brain.Posture.Tracked = true;
         }
 
         private void OnDisable()
         {
+            if (jumpControls != null) jumpControls.Control -= OnControl;
+            CancelJump();
             recording = maneuvering = trailing = false;
             if (shadows == null) return;
             brain.Posture.Tracked = false;
@@ -387,12 +400,14 @@ namespace OtterLocomotion
         private void Update()
         {
             if (shadows == null) return;
+            FinishJumpStep();
             float w = Weight, standing = Standing;
             var controls = brain.controls;
             Riding = controls != null ? Mathf.Min(w, Riding + Time.deltaTime / Mathf.Max(1e-3f, controls.dive.blendTime)) : w;
             composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(Riding, standing));
             composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(Riding, standing));
             Record(w);
+            StartRequestedJump();
             // the kick's packets bend the spine one way only, which a roll would turn up out of the water; and through a
             // maneuver the body lies along its way, as it does after it until the hips have swum through or the track
             // takes them
@@ -401,11 +416,11 @@ namespace OtterLocomotion
             float lies = Mathf.Max(rollLying, maneuvering ? lying : 0f, hipsLie);
             // Cross-fade from the same first frame as the path's base pose. Waiting until the raw track weight passed
             // halfway left both poses driving the hips during a dive or the start of the dolphin wave.
-            float giveWay = Mathf.Max(Riding, standing, lies);
+            float giveWay = Mathf.Max(Mathf.Max(Riding, JumpPose), standing, lies);
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s] * (1f - giveWay);
             if (packets != null) packets.globalWeight = packetsWeight * (1f - giveWay);
-            laid = path.Present.weight;
+            laid = Mathf.Max(JumpPose, path.Present.weight);
             for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
             Lay(laid > 1e-3f);
             // the posture as far over as the hips are, which carry the legs: held to the path as its frames have it, over
@@ -415,7 +430,7 @@ namespace OtterLocomotion
             // the roll goes down the body as the path has it, not trailing down the chain or after it as well
             twist = 0f;
             for (int i = 0; i < rollAt.Length; i++) twist = Mathf.Max(twist, Mathf.Abs(Mathf.DeltaAngle(rollAt[i], rollAt[rollAt.Length - 1])));
-            composer.ExactRoll = rolling || maneuvering || twist > 0.5f;
+            composer.ExactRoll = rolling || maneuvering || JumpActive || twist > 0.5f;
         }
 
         // the chest's way on: as far as the body is shown to have swum, any way, along the way the body faces, to the
@@ -432,11 +447,14 @@ namespace OtterLocomotion
         {
             rollLying = 0f;
             Vector3 chest = shadows[shadows.Length - 1].position, shown = transform.position;
-            Vector3 moved = Flat(body.position - lastPosition), went = Flat(shown - lastShown);
+            Vector3 actual = body.position - lastPosition;
+            Vector3 moved = Flat(actual), went = Flat(shown - lastShown);
             lastPosition = body.position;
             lastShown = shown;
+            if (JumpActive) return;
             bool fresh = !recording || moved.magnitude > 0.5f || went.magnitude > 0.5f;
             float travel = fresh ? 0f : moved.magnitude / Stride, t = Time.time, dt = Mathf.Max(1e-4f, Time.deltaTime);
+            if (RecordAfterJump(w, chest, actual.magnitude, dt, fresh)) return;
             float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
             float slip = Mathf.Abs(Mathf.Log(Mathf.Max(1e-3f, beat * Stride) / Mathf.Max(1e-3f, Vector3.Dot(Flat(body.velocity), Heading))));
             float behind = Mathf.Repeat(Phase(t) - wavePhase - travel + 0.5f, 1f) - 0.5f;
@@ -716,7 +734,7 @@ namespace OtterLocomotion
         {
             int n = shadows.Length;
             Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
-            float shownAt = maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : 0f;
+            float shownAt = maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : JumpShownAt;
             PathPoint present = path.Sample(shownAt);
             Vector3 chest = present.position, ahead = Vector3.zero;
             Vector3 up = fromRoot * (restBody * Vector3.up), bodyUp = Vector3.ProjectOnPlane(up, present.Ahead);
@@ -749,7 +767,7 @@ namespace OtterLocomotion
                 {
                     Vector3 back = toRoot * (along.Level * (roll * Vector3.up));
                     Quaternion turn = Quaternion.LookRotation(ahead - joint, back) * restSegmentFrame[i] * Quaternion.Euler(0f, 0f, rollSign * (along.roll - over));
-                    composer.SetBase(i + 1, Quaternion.Slerp(Quaternion.identity, turn, along.weight));
+                    composer.SetBase(i + 1, Quaternion.Slerp(Quaternion.identity, turn, Mathf.Max(along.weight, JumpPose)));
                 }
                 ahead = joint;
                 aheadAt = laidAt[i];
@@ -764,7 +782,7 @@ namespace OtterLocomotion
                 return;
             }
             Quaternion hips = toRoot * hipsAt.Level * roll * Quaternion.Inverse(restBody) * Quaternion.Euler(0f, 0f, rollSign * (hipsAt.roll - hipsOver));
-            composer.SetBase(0, Quaternion.Slerp(Quaternion.identity, hips, hipsAt.weight));
+            composer.SetBase(0, Quaternion.Slerp(Quaternion.identity, hips, Mathf.Max(hipsAt.weight, JumpPose)));
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
@@ -790,6 +808,11 @@ namespace OtterLocomotion
         // one, turned by the brain as the heading is handed back to it (HandOver)
         private void FixedUpdate()
         {
+            if (JumpActive)
+            {
+                StepJump(Time.fixedDeltaTime);
+                return;
+            }
             HandOver(Time.fixedDeltaTime);
             if (maneuvering)
             {

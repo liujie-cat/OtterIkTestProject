@@ -36,8 +36,12 @@ namespace OtterLocomotion
         public bool ApexAbandoned => live?.apexAbandoned ?? false;
         public PathPoint RecoveryTarget => live?.target ?? default;
         public float DolphinPhase => dolphinPhase;
+        /// <summary>Metres advanced along committed routes since launch, excluding recorded contact motion.</summary>
+        public float RouteProgress => jump == null ? 0f : (float)jump.Distance(jump.path);
         /// <summary>Snapshotted transport budget in metres; subtract any contact motion already spent blending.</summary>
         public float ContactFrameBlendDistance => jump == null ? 0f : jump.settings.contactFrameBlendBL * bodyLength;
+
+        internal PathPoint CommittedAt(float routeS) => live.At(routeS);
 
         /// <summary>
         /// Proposes a launch without changing the current path or planner state. Snapshots the water plane and
@@ -589,7 +593,7 @@ namespace OtterLocomotion
             public readonly SwimPath path;
             public readonly DolphinJumpSettings settings;
             public readonly float body, water, limit;
-            public readonly double beganAt;
+            readonly double beganForwardAt;
             public readonly Vector3 heading;
             public readonly PitchProfile pitch;
             public readonly Func<float, Vector3, Vector3, PathPoint> track;
@@ -604,15 +608,16 @@ namespace OtterLocomotion
                 this.heading = heading;
                 this.pitch = pitch;
                 this.track = track;
-                beganAt = path.ExactTravelled;
+                beganForwardAt = path.ExactForwardTravelled;
                 limit = 1f / (settings.minRadiusBL * body);
             }
 
-            public double Distance(SwimPath path) => path.ExactTravelled - beganAt;
+            public double Distance(SwimPath path) => path.ExactForwardTravelled - beganForwardAt;
             public float DepthY => water - settings.reentryDepthBL * body;
             public Vector3 Heading(float angle) => Quaternion.AngleAxis(angle, Vector3.up) * heading;
+            // Waves phase off factual arc length, even when a contact excursion spent none of the committed route.
             public PathPoint TrackAt(double relative, Vector3 direction, Vector3 origin) =>
-                track((float)(beganAt + (float)relative), direction, origin);
+                track((float)(path.ExactTravelled + (relative - Distance(path))), direction, origin);
         }
 
         internal sealed class Route

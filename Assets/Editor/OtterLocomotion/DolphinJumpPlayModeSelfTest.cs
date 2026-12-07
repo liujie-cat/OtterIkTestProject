@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using OtterLocomotion.Testing;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace OtterLocomotion.EditorTools
+{
+    /// <summary>Checks the actual rig and player controls on the shipped otter, with unmodified project components.</summary>
+    [InitializeOnLoad]
+    static class DolphinJumpPlayModeSelfTest
+    {
+        const string State = "OtterLocomotion.DolphinJumpPlayModeSelfTest";
+        static OtterInputPlayback playback;
+        static Rigidbody body;
+        static PathRider rider;
+        static Transform[] anchors;
+        static float surface, apex, highest, startY, largestStep;
+        static int requests, lastFrame;
+        static float[] previousY;
+        static readonly List<DolphinJumpStage> stages = new List<DolphinJumpStage>();
+        static readonly int[] entry = new int[4];
+        static double deadline;
+        static bool started, completed, descending;
+        static BoxCollider obstruction;
+        static bool testContact, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
+        static Vector3 originalGravity, lastChest;
+        static float obstructionProgress, obstructionTravel, contactArc;
+        static int obstructionFrame;
+        static Vector3 preContact;
+
+        static DolphinJumpPlayModeSelfTest() => EditorApplication.update += Tick;
+
+        [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump in Play Mode")]
+        public static void Run() => EnterPlay(1);
+
+        [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump Collision in Play Mode")]
+        public static void RunContact() => EnterPlay(2);
+
+        [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump Forces in Play Mode")]
+        public static void RunForces() => EnterPlay(3);
+
+        static void EnterPlay(int mode)
+        {
+            EditorSceneManager.OpenScene(OtterTestSceneSetup.ScenePath);
+            SessionState.SetInt(State, mode);
+            EditorApplication.isPlaying = true;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void SetUp()
+        {
+            int mode = SessionState.GetInt(State, 0);
+            if (mode == 0) return;
+            testContact = mode == 2;
+            testForces = mode == 3;
+            started = completed = descending = observedContact = rejoined = changedForces = restoredBuoyancy = false;
+            requests = lastFrame = 0;
+            largestStep = 0f;
+            previousY = null;
+            obstruction = null;
+            stages.Clear();
+            Array.Clear(entry, 0, entry.Length);
+            body = OtterTestSceneSetup.FindBody();
+            rider = body.GetComponent<PathRider>();
+            var controls = body.GetComponent<OtterControls>();
+            anchors = new[]
+            {
+                OtterRig.FindActiveBone(body.transform, OtterRig.Head),
+                OtterRig.FindActiveBone(body.transform, OtterRig.Chest),
+                OtterRig.FindActiveBone(body.transform, OtterRig.Hip),
+                OtterRig.TailBones(body.transform).Last(),
+            };
+            surface = UnityEngine.Object.FindFirstObjectByType<Water>().SurfaceY;
+            controls.Control += e => { if (e.kind == ControlEventKind.Jump) requests++; };
+            playback = new GameObject("Dolphin jump playback").AddComponent<OtterInputPlayback>();
+            playback.controls = controls;
+            playback.captureFramerate = Mathf.RoundToInt(1f / Time.fixedDeltaTime);
+            playback.segments = OtterInputPlayback.DolphinScript().Take(4).ToList();
+            playback.segments.Add(new OtterInputPlayback.Segment("release W in Dolphin", 0.18f, OtterInputPlayback.Action.Idle));
+            playback.segments.Add(new OtterInputPlayback.Segment("repress W for jump", 0.3f, OtterInputPlayback.Action.Go, 0f));
+            playback.segments.Add(new OtterInputPlayback.Segment("airborne and recovery", 9f, OtterInputPlayback.Action.Idle));
+            deadline = EditorApplication.timeSinceStartup + 120.0;
+        }
+
+        static void Tick()
+        {
+            if (playback == null || SessionState.GetInt(State, 0) == 0 || !EditorApplication.isPlaying) return;
+            if (Time.frameCount == lastFrame && !playback.Finished && EditorApplication.timeSinceStartup < deadline) return;
+            lastFrame = Time.frameCount;
+            var ys = anchors.Select(a => a.position.y).ToArray();
+            Vector3 chestAt = body.position + (anchors[1].position - body.transform.position);
+            float chest = chestAt.y;
+            ys[1] = chest;
+            if (rider.JumpActive)
+            {
+                DolphinJumpStage stage = rider.JumpStage.Value;
+                if (!started)
+                {
+                    started = true;
+                    highest = chest;
+                    startY = rider.Path.Present.position.y;
+                    apex = rider.JumpApexHeight;
+                    lastChest = chestAt;
+                }
+                largestStep = Mathf.Max(largestStep, Vector3.Distance(chestAt, lastChest));
+                lastChest = chestAt;
+                if (stages.Count == 0 || stages[stages.Count - 1] != stage) stages.Add(stage);
+                highest = Mathf.Max(highest, chest);
+                // A shortened contact route can enter safely without ever visiting its original apex.
+                descending |= rider.JumpApexVisited || (testContact && stage >= DolphinJumpStage.Airborne);
+                if (descending && previousY != null)
+                    for (int i = 0; i < ys.Length; i++)
+                        if (entry[i] == 0 && previousY[i] > surface && ys[i] <= surface) entry[i] = lastFrame;
+                if (testContact) StepContact(stage);
+                if (testForces) StepForces(stage);
+            }
+            else if (started) completed = true;
+            previousY = ys;
+            if (!playback.Finished && EditorApplication.timeSinceStartup < deadline) return;
+
+            bool strictOrder = stages.SequenceEqual(new[] { DolphinJumpStage.Launch, DolphinJumpStage.Airborne,
+                DolphinJumpStage.Reentry, DolphinJumpStage.Recovery });
+            bool headFirst = entry[0] > 0 && entry[0] < entry[1];
+            bool bodyOrder = headFirst && entry[1] < entry[2] && entry[2] <= entry[3];
+            bool route = testContact ? observedContact && rejoined && headFirst : bodyOrder && Mathf.Abs(highest - apex) <= 0.001f;
+            bool pass = requests == 1 && completed && strictOrder && route
+                && largestStep < 0.25f * body.GetComponent<OtterLocomotionBrain>().BodyLength
+                && (!testForces || changedForces && restoredBuoyancy && body.useGravity && body.GetComponent<Buoyancy>().enabled);
+            string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
+                + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
+                + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
+                + $", largest chest step={largestStep:F4} m"
+                + (testContact ? $", contact arc={contactArc:F4} m, factual contact={observedContact}, rejoined={rejoined}"
+                    + $", route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
+                + (testForces ? $", changed gravity and suspended buoyancy={changedForces}, restored buoyancy={restoredBuoyancy}" : "");
+            if (pass) Debug.Log(message);
+            else
+            {
+                Debug.LogError(message);
+                if (testContact && rider.JumpActive) ReportStall();
+            }
+            if (changedForces) Physics.gravity = originalGravity;
+            SessionState.EraseInt(State);
+            EditorApplication.isPlaying = false;
+            if (Application.isBatchMode) EditorApplication.Exit(pass ? 0 : 1);
+        }
+
+        static void StepContact(DolphinJumpStage stage)
+        {
+            float length = body.GetComponent<OtterLocomotionBrain>().BodyLength;
+            Vector3 chest = anchors[1].position + body.position - body.transform.position;
+            if (obstruction == null && stage == DolphinJumpStage.Airborne)
+            {
+                // A tiny side obstruction appears inside the already-committed route after launch.
+                obstruction = new GameObject("Unexpected dolphin jump obstruction").AddComponent<BoxCollider>();
+                obstruction.size = length * new Vector3(0.11f, 0.35f, 0.20f);
+                obstruction.transform.SetPositionAndRotation(chest + body.rotation * Vector3.right * (0.18f * length), body.rotation);
+                Physics.SyncTransforms();
+                obstructionProgress = rider.JumpProgress;
+                obstructionTravel = rider.Path.Travelled;
+                obstructionFrame = lastFrame;
+                preContact = chest;
+                return;
+            }
+            if (obstruction == null) return;
+            if (!observedContact && rider.Path.Future.Count == 0)
+            {
+                contactArc = rider.Path.Travelled - obstructionTravel;
+                observedContact = rider.JumpProgress == obstructionProgress && contactArc > 1e-5f
+                    && Vector3.Distance(rider.Path.Present.position, preContact) < 0.2f * length;
+            }
+            if (observedContact && rider.JumpProgress > obstructionProgress)
+                rejoined = true;
+            // A persistent obstruction can make any allowed connector infeasible. Exercise that wait, then
+            // remove it, so the replay also checks that a stopped follower can resume from its factual pose.
+            if (observedContact && !rejoined && lastFrame - obstructionFrame > 20)
+                obstruction.enabled = false;
+        }
+
+        static void StepForces(DolphinJumpStage stage)
+        {
+            var buoyancy = body.GetComponent<Buoyancy>();
+            if (!changedForces && stage == DolphinJumpStage.Airborne)
+            {
+                originalGravity = Physics.gravity;
+                Physics.gravity = new Vector3(0f, -25f, 0f);
+                buoyancy.enabled = false;
+                changedForces = true;
+            }
+            if (changedForces && !restoredBuoyancy && stage == DolphinJumpStage.Reentry)
+            {
+                buoyancy.enabled = true;
+                restoredBuoyancy = true;
+            }
+        }
+
+        static void ReportStall()
+        {
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            object runtime = typeof(PathRider).GetField("jump", fields).GetValue(rider);
+            var planner = (DolphinJumpPlanner)runtime.GetType().GetField("planner", fields).GetValue(runtime);
+            float blend = (float)runtime.GetType().GetField("remainingFrameBlend", fields).GetValue(runtime);
+            var frame = (Quaternion)runtime.GetType().GetField("contactFrame", fields).GetValue(runtime);
+            PathPoint at = rider.Path.Present;
+            string feasible = string.Join(",", Enumerable.Range(1, 16)
+                .Select(i => Mathf.Lerp(planner.RouteProgress, planner.RecoveryEnd, i / 17f))
+                .Where(s => planner.TryCreateRejoinCandidate(rider.Path, s, blend, frame, out _))
+                .Select(s => s.ToString("F3")));
+            Debug.Log($"[DolphinJumpPlayModeSelfTest] stall: future={rider.Path.FutureLength:F4} m, "
+                + $"actual={at.position:F4}, tangent={at.Ahead:F4}, curvature={at.Curvature:F4}, "
+                + $"apex station={planner.ApexS:F4}, blend={blend:F4}/{(frame * Vector3.forward):F4}, feasible direct stations={feasible}");
+        }
+    }
+}

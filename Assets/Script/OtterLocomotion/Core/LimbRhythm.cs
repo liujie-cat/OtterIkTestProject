@@ -131,6 +131,18 @@ namespace OtterLocomotion
             kickFromRest = false;
         }
 
+        internal void FollowDolphinPhase(float phase, float rate)
+        {
+            kickFromRest = false;
+            for (int i = (int)LimbId.HL; i <= (int)LimbId.HR; i++)
+            {
+                limbs[i].phase = Mathf.Repeat(phase, 1f);
+                limbs[i].rate = rate;
+                limbs[i].kick = 0f;
+                limbs[i].kicking = false;
+            }
+        }
+
         private static int Partner(int limb) => limb ^ 1;
         private static bool IsLeft(int limb) => (limb & 1) == 0;
         private static float Wrap(float x) => x - Mathf.Round(x);

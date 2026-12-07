@@ -20,14 +20,19 @@ namespace OtterLocomotion
 
         private Rigidbody body;
         private Transform head;
+        private PathRider rider;
 
         private void Awake() => body = GetComponent<Rigidbody>();
 
-        private void Start() => head = OtterRig.FindActiveBone(transform, OtterRig.Head);
+        private void Start()
+        {
+            head = OtterRig.FindActiveBone(transform, OtterRig.Head);
+            rider = GetComponent<PathRider>();
+        }
 
         private void FixedUpdate()
         {
-            if (body == null) return;
+            if (body == null || (rider != null && rider.JumpActive)) return;
             Vector3 side = Vector3.ProjectOnPlane(body.rotation * Vector3.right, Vector3.up).normalized;
             Vector3 centre = body.worldCenterOfMass;
             Vector3 at = head != null ? Vector3.Lerp(centre, head.position, pivot) : centre;

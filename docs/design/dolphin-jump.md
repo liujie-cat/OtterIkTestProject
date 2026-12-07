@@ -108,10 +108,10 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 `PathRider` 持有阶段、规划器和同一条 `SwimPath`：
 
 1. 接收合法 `Jump`，冻结本次跳跃的起点、精确顶点和相位基准。
-2. 每个 `FixedUpdate` 按路径 pace 推进 `Advance(ds)`，再根据受限输入与碰撞信息重建未来；若碰撞使实际胸口
-   没有走在该步原计划上，则改按第 7 节把本步 contact motion 重采样为新历史，不能把 stale curve 的 `ds` 锁入，
-   也不能把 raw displacement chord 当成新切线。
-3. 使用路径位置/切线的前馈加速度和阻尼误差校正驱动刚体；用现有 `Lay`、`NeckLook`、`TailRudder` 与
+2. 每个 `FixedUpdate` 先确定下一个弧长目标，必要时钳在精确的顶点或阶段边界。物理解算后，无接触的步才提交
+   `Advance(ds)`；接触步按第 7 节把本步 contact motion 重采样为新历史，不能把旧曲线的 `ds` 锁入，
+   也不能把实测位移弦当成新切线。
+3. 使用路径样点的前馈速度和位置误差校正驱动动态刚体；用现有 `Lay`、`NeckLook`、`TailRudder` 与
    `SpineComposer` 消费路径。
 4. 在 `Recovery` 完成交还普通海豚轨道，并让臀和尾按历史段自然通过，不清空 `Past`。
 
@@ -210,6 +210,10 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 这些重采样点作为本物理步唯一新增的 travelled history 依序追加并推进 `Travelled`；碰撞前已经存在的 `Past`
 逐点不可变，不得移动、旋转、删除或重采样。
 
+`Travelled` 是实测历史与波相位的弧长，不是跃水阶段的时钟。阶段边界和顶点用 `DolphinJumpPlanner.RouteProgress`
+判断；它只计入沿已批准路线成功推进的弧长。一次来回碰撞即使增加了很长的 `Travelled`，也不会跨过尚未经过的
+顶点或入水点。重并入的候选从这个逻辑位置规划，以实测终点接上新未来。
+
 必须区分“物理世界已经造成的实测接触段”和“规划器生成的未来”。外部碰撞可能在一个物理步内造成比
 `minRadiusBL` 更尖锐的实际折线；实测段是事实，允许其估算曲率超过规划上限，不能为满足上限而篡改实际位置。
 即使如此，它也必须位置连续，供显示的标架变化受上述速率/距离限制。规划器随后从实际胸口位置和已运输的有界
@@ -252,6 +256,9 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
   碰撞可安全提前入水而不要求到达原顶点。
 - 保持现有 baseline、turns、speeds、circles、dolphin、dive、diveturn 与控件自测通过；未触发跃水时生产行为
   和遥测不变。
+
+Unity 的 **Tools → Otter Locomotion** 菜单可运行 Dolphin Jump Planner、Dolphin Jump Runtime，以及正常、碰撞
+和重力/浮力扰动的 Dolphin Jump Play Mode 自测。跃水高度在海獭 `PathRider` 的 **Dolphin jump → Apex Height BL** 中调整。
 
 完成标准是轨迹与阶段由曲线唯一决定、无碰撞时实际顶点精确、较早历史不可变、转向有界、入水和恢复连续；发生
 碰撞时，本步实际 contact motion 经有界标架运输和重采样后成为唯一新增历史，之后只从该实际状态建立满足
