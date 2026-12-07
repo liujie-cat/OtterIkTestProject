@@ -15,8 +15,10 @@ namespace OtterLocomotion.EditorTools
     /// Wished-for production API:
     ///   DolphinJumpPlanner(DolphinJumpSettings settings, float bodyLength, float dolphinPhase)
     ///   bool Begin(SwimPath path)
+    ///   bool Begin(SwimPath path, PathPoint recoveryTarget)
     ///   void Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
     ///   float ClampAdvance(SwimPath path, float requestedDistance)
+    ///   float[] SplitAdvance(SwimPath path, float distanceBudget)
     ///   bool TryRejoinAfterCollision(SwimPath path, PathPoint safeEntry)
     ///   bool TryShortenForSafeEntry(SwimPath path, PathPoint safeEntry)
     ///   DolphinJumpStage StageAt(float travelled)
@@ -41,8 +43,10 @@ namespace OtterLocomotion.EditorTools
             readonly Type settingsType;
             readonly ConstructorInfo constructor;
             readonly MethodInfo begin;
+            readonly MethodInfo beginWithRecoveryTarget;
             readonly MethodInfo steer;
             readonly MethodInfo clampAdvance;
+            readonly MethodInfo splitAdvance;
             readonly MethodInfo tryRejoinAfterCollision;
             readonly MethodInfo tryShortenForSafeEntry;
             readonly MethodInfo stageAt;
@@ -53,8 +57,10 @@ namespace OtterLocomotion.EditorTools
                 this.settingsType = settingsType;
                 constructor = RequireConstructor(plannerType, settingsType, typeof(float), typeof(float));
                 begin = RequireMethod(plannerType, "Begin", typeof(SwimPath));
+                beginWithRecoveryTarget = OptionalMethod(plannerType, "Begin", typeof(SwimPath), typeof(PathPoint));
                 steer = RequireMethod(plannerType, "Steer", typeof(SwimPath), typeof(Vector3), typeof(float));
                 clampAdvance = OptionalMethod(plannerType, "ClampAdvance", typeof(SwimPath), typeof(float));
+                splitAdvance = OptionalMethod(plannerType, "SplitAdvance", typeof(SwimPath), typeof(float));
                 tryRejoinAfterCollision = OptionalMethod(plannerType, "TryRejoinAfterCollision", typeof(SwimPath), typeof(PathPoint));
                 tryShortenForSafeEntry = OptionalMethod(plannerType, "TryShortenForSafeEntry", typeof(SwimPath), typeof(PathPoint));
                 stageAt = RequireMethod(plannerType, "StageAt", typeof(float));
@@ -109,9 +115,13 @@ namespace OtterLocomotion.EditorTools
                 constructor.Invoke(new[] { settings, (object)bodyLength, phase });
 
             public bool Begin(object planner, SwimPath path) => (bool)Invoke(begin, planner, path);
+            public bool Begin(object planner, SwimPath path, PathPoint recoveryTarget) =>
+                (bool)Invoke(RequireOptional(beginWithRecoveryTarget, "Begin(SwimPath, PathPoint)"), planner, path, recoveryTarget);
             public void Steer(object planner, SwimPath path, Vector3 heading, float dt) => Invoke(steer, planner, path, heading, dt);
             public float ClampAdvance(object planner, SwimPath path, float requested) =>
                 (float)Invoke(RequireOptional(clampAdvance, "ClampAdvance"), planner, path, requested);
+            public float[] SplitAdvance(object planner, SwimPath path, float budget) =>
+                (float[])Invoke(RequireOptional(splitAdvance, "SplitAdvance"), planner, path, budget);
             public bool TryRejoin(object planner, SwimPath path, PathPoint safeEntry) =>
                 (bool)Invoke(RequireOptional(tryRejoinAfterCollision, "TryRejoinAfterCollision"), planner, path, safeEntry);
             public bool TryShorten(object planner, SwimPath path, PathPoint safeEntry) =>
@@ -120,6 +130,8 @@ namespace OtterLocomotion.EditorTools
             public float Float(object planner, string name) => Property(name).GetValue(planner) is float value ? value : float.NaN;
             public bool Bool(object planner, string name) => (bool)Property(name).GetValue(planner);
             public Vector3 Vector(object planner, string name) => (Vector3)Property(name).GetValue(planner);
+            public PathPoint Point(object planner, string name) => (PathPoint)RequireOptionalProperty(name).GetValue(planner);
+            public bool OptionalBool(object planner, string name) => (bool)RequireOptionalProperty(name).GetValue(planner);
             public void SetFloat(object target, string name, float value) => Set(target, name, value);
 
             static Type FindType(string fullName) =>
@@ -148,6 +160,10 @@ namespace OtterLocomotion.EditorTools
             }
 
             PropertyInfo Property(string name) =>
+                plannerType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance)
+                ?? throw new MissingMemberException(plannerType.FullName, name);
+
+            PropertyInfo RequireOptionalProperty(string name) =>
                 plannerType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance)
                 ?? throw new MissingMemberException(plannerType.FullName, name);
 
@@ -227,16 +243,22 @@ namespace OtterLocomotion.EditorTools
                 Check("stage endpoints and tangents are continuous", () => Continuity(api));
                 Check("recovery returns to the launch-height level track", () => RecoveryEndpoint(api));
                 Check("advance clamps to exact geometric knots", () => AdvanceClamp(api));
-                Check("nonlevel incoming path is continuous or rejected unchanged", () => NonlevelStart(api));
+                Check("advance budget preserves remainder across exact knots", () => AdvanceBudget(api));
+                Check("realistic dolphin-wave seam begins continuously", () => DolphinWaveStart(api));
+                Check("phase recovery target is stored and reached exactly", () => RecoveryTarget(api));
+                Check("one-degree reentry reaches recovery without endpoint snap", () => ShallowReentry(api));
                 Check("steering clamps and preserves travelled samples", () => Steering(api));
+                Check("active steering reversal carries current turn", () => SteeringReversal(api));
                 Check("combined pitch and yaw obey geometric curvature cap", () => CombinedCurvature(api));
                 Check("unchanged steering leaves Future untouched", () => UnchangedSteering(api));
                 Check("same inputs produce identical samples", () => Determinism(api));
                 Check("collision rejoins from actual chest with bounded future curvature", () => CollisionRejoin(api));
                 Check("infeasible collision connector reports failure unchanged", () => InfeasibleCollision(api));
                 Check("collision route cannot rewind or be steered away", () => CollisionRouteOwnership(api));
+                Check("replanning preserves crossed stage answers", () => HistoricalStages(api));
                 Check("unsafe future shortens to a safe entry", () => ShortenedEntry(api));
                 Check("near-boundary samples are uniquely spaced", () => BoundarySamples(api));
+                Check("fine path geometry has no interpolation spikes", () => FineGeometry(api));
             }
             else
             {
@@ -245,16 +267,22 @@ namespace OtterLocomotion.EditorTools
                 Block("stage endpoints and tangents are continuous");
                 Block("recovery returns to the launch-height level track");
                 Block("advance clamps to exact geometric knots");
-                Block("nonlevel incoming path is continuous or rejected unchanged");
+                Block("advance budget preserves remainder across exact knots");
+                Block("realistic dolphin-wave seam begins continuously");
+                Block("phase recovery target is stored and reached exactly");
+                Block("one-degree reentry reaches recovery without endpoint snap");
                 Block("steering clamps and preserves travelled samples");
+                Block("active steering reversal carries current turn");
                 Block("combined pitch and yaw obey geometric curvature cap");
                 Block("unchanged steering leaves Future untouched");
                 Block("same inputs produce identical samples");
                 Block("collision rejoins from actual chest with bounded future curvature");
                 Block("infeasible collision connector reports failure unchanged");
                 Block("collision route cannot rewind or be steered away");
+                Block("replanning preserves crossed stage answers");
                 Block("unsafe future shortens to a safe entry");
                 Block("near-boundary samples are uniquely spaced");
+                Block("fine path geometry has no interpolation spikes");
             }
 
             lines.Insert(0, $"# dolphin jump planner self-test {DateTime.Now:yyyy-MM-dd HH:mm:ss}: {passed} passed, {failed} failed, {blocked} blocked");
@@ -430,38 +458,147 @@ namespace OtterLocomotion.EditorTools
             return "arbitrary steps stopped exactly at Launch, apex, Airborne, Reentry and Recovery knots";
         }
 
-        static string NonlevelStart(Api api)
+        static string AdvanceBudget(Api api)
         {
             SwimPath path = NewPath(Vector3.zero);
-            PathPoint next = new PathPoint
+            path.MoveTo(new PathPoint
             {
-                position = new Vector3(0f, 0.025f, 0.18f),
-                frame = PathPoint.Facing(new Vector3(0f, 0.12f, 1f).normalized, false, path.Present.frame),
+                position = Vector3.forward * 0.137f,
+                frame = path.Present.frame,
                 weight = 1f,
-            };
-            path.MoveTo(next);
-            PathPoint before = path.Present;
-            var past = new List<PathPoint>(path.Past);
-            var future = new List<PathPoint>(path.Future);
-            float travelled = path.Travelled;
-            object planner = api.NewPlanner(api.NewSettings());
-
-            if (!api.Begin(planner, path))
+            });
+            float beganAt = path.Travelled;
+            object planner = Started(api, path);
+            float apex = api.Float(planner, "ApexS");
+            path.Advance(apex - 0.48e-6f);
+            api.Steer(planner, path, Vector3.right, FixedDeltaTime);
+            const float Budget = 0.237f;
+            float[] steps = api.SplitAdvance(planner, path, Budget);
+            float sum = 0f;
+            bool reachedApex = false;
+            for (int i = 0; i < steps.Length; i++)
             {
-                Require(Same(path.Present, before) && Same(path.Past, past) && Same(path.Future, future)
-                    && path.Travelled == travelled, "rejected Begin mutated the incoming path");
-                return "nonlevel incoming path rejected explicitly without mutation";
+                Require(steps[i] > 0f, $"substep {i} is not positive ({steps[i]:E2})");
+                sum += steps[i];
+                path.Advance(steps[i]);
+                float relative = path.Travelled - beganAt;
+                if (Mathf.Abs(relative - apex) < 1e-6f)
+                {
+                    reachedApex = true;
+                    Require(Mathf.Abs(path.Present.position.y - api.Float(planner, "ApexHeight")) < 1e-4f,
+                        "0.48 µm apex substep missed geometric apex height");
+                    Require(Mathf.Abs(path.Present.Ahead.y) < 1e-4f,
+                        "0.48 µm apex substep missed level apex tangent");
+                }
             }
+            Require(Mathf.Abs(sum - Budget) < 1e-7f, $"substeps lost {Budget - sum:E2} m of budget");
+            Require(reachedApex, "substeps skipped the apex 0.48 µm ahead");
 
+            SwimPath all = NewPath(Vector3.zero);
+            object allPlanner = Started(api, all);
+            float allBudget = api.Float(allPlanner, "RecoveryEnd") + 0.123f;
+            float[] across = api.SplitAdvance(allPlanner, all, allBudget);
+            float allSum = 0f;
+            for (int i = 0; i < across.Length; i++) allSum += across[i];
+            Require(across.Length >= 6, $"one budget crossing all knots produced only {across.Length} substeps");
+            Require(Mathf.Abs(allSum - allBudget) < 1e-6f, $"multi-knot split lost {allBudget - allSum:E2} m");
+            return $"{steps.Length} apex substeps and {across.Length} multi-knot substeps consumed both budgets exactly";
+        }
+
+        static string DolphinWaveStart(Api api)
+        {
+            SwimPath path = DolphinWavePath();
+            PathPoint before = path.Present;
+            float incomingMagnitude = before.Curvature;
+            Require(Mathf.Abs(Mathf.Abs(before.Ahead.y) - 0.204f) < 2e-3f,
+                $"fixture slope is {before.Ahead.y:F4}, expected about 0.204");
+            Require(Mathf.Abs(incomingMagnitude - 0.64f) < 0.02f,
+                $"fixture curvature is {incomingMagnitude:F4}/m, expected about 0.64/m");
+            object planner = api.NewPlanner(api.NewSettings());
+            Require(api.Begin(planner, path), "realistic eligible dolphin-wave Present was rejected");
+            Require(Same(path.Present, before), "Begin moved the dolphin-wave Present");
             PathPoint first = path.Future[0];
             float limit = 1f / (0.45f * BodyLength);
             Vector3 incoming = CurvatureVector(path.Past[path.Past.Count - 1], path.Present);
             Vector3 outgoing = CurvatureVector(path.Present, first);
-            Require(Vector3.Angle(path.Present.Ahead, first.Ahead) < 1f,
-                $"accepted nonlevel tangent snaps {Vector3.Angle(path.Present.Ahead, first.Ahead):F3}°");
+            Require(Vector3.Distance(path.Present.position, first.position) < 1.05f * first.s,
+                "dolphin-wave launch position is discontinuous");
+            Require(Vector3.Angle(path.Present.Ahead, first.Ahead) < 0.5f,
+                $"dolphin-wave tangent snaps {Vector3.Angle(path.Present.Ahead, first.Ahead):F3}°");
             Require(Vector3.Distance(incoming, outgoing) < 0.05f * limit,
-                $"accepted nonlevel curvature jumps {Vector3.Distance(incoming, outgoing):F4}/m");
-            return $"accepted with tangent and curvature seam continuous to {Vector3.Distance(incoming, outgoing):F4}/m";
+                $"dolphin-wave curvature jumps {Vector3.Distance(incoming, outgoing):F4}/m");
+            float launchCurvature = MaxGeometricCurvatureFine(
+                path, 0f, api.Float(planner, "LaunchEnd"), 0.001f, out float launchSharpestAt);
+            Require(launchCurvature <= limit * 1.02f,
+                $"dolphin-wave launch curvature {launchCurvature:F4}/m at {launchSharpestAt:F4} m exceeds {limit:F4}/m");
+            return $"accepted slope {before.Ahead.y:F3}, curvature {incomingMagnitude:F3}/m with seam Δκ {Vector3.Distance(incoming, outgoing):F4}/m";
+        }
+
+        static string RecoveryTarget(Api api)
+        {
+            Vector3 start = new Vector3(-0.15f, -0.3f, 0.25f);
+            SwimPath baseline = NewPath(start);
+            object baselinePlanner = Started(api, baseline);
+            PathPoint ordinary = baseline.Sample(api.Float(baselinePlanner, "RecoveryEnd"));
+            Vector3 targetAhead = Quaternion.AngleAxis(6f, Vector3.up) * ordinary.Ahead;
+            PathPoint target = new PathPoint
+            {
+                position = ordinary.position + new Vector3(0.08f, 0.05f, 0.1f),
+                frame = PathPoint.Facing(targetAhead, false, ordinary.frame),
+                turn = Vector3.up * 0.08f,
+                weight = 1f,
+            };
+
+            SwimPath path = NewPath(start);
+            object planner = api.NewPlanner(api.NewSettings());
+            Require(api.Begin(planner, path, target), "feasible phase-correct recovery target was rejected");
+            PathPoint stored = api.Point(planner, "RecoveryTarget");
+            Require(stored.position == target.position && stored.frame == target.frame && stored.turn == target.turn,
+                "planner did not store the supplied phase target exactly");
+            PathPoint end = path.Sample(api.Float(planner, "RecoveryEnd"));
+            Require(Vector3.Distance(end.position, target.position) < 1e-4f,
+                $"phase target position missed by {Vector3.Distance(end.position, target.position):E2} m");
+            Require(FrameError(end.frame, target.frame) < 0.1f,
+                $"phase target frame missed by {FrameError(end.frame, target.frame):F3}°");
+            Require(Vector3.Distance(end.turn, target.turn) < 1e-4f,
+                $"phase target turn missed by {Vector3.Distance(end.turn, target.turn):E2}/m");
+            float limit = 1f / (0.45f * BodyLength);
+            float sharpest = MaxGeometricCurvatureFine(path, 0f, api.Float(planner, "RecoveryEnd"), 0.002f);
+            PathPoint beforeEnd = path.Sample(api.Float(planner, "RecoveryEnd") - 0.002f);
+            Vector3 endIncoming = CurvatureVector(beforeEnd, end);
+            Require(sharpest <= limit * 1.02f,
+                $"phase-target route curvature {sharpest:F4}/m exceeds {limit:F4}/m");
+            Require(Vector3.Distance(endIncoming, target.turn) < 0.05f * limit,
+                $"phase-target end seam turn differs by {Vector3.Distance(endIncoming, target.turn):F4}/m");
+            Require(FrameError(beforeEnd.frame, end.frame) < 0.2f,
+                $"phase-target frame snaps {FrameError(beforeEnd.frame, end.frame):F3}° at the endpoint");
+            return $"stored and reached phase target within {Vector3.Distance(end.position, target.position):E2} m";
+        }
+
+        static string ShallowReentry(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "reentryAngleDeg", 1f);
+            Vector3 launch = new Vector3(0f, -0.2f, 0f);
+            SwimPath path = NewPath(launch);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "one-degree reentry was rejected");
+            float endAt = api.Float(planner, "RecoveryEnd");
+            const float Fine = 0.002f;
+            PathPoint before = path.Sample(endAt - Fine);
+            PathPoint end = path.Sample(endAt);
+            float lastSpeed = Vector3.Distance(before.position, end.position) / Fine;
+            float limit = 1f / (0.45f * BodyLength);
+            float sharpest = MaxGeometricCurvatureFine(path, 0f, endAt, Fine, out float sharpestAt);
+            Require(Mathf.Abs(end.position.y - launch.y) < 1e-4f,
+                $"shallow recovery misses target height by {end.position.y - launch.y:E2} m");
+            Require(Mathf.Abs(lastSpeed - 1f) < 0.01f,
+                $"shallow recovery endpoint chord speed is {lastSpeed:F4}, indicating a pin/snap");
+            Require(Vector3.Angle((end.position - before.position).normalized, end.Ahead) < 0.2f,
+                "shallow recovery endpoint chord disagrees with its level tangent");
+            Require(sharpest <= limit * 1.02f,
+                $"shallow recovery fine curvature {sharpest:F4}/m at {sharpestAt:F4} m ({FineDetail(path, sharpestAt, Fine)}) exceeds {limit:F4}/m");
+            return $"endpoint chord speed {lastSpeed:F4}; fine curvature {sharpest:F3}/m";
         }
 
         static string Steering(Api api)
@@ -483,6 +620,47 @@ namespace OtterLocomotion.EditorTools
             Require(Mathf.Abs(angle) <= 22f + 1e-3f, $"heading escaped ±22° clamp: {angle:F3}°");
             Require(Mathf.Abs(angle) <= 30f * FixedDeltaTime + 1e-3f, $"heading escaped 30°/s rate clamp: {angle:F3}° in {FixedDeltaTime:F2}s");
             return $"travelled samples exact; accepted heading {angle:F3}°";
+        }
+
+        static string SteeringReversal(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "steerRateDeg", 180f);
+            api.SetFloat(settings, "steerLookAheadBL", 0.1f);
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "steering reversal baseline was rejected");
+            api.Steer(planner, path, Vector3.right, 1f);
+            float activeAt = 0f, activeYaw = 0f;
+            PathPoint previous = path.Present;
+            foreach (PathPoint point in path.Future)
+            {
+                float yaw = Mathf.Abs(CurvatureVector(previous, point).y);
+                if (yaw > activeYaw)
+                {
+                    activeYaw = yaw;
+                    activeAt = point.s;
+                }
+                previous = point;
+            }
+            Require(activeAt > 0f && activeYaw > 0.05f, $"planned steering never becomes active ({activeYaw:F4}/m)");
+            path.Advance(activeAt);
+            Vector3 incoming = CurvatureVector(path.Past[path.Past.Count - 1], path.Present);
+            Require(Mathf.Abs(incoming.y) > 0.05f, $"fixture is not actively yawing ({V(incoming)}/m)");
+            float beforeHeading = Vector3.SignedAngle(Vector3.forward, api.Vector(planner, "SteeringHeading"), Vector3.up);
+
+            api.Steer(planner, path, Vector3.left, 0.05f);
+
+            PathPoint first = path.Future[0];
+            Vector3 outgoing = CurvatureVector(path.Present, first);
+            float limit = 1f / (0.45f * BodyLength);
+            float afterHeading = Vector3.SignedAngle(Vector3.forward, api.Vector(planner, "SteeringHeading"), Vector3.up);
+            Require(afterHeading < beforeHeading, $"reversal did not move heading left ({beforeHeading:F2}° -> {afterHeading:F2}°)");
+            Require(Vector3.Distance(incoming, outgoing) < 0.03f * limit,
+                $"reversal restarted current turn (in {V(incoming)}, Present.turn {V(path.Present.turn)}, out {V(outgoing)}, first s {first.s:E2}, angle {Vector3.Angle(path.Present.Ahead, first.Ahead):F4}°)");
+            Require(MaxGeometricCurvatureFine(path, 0f, Mathf.Min(0.2f, path.FutureLength), 0.001f) <= limit * 1.02f,
+                "reversal near future exceeds geometric curvature limit");
+            return $"heading reversed {beforeHeading:F1}°->{afterHeading:F1}° with seam Δκ {Vector3.Distance(incoming, outgoing):F4}/m";
         }
 
         static string CombinedCurvature(Api api)
@@ -595,10 +773,22 @@ namespace OtterLocomotion.EditorTools
             Require(connectorLength >= 1.8f * BodyLength - 1e-4f,
                 $"collision connector is {connectorLength:F4} m, shorter than {1.8f * BodyLength:F4} m");
             Require(connectorEnd <= api.Float(planner, "RecoveryEnd"), "collision connector ends after Recovery");
-            float sharpestConnector = MaxGeometricCurvature(path, 0f, connectorLength);
+            Require(api.OptionalBool(planner, "RequiresCollisionClearanceCheck"),
+                "planner result does not state that coordinator clearance validation remains required");
+            float sharpestConnector = MaxGeometricCurvatureFine(path, 0f, connectorLength, 0.001f);
             float sharpestFuture = MaxGeometricCurvature(path, 0f, path.FutureLength);
             Require(sharpestConnector <= limit * 1.02f, $"connector geometric curvature {sharpestConnector:F4}/m exceeds {limit:F4}/m");
             Require(sharpestFuture <= limit * 1.02f, $"generated future geometric curvature {sharpestFuture:F4}/m exceeds {limit:F4}/m");
+            PathPoint reachedEntry = path.Sample(connectorLength);
+            Require(Vector3.Distance(reachedEntry.position, safeEntry.position) < 1e-4f,
+                $"connector end misses safe entry by {Vector3.Distance(reachedEntry.position, safeEntry.position):E2} m");
+            Require(FrameError(reachedEntry.frame, safeEntry.frame) < 0.1f,
+                $"connector end frame misses by {FrameError(reachedEntry.frame, safeEntry.frame):F3}°");
+            float seamCurvature = MaxGeometricCurvatureFine(
+                path, Mathf.Max(0f, connectorLength - 0.02f), Mathf.Min(path.FutureLength, connectorLength + 0.02f), 0.001f,
+                out float seamAt);
+            Require(seamCurvature <= limit * 1.02f,
+                $"connector end seam curvature {seamCurvature:F4}/m at {seamAt:F4}/{connectorLength:F4} m exceeds {limit:F4}/m");
             return $"actual chest seam Δκ {curvatureJump:F4}/m; {connectorLength:F3} m connector curvature {sharpestConnector:F3}/m <= {limit:F3}/m";
         }
 
@@ -667,6 +857,36 @@ namespace OtterLocomotion.EditorTools
             api.Steer(planner, path, Vector3.right, 1f);
             Require(Same(route, path.Future), "Steer overwrote the committed collision route");
             return $"stage stayed {stageBefore}->{stageAfter}; collision Future retained steering ownership";
+        }
+
+        static string HistoricalStages(Api api)
+        {
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = Started(api, path);
+            float launch = api.Float(planner, "LaunchEnd");
+            float airborne = api.Float(planner, "AirborneEnd");
+            float[] crossed = { 0.5f * launch, 0.5f * (launch + airborne), airborne + 0.03f };
+            string[] before = Array.ConvertAll(crossed, at => api.Stage(planner, at));
+            path.Advance(airborne + 0.12f);
+            PathPoint actual = new PathPoint
+            {
+                position = path.Present.position + new Vector3(0.04f, -0.015f, 0.03f),
+                frame = PathPoint.Facing((path.Present.Ahead + new Vector3(0.02f, -0.01f, 0f)).normalized, false, path.Present.frame),
+                weight = path.Present.weight,
+            };
+            path.MoveTo(actual);
+            Vector3 horizontal = Vector3.ProjectOnPlane(actual.Ahead, Vector3.up).normalized;
+            PathPoint safeEntry = new PathPoint
+            {
+                position = actual.position + horizontal * 2.1f + Vector3.down * 0.35f,
+                frame = FacingDown(horizontal, 28f, actual.frame),
+                weight = 1f,
+            };
+            Require(api.TryRejoin(planner, path, safeEntry), "historical-stage collision route was rejected");
+            for (int i = 0; i < crossed.Length; i++)
+                Require(api.Stage(planner, crossed[i]) == before[i],
+                    $"crossed stage at {crossed[i]:F3} m changed {before[i]} -> {api.Stage(planner, crossed[i])}");
+            return $"preserved {string.Join(", ", before)} for three crossed distances";
         }
 
         static string ShortenedEntry(Api api)
@@ -743,6 +963,35 @@ namespace OtterLocomotion.EditorTools
             return $"exact boundary retained; nearest distinct samples are {smallest:E2} m apart";
         }
 
+        static string FineGeometry(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "launchLengthBL", 1.40000625f);
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "fine-geometry baseline was rejected");
+            float limit = 1f / (0.45f * BodyLength);
+            const float Fine = 0.002f;
+            float firstSeam = MaxGeometricCurvatureFine(path, 0f, Mathf.Min(0.03f, path.FutureLength), Fine);
+            Require(firstSeam <= limit * 1.02f,
+                $"Present-to-first interpolation curvature {firstSeam:F4}/m exceeds {limit:F4}/m");
+            float worstKnot = 0f, worstAt = 0f;
+            string worstName = null;
+            foreach (string property in new[] { "LaunchEnd", "ApexS", "AirborneEnd", "ReentryEnd", "RecoveryEnd" })
+            {
+                float knot = api.Float(planner, property);
+                float local = MaxGeometricCurvatureFine(
+                    path, Mathf.Max(0f, knot - 0.02f), Mathf.Min(path.FutureLength, knot + 0.02f), Fine, out float localAt);
+                if (local <= worstKnot) continue;
+                worstKnot = local;
+                worstAt = localAt;
+                worstName = property;
+            }
+            Require(worstKnot <= limit * 1.02f,
+                $"fine interpolation curvature around {worstName} at {worstAt:F4} m is {worstKnot:F4}/m ({FineDetail(path, worstAt, Fine)}), limit {limit:F4}/m");
+            return $"Present seam {firstSeam:F3}/m; sharpest fine knot {worstKnot:F3}/m";
+        }
+
         static object Started(Api api, SwimPath path, float bodyLength = BodyLength)
         {
             object planner = api.NewPlanner(api.NewSettings(), bodyLength);
@@ -755,6 +1004,29 @@ namespace OtterLocomotion.EditorTools
         {
             var path = new SwimPath(2.5f);
             path.Reset(start, PathPoint.Facing(Vector3.forward, false, Quaternion.identity), 1f);
+            return path;
+        }
+
+        static SwimPath DolphinWavePath()
+        {
+            const float Length = 1f;
+            var path = new SwimPath(2.5f);
+            Quaternion startFrame = PathPoint.Facing(Vector3.forward, false, Quaternion.identity);
+            Vector3 targetAhead = new Vector3(0f, Mathf.Sin(20f * Mathf.Deg2Rad), Mathf.Cos(20f * Mathf.Deg2Rad));
+            Quaternion targetFrame = PathPoint.Facing(targetAhead, false, startFrame);
+            path.Reset(Vector3.zero, startFrame, 1f);
+            path.Plan(Screw.Solve(path.Present, targetFrame, Length, 0.05f, Vector3.zero, 1), Length);
+            float bestAt = 0.01f, bestScore = float.PositiveInfinity;
+            for (float at = 0.01f; at < Length - 0.01f; at += 0.001f)
+            {
+                PathPoint point = path.Sample(at);
+                float score = Mathf.Abs(Mathf.Abs(point.Ahead.y) - 0.204f)
+                    + 0.2f * Mathf.Abs(point.Curvature - 0.64f);
+                if (score >= bestScore) continue;
+                bestScore = score;
+                bestAt = at;
+            }
+            path.Advance(bestAt);
             return path;
         }
 
@@ -783,6 +1055,45 @@ namespace OtterLocomotion.EditorTools
             return result;
         }
 
+        static float MaxGeometricCurvatureFine(SwimPath path, float from, float to, float step)
+        {
+            return MaxGeometricCurvatureFine(path, from, to, step, out _);
+        }
+
+        static float MaxGeometricCurvatureFine(SwimPath path, float from, float to, float step, out float sharpestAt)
+        {
+            sharpestAt = from;
+            if (to <= from + 1e-8f) return 0f;
+            int count = Mathf.Max(1, Mathf.CeilToInt((to - from) / step));
+            float spacing = (to - from) / count;
+            PathPoint previous = path.Sample(from);
+            float currentAt = from + spacing;
+            PathPoint current = path.Sample(currentAt);
+            float result = CurvatureVector(previous, current).magnitude;
+            sharpestAt = currentAt;
+            for (int i = 2; i <= count; i++)
+            {
+                float nextAt = from + i * spacing;
+                PathPoint next = path.Sample(nextAt);
+                float geometric = ThreePointCurvature(previous.position, current.position, next.position);
+                float framed = CurvatureVector(current, next).magnitude;
+                if (geometric > result)
+                {
+                    result = geometric;
+                    sharpestAt = currentAt;
+                }
+                if (framed > result)
+                {
+                    result = framed;
+                    sharpestAt = nextAt;
+                }
+                previous = current;
+                current = next;
+                currentAt = nextAt;
+            }
+            return result;
+        }
+
         static Vector3 CurvatureVector(PathPoint a, PathPoint b)
         {
             float distance = Vector3.Distance(a.position, b.position);
@@ -797,6 +1108,12 @@ namespace OtterLocomotion.EditorTools
             float ab = Vector3.Distance(a, b), bc = Vector3.Distance(b, c), ac = Vector3.Distance(a, c);
             float denominator = ab * bc * ac;
             return denominator > 1e-12f ? 2f * Vector3.Cross(b - a, c - a).magnitude / denominator : 0f;
+        }
+
+        static string FineDetail(SwimPath path, float at, float h)
+        {
+            PathPoint a = path.Sample(at - h), b = path.Sample(at), c = path.Sample(at + h);
+            return $"three {ThreePointCurvature(a.position, b.position, c.position):F3}, frame {CurvatureVector(a, b).magnitude:F3}/{CurvatureVector(b, c).magnitude:F3}, stored {b.Curvature:F3}";
         }
 
         static void MeasureContinuity(SwimPath path, out float worstDistance, out float worstAngle, params float[] boundaries)

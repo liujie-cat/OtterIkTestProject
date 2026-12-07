@@ -38,7 +38,24 @@ namespace OtterLocomotion
         public float BellyUp => Belly.y;
 
         /// <summary>The same point carried straight on (or back) along the way it faces, no longer turning.</summary>
-        public PathPoint Straight(float ds) => new PathPoint { s = s + ds, position = position + Ahead * ds, frame = frame, weight = weight, roll = roll };
+        public PathPoint Straight(float ds)
+        {
+            if (Mathf.Abs(ds) <= 1e-7f)
+            {
+                PathPoint same = this;
+                same.s += ds;
+                same.position += Ahead * ds;
+                return same;
+            }
+            return new PathPoint
+            {
+                s = s + ds,
+                position = position + Ahead * ds,
+                frame = frame,
+                weight = weight,
+                roll = roll,
+            };
+        }
 
         /// <summary>Between two points, t of the way from a to b: the position along a curve leaving and reaching
         /// each the way it faces there, so the path stays smooth between its samples.</summary>
@@ -170,7 +187,7 @@ namespace OtterLocomotion
         public void Advance(float distance)
         {
             if (distance <= 0f) return;
-            const float Eps = 1e-6f;
+            const float Eps = 1e-7f;
             if (onGrid < Eps) past.Add(present);
             PathPoint next = Ahead(distance);
             int used = 0;
