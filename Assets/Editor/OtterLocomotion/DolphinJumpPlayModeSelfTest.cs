@@ -28,8 +28,11 @@ namespace OtterLocomotion.EditorTools
         static bool started, completed, descending;
         static BoxCollider obstruction;
         static bool testContact, lateContact, batchedTicks, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
-        static bool leaveBuoyancyOff, enableBuoyancyLate, diveOnRelease;
+        static bool leaveBuoyancyOff, enableBuoyancyLate, diveOnRelease, testReversals;
         static float strongestWetPush, largestSeamShift, largestTailTurn, largestSpineTurn, largestPhaseStep;
+        static float reversalSpineTurn, reversalTailTurn, reversalSpineStep, reversalTailStep, deepestBeforeRecovery, widestFlightHeading;
+        static bool airbornePositive, airborneNegative, reentryPositive, reentryNegative;
+        static Vector3 launchHeading, finalRecoveryHeading, handoffHeading, previousSpinePosition, previousTailPosition;
         static float jumpBuoyancyPush, releaseY, largestReleasedHeave;
         static float priorVerticalSpeed, priorChestY, priorTargetHeight, returnAccel, returnStep, returnTargetStep, returnError;
         static int ordinaryHoldTicks;
@@ -41,6 +44,7 @@ namespace OtterLocomotion.EditorTools
         static WebThrust webs;
         static LimbStrokeAnimator limbs;
         static DiveAfterJump diveInput;
+        static LargeReversalInput reversalInput;
         static bool measuredFirstDiveStep;
         static float firstDiveBaselineStep, firstDiveAcceleration;
         static readonly FieldInfo queuedImpulse = typeof(WebThrust).GetField("impulse", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -73,6 +77,43 @@ namespace OtterLocomotion.EditorTools
             }
         }
 
+        sealed class LargeReversalInput : OtterControls.IInput
+        {
+            readonly OtterControls controls;
+            readonly float length;
+            public LargeReversalInput(OtterControls controls, float length)
+            {
+                this.controls = controls;
+                this.length = length;
+            }
+
+            public bool Go => playback.Go;
+            public bool Back => playback.Back;
+            public bool Dive => playback.Dive;
+            public float HeadingDeg
+            {
+                get
+                {
+                    if (!rider.JumpActive) return -160f;
+                    DolphinJumpStage stage = rider.JumpStage.Value;
+                    return stage == DolphinJumpStage.Airborne || stage == DolphinJumpStage.Reentry
+                        ? ((Time.frameCount / 2) & 1) == 0 ? 160f : -160f
+                        : stage == DolphinJumpStage.Recovery ? -160f : 160f;
+                }
+            }
+            public Vector2 ScreenPosition
+            {
+                get
+                {
+                    Vector3 point = controls.HeadPoint
+                        + Quaternion.Euler(0f, playback.StartYaw + HeadingDeg, 0f) * Vector3.forward * (3f * length);
+                    point.y = controls.PointerY;
+                    Camera camera = controls.PointerCamera;
+                    return camera != null ? (Vector2)camera.WorldToScreenPoint(point) : Vector2.zero;
+                }
+            }
+        }
+
         static DolphinJumpPlayModeSelfTest() => EditorApplication.update += Tick;
 
         [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump in Play Mode")]
@@ -89,6 +130,7 @@ namespace OtterLocomotion.EditorTools
         public static void RunLeaveBuoyancyOff() => EnterPlay(6);
         public static void RunEnableBuoyancyLate() => EnterPlay(7);
         public static void RunDiveOnRelease() => EnterPlay(8);
+        public static void RunLargeReversals() => EnterPlay(9);
 
         static void EnterPlay(int mode)
         {
@@ -107,18 +149,23 @@ namespace OtterLocomotion.EditorTools
             batchedTicks = mode == 5;
             leaveBuoyancyOff = mode == 6;
             diveOnRelease = mode == 8;
+            testReversals = mode == 9;
             enableBuoyancyLate = mode == 7 || diveOnRelease;
             testForces = mode == 3 || leaveBuoyancyOff || enableBuoyancyLate;
             originalGravity = Physics.gravity;
             started = completed = descending = observedContact = rejoined = changedForces = restoredBuoyancy = false;
             requests = lastFrame = 0;
             largestStep = strongestWetPush = largestSeamShift = largestTailTurn = largestSpineTurn = largestPhaseStep = 0f;
+            reversalSpineTurn = reversalTailTurn = reversalSpineStep = reversalTailStep = deepestBeforeRecovery = widestFlightHeading = 0f;
+            airbornePositive = airborneNegative = reentryPositive = reentryNegative = false;
+            launchHeading = finalRecoveryHeading = handoffHeading = Vector3.zero;
             jumpBuoyancyPush = largestReleasedHeave = 0f;
             returnAccel = returnStep = returnTargetStep = returnError = 0f;
             ordinaryHoldTicks = 0;
             sawRecoveryWave = false;
             heldOrdinaryWave = true;
             diveInput = null;
+            reversalInput = null;
             measuredFirstDiveStep = false;
             firstDiveBaselineStep = firstDiveAcceleration = 0f;
             seamSamples = 0;
@@ -151,7 +198,13 @@ namespace OtterLocomotion.EditorTools
             playback.segments = OtterInputPlayback.JumpScript().Take(5).ToList();
             // The baseline scenario measures ordinary dolphin hold, not the drift to the
             // hull's natural flotation height when the player lets the dolphin gait expire.
-            if (enableBuoyancyLate)
+            if (testReversals)
+            {
+                playback.segments.Add(new OtterInputPlayback.Segment("repress W for reversal jump", 0.30f, OtterInputPlayback.Action.Go));
+                playback.segments.Add(new OtterInputPlayback.Segment("jump: stage-driven raw reversals and final -160", 25f,
+                    OtterInputPlayback.Action.Idle));
+            }
+            else if (enableBuoyancyLate)
                 playback.segments.Add(new OtterInputPlayback.Segment("repress W and continue Dolphin through handoff", 9.3f, OtterInputPlayback.Action.GoHold));
             else
             {
@@ -188,8 +241,14 @@ namespace OtterLocomotion.EditorTools
                     startY = rider.Path.Present.position.y;
                     apex = rider.JumpApexHeight;
                     lastChest = chestAt;
+                    launchHeading = Vector3.ProjectOnPlane(rider.Path.Present.Ahead, Vector3.up).normalized;
+                    previousSpinePosition = anchors[2].position;
+                    previousTailPosition = anchors[3].position;
                     if (batchedTicks) Time.captureFramerate = Mathf.RoundToInt(0.5f / Time.fixedDeltaTime);
                     if (diveOnRelease) playback.controls.InputOverride = diveInput = new DiveAfterJump();
+                    if (testReversals)
+                        playback.controls.InputOverride = reversalInput = new LargeReversalInput(
+                            playback.controls, body.GetComponent<OtterLocomotionBrain>().BodyLength);
                 }
                 else observedBatch |= Time.fixedTime - lastFixedTime > 1.5f * Time.fixedDeltaTime;
                 largestStep = Mathf.Max(largestStep, Vector3.Distance(chestAt, lastChest));
@@ -201,6 +260,40 @@ namespace OtterLocomotion.EditorTools
                 if (descending && previousY != null)
                     for (int i = 0; i < ys.Length; i++)
                         if (entry[i] == 0 && previousY[i] > surface && ys[i] <= surface) entry[i] = lastFrame;
+                if (testReversals)
+                {
+                    var planner = Planner();
+                    float flight = Mathf.Abs(Vector3.SignedAngle(launchHeading,
+                        Vector3.ProjectOnPlane(planner.SteeringHeading, Vector3.up).normalized, Vector3.up));
+                    widestFlightHeading = Mathf.Max(widestFlightHeading, flight);
+                    if (stage <= DolphinJumpStage.Reentry)
+                        deepestBeforeRecovery = Mathf.Max(deepestBeforeRecovery, surface - chest);
+                    if (stage >= DolphinJumpStage.Airborne && previousY != null)
+                    {
+                        reversalSpineTurn = Mathf.Max(reversalSpineTurn,
+                            Vector3.Angle(lastSpineDirection, anchors[1].position - anchors[2].position));
+                        reversalTailTurn = Mathf.Max(reversalTailTurn,
+                            Vector3.Angle(lastTailDirection, anchors[2].position - anchors[3].position));
+                        reversalSpineStep = Mathf.Max(reversalSpineStep,
+                            Vector3.Distance(previousSpinePosition, anchors[2].position));
+                        reversalTailStep = Mathf.Max(reversalTailStep,
+                            Vector3.Distance(previousTailPosition, anchors[3].position));
+                    }
+                    float raw = reversalInput.HeadingDeg;
+                    bool positive = raw > 150f, negative = raw < -150f;
+                    if (stage == DolphinJumpStage.Airborne && rider.JumpApexVisited)
+                    {
+                        airbornePositive |= positive;
+                        airborneNegative |= negative;
+                    }
+                    if (stage == DolphinJumpStage.Reentry)
+                    {
+                        reentryPositive |= positive;
+                        reentryNegative |= negative;
+                    }
+                    if (stage == DolphinJumpStage.Recovery)
+                        finalRecoveryHeading = Vector3.ProjectOnPlane(planner.RecoveryTarget.Ahead, Vector3.up).normalized;
+                }
                 if (testContact) StepContact(stage);
                 if (testForces) StepForces(stage);
                 if (stage >= DolphinJumpStage.Reentry)
@@ -209,7 +302,11 @@ namespace OtterLocomotion.EditorTools
             }
             else if (started)
             {
-                if (!completed) releaseY = body.position.y;
+                if (!completed)
+                {
+                    releaseY = body.position.y;
+                    handoffHeading = Vector3.ProjectOnPlane(rider.Path.Present.Ahead, Vector3.up).normalized;
+                }
                 completed = true;
                 largestReleasedHeave = Mathf.Max(largestReleasedHeave, Mathf.Abs(body.position.y - releaseY));
                 if (diveOnRelease && diveInput.Sent && !measuredFirstDiveStep && Time.fixedTime > diveInput.PressedAt)
@@ -245,6 +342,8 @@ namespace OtterLocomotion.EditorTools
             lastChest = chestAt;
             lastSpineDirection = anchors[1].position - anchors[2].position;
             lastTailDirection = anchors[2].position - anchors[3].position;
+            previousSpinePosition = anchors[2].position;
+            previousTailPosition = anchors[3].position;
             lastPhase = limbs.FlukePhase;
             priorVerticalSpeed = body.velocity.y;
             priorChestY = chest;
@@ -272,10 +371,21 @@ namespace OtterLocomotion.EditorTools
                 && returnStep < 0.008f && returnTargetStep < 0.008f && returnError < 0.008f;
             bool dive = !diveOnRelease || measuredFirstDiveStep && firstDiveBaselineStep < 0.01f && firstDiveAcceleration < 8f
                 && playback.controls.DivePath.OverCrest && playback.controls.DivePath.Depth > 0.25f * length;
+            Vector3 expectedRecovery = Quaternion.AngleAxis(-160f, Vector3.up) * launchHeading;
+            float targetError = Vector3.Angle(finalRecoveryHeading, expectedRecovery);
+            float handoffError = Vector3.Angle(handoffHeading, expectedRecovery);
+            float configuredDepth = playback.controls.dolphinJump.reentryDepthBL * length;
+            DolphinJumpPlanner activePlanner = testReversals && rider.JumpActive ? Planner() : null;
+            bool reversal = !testReversals || airbornePositive && airborneNegative && reentryPositive && reentryNegative
+                && widestFlightHeading <= playback.controls.dolphinJump.steerAngleDeg + 0.02f
+                && deepestBeforeRecovery >= configuredDepth - 0.005f * length
+                && reversalSpineTurn < 18f && reversalTailTurn < 24f
+                && reversalSpineStep < 0.25f * length && reversalTailStep < 0.25f * length
+                && targetError < 2f && handoffError < 8f;
             bool pass = requests == 1 && completed && strictOrder && route
                 && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
                 && (!batchedTicks || observedBatch)
-                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive;
+                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive && reversal;
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
@@ -288,7 +398,13 @@ namespace OtterLocomotion.EditorTools
                 + (enableBuoyancyLate && !diveOnRelease ? $", ordinary hold ticks={ordinaryHoldTicks}, wave kept={heldOrdinaryWave}, heave accel={returnAccel:F2} m/s², "
                     + $"chest/target step={returnStep:F4}/{returnTargetStep:F4} m, final wave error={returnError:F4} m" : "")
                 + (diveOnRelease ? $", first dive tick={measuredFirstDiveStep}, baseline step={firstDiveBaselineStep:F4} m, "
-                    + $"accel={firstDiveAcceleration:F2} m/s², dive depth={playback.controls.DivePath.Depth:F3} m" : "");
+                    + $"accel={firstDiveAcceleration:F2} m/s², dive depth={playback.controls.DivePath.Depth:F3} m" : "")
+                + (testReversals ? $", raw ±160 late-air={airbornePositive && airborneNegative}, reentry={reentryPositive && reentryNegative}, "
+                    + $"flight max={widestFlightHeading:F2}°, plunge={deepestBeforeRecovery:F4}/{configuredDepth:F4} m, "
+                    + $"active Δspine/tail={reversalSpineTurn:F1}°/{reversalTailTurn:F1}°, "
+                    + $"active step spine/tail={reversalSpineStep:F4}/{reversalTailStep:F4} m, "
+                    + $"target/handoff error={targetError:F2}°/{handoffError:F2}°"
+                    + (activePlanner != null ? $", progress/future/end={activePlanner.RouteProgress:F3}/{rider.Path.FutureLength:F3}/{activePlanner.RecoveryEnd:F3} m" : "") : "");
             if (pass) Debug.Log(message);
             else
             {
@@ -375,8 +491,8 @@ namespace OtterLocomotion.EditorTools
         static void ReportStall()
         {
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
-            object runtime = typeof(PathRider).GetField("jump", fields).GetValue(rider);
-            var planner = (DolphinJumpPlanner)runtime.GetType().GetField("planner", fields).GetValue(runtime);
+            object runtime = typeof(PathRider).GetField("jump", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(rider);
+            var planner = Planner();
             float blend = (float)runtime.GetType().GetField("remainingFrameBlend", fields).GetValue(runtime);
             var frame = (Quaternion)runtime.GetType().GetField("contactFrame", fields).GetValue(runtime);
             PathPoint at = rider.Path.Present;
@@ -387,6 +503,13 @@ namespace OtterLocomotion.EditorTools
             Debug.Log($"[DolphinJumpPlayModeSelfTest] stall: future={rider.Path.FutureLength:F4} m, "
                 + $"actual={at.position:F4}, tangent={at.Ahead:F4}, curvature={at.Curvature:F4}, "
                 + $"apex station={planner.ApexS:F4}, blend={blend:F4}/{(frame * Vector3.forward):F4}, feasible direct stations={feasible}");
+        }
+
+        static DolphinJumpPlanner Planner()
+        {
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            object runtime = typeof(PathRider).GetField("jump", fields).GetValue(rider);
+            return (DolphinJumpPlanner)runtime.GetType().GetField("planner", fields).GetValue(runtime);
         }
     }
 }
