@@ -133,7 +133,7 @@ namespace OtterLocomotion.EditorTools
             Check("collision entry connects from actual chest with bounded curvature", () => CollisionRejoin(api));
             Check("collision recovery carries the entry turn", () => CollisionEntryTurn(api));
             Check("infeasible collision connector reports failure unchanged", () => InfeasibleCollision(api));
-            Check("collision route cannot rewind or be steered away", () => CollisionRouteOwnership(api));
+            Check("collision route cannot rewind or lose its approved connector", () => CollisionRouteOwnership(api));
             Check("replanning preserves crossed stage answers", () => HistoricalStages(api));
             Check("repeated reroutes preserve history and apex abandonment", () => RepeatedReroutes(api));
             Check("unsafe future shortens to a safe entry", () => ShortenedEntry(api));
@@ -145,6 +145,7 @@ namespace OtterLocomotion.EditorTools
             Check("water crossing and recovery use the ordinary wave's final phase", () => WaterAndPhase(api));
             Check("steering curvature eases into the yaw envelope", () => SmoothYawEnvelope(api));
             Check("collision rejoin can be swept before commit and preserves the original suffix", () => CollisionPreview(api));
+            Check("steering a rejoin preserves the approved connector, apex, stages and recovery phase", () => SteeringAfterRejoin(api));
             Check("rejoin can retain the old route across the descending water crossing", () => CrossingRejoin(api));
             Check("a predicted bypass can include a clearance waypoint and expires after Advance", WaypointPreview);
             Check("safe entry candidate ends on the supplied wave and rejects a stale commit", () => SafeEntryPreview(api));
@@ -1039,9 +1040,12 @@ namespace OtterLocomotion.EditorTools
             Require(StageRank(stageAfter) >= StageRank(stageBefore),
                 $"collision rewound stage {stageBefore} -> {stageAfter}");
             var route = new List<PathPoint>(path.Future);
+            float protectedLength = ((DolphinJumpPlanner)planner).CollisionConnectorEnd - at;
             api.Steer(planner, path, Vector3.right, 1f);
-            Require(Same(route, path.Future), "Steer overwrote the committed collision route");
-            return $"stage stayed {stageBefore}->{stageAfter}; collision Future retained steering ownership";
+            for (int i = 0; i < route.Count && route[i].s <= protectedLength; i++)
+                Require(SameBits(route[i], path.Future[i]), "Steer rewrote the approved collision connector");
+            Require(((DolphinJumpPlanner)planner).ApexAbandoned, "steering restored the abandoned apex");
+            return $"stage stayed {stageBefore}->{stageAfter}; steering could not modify the approved connector";
         }
 
         static string HistoricalStages(Api api)
@@ -1489,7 +1493,55 @@ namespace OtterLocomotion.EditorTools
             Require(SameBits(candidate.Samples, path.Future),
                 "failed stale commit changed the route");
             CheckWaterAndTrack(api, planner, path, Surface);
-            return "committed validated early entry on the wave, and rejected a stale sibling without mutation";
+            Require(planner.TryCreateSteerCandidate(path, Vector3.right, 0.1f, out var turn)
+                && turn.ApexAbandoned && turn.LaunchEnd == candidate.LaunchEnd
+                && turn.AirborneEnd == candidate.AirborneEnd && turn.ReentryEnd == candidate.ReentryEnd
+                && planner.TryCommitCandidate(path, turn), "steering the shortened route revived its apex or changed its wet knots");
+            CheckWaterAndTrack(api, planner, path, Surface);
+            return "steered the early entry on the wave without reviving the abandoned apex";
+        }
+
+        static string SteeringAfterRejoin(Api api)
+        {
+            const float Surface = 0.16f;
+            SwimPath path = NewPath(new Vector3(0f, Surface - 0.1f, 0f));
+            var settings = new DolphinJumpSettings();
+            var planner = new DolphinJumpPlanner(settings, BodyLength, 0.37f);
+            Require(BeginFixture(planner, path, Surface, (s, h, o) => WaveTarget(s, h, o, Surface)), "fixture did not launch");
+            path.Advance(0.38f);
+            PathPoint contact = path.Present;
+            contact.position += 0.018f * Vector3.right + 0.004f * contact.Ahead;
+            contact.turn = contact.turnChange = Vector3.zero;
+            RecordContact(path, contact);
+            float at = planner.RouteProgress, travelled = path.Travelled;
+            Require(planner.TryCreateRejoinCandidate(path, planner.ApexS, 0f, default, out var join)
+                && planner.TryCommitCandidate(path, join), "fixture did not commit a collision route");
+            var history = new List<PathPoint>(path.Past);
+            var route = new List<PathPoint>(path.Future);
+            var progressStage = planner.StageAt(at);
+            Require(planner.TryCreateSteerCandidate(path, Vector3.right, 0.2f, out var steer),
+                "a clear rate-limited turn after the rejoin was disabled");
+            Require(SameBits(route, path.Future) && SameBits(history, path.Past) && planner.RouteProgress == at
+                && path.Travelled == travelled, "preview wrote the live route or its clocks");
+            float protectedLength = join.CollisionConnectorEnd - at;
+            for (int i = 0; i < route.Count && route[i].s <= protectedLength; i++)
+                Require(SameBits(route[i], steer.Samples[i]), "steering removed part of the committed connector");
+            Require(steer.ApexS == join.ApexS && steer.ApexHeight == join.ApexHeight && !steer.ApexAbandoned
+                && steer.AirborneEnd == join.AirborneEnd && steer.ReentryEnd == join.ReentryEnd,
+                "steering changed geometric stage stations");
+            float accepted = Vector3.Angle(Vector3.forward, steer.SteeringHeading);
+            Require(accepted > 2f && accepted <= settings.steerRateDeg * 0.2f + 0.01f
+                && Vector3.Distance(steer.RecoveryTarget.position, join.RecoveryTarget.position) > 0.04f,
+                "the successor did not apply a bounded geometric turn");
+            PathPoint oldEntry = join.Sample(join.AirborneEnd - at);
+            PathPoint entry = steer.Sample(steer.AirborneEnd - at);
+            Require(Vector3.Angle(Horizontal(oldEntry.Ahead), Horizontal(entry.Ahead)) > 2f
+                && Mathf.Abs(oldEntry.Ahead.y - entry.Ahead.y) < 1e-5f,
+                "the post-connector approach did not steer before entry or changed its entry pitch");
+            Require(planner.TryCommitCandidate(path, steer) && planner.StageAt(at) == progressStage
+                && SameBits(history, path.Past), "the cleared candidate rewound a stage or changed history");
+            CheckWaterAndTrack(api, planner, path, Surface);
+            return $"turned {accepted:F2}° without modifying the connector or rephasing the water handoff";
         }
 
         static string ContactIsNotProgress()

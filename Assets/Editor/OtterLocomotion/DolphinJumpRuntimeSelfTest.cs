@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -240,6 +241,14 @@ namespace OtterLocomotion.EditorTools
                 Check("destroyed water cancels safely on the fixed boundary", LostWater);
                 Check("the controller owns the jump tuning snapshot", ControllerSetting);
                 Check("ordinary fixed steps carry the seam phase and tangent without Update", PostReleaseWave);
+                Check("post-rejoin steering remains subject to the runtime clearance veto", SteerRejoined);
+                Check("water drag does not submit a cancelling force pair", NoDragSubmission);
+                Check("wet stroke intent changes curve pace, not launch or physical impulse", WetPace);
+                Check("limbs recover their stroke by individual immersion", PerLimbImmersion);
+                Check("handoff follows the buoyancy mode left selected", BuoyancyModeAtHandoff);
+                Check("a tail-only convex overlap can be left without chest contact", TailOnlyEscape);
+                Check("non-contact drift preserves route, history and unvisited milestones", NonContactDrift);
+                Check("contact after drift measures only the contact step", ContactAfterDrift);
             }
             finally { Physics.simulationMode = saved; }
             lines.Insert(0, $"# dolphin jump runtime: {lines.Count - failed}/{lines.Count} pass");
@@ -426,16 +435,28 @@ namespace OtterLocomotion.EditorTools
             using var f = new Fixture();
             f.path.Shift(Vector3.down * 0.07f);
             Vector3 prior = f.path.Past[0].position, actual = f.body.position;
+            float[] stations = { -0.015f, -0.009f, -0.005f, -0.0001f };
+            PathPoint[] history = stations.Select(f.path.Sample).ToArray();
             f.Begin();
             Require(f.path.Past[0].position == prior && f.path.Travelled == 0f, "takeoff rewrote or invented travelled history");
             Require(Vector3.Distance(f.path.Present.position, actual) < 1e-5f, "launch committed a different start from the physical chest");
             Require(Mathf.Abs(f.rider.JumpApexHeight - (actual.y + ApexBL * f.length)) < 1e-5f,
                 "apex height was measured from the virtual swim track");
+            for (int i = 0; i < stations.Length; i++)
+                Require(history[i].Equals(f.path.Sample(stations[i])), $"takeoff changed interpolated history at {stations[i]:F5} m");
             for (int i = 0; i < 20; i++)
             {
+                Vector3 before = f.body.position;
                 f.Step();
-                Require(Vector3.Distance(f.path.Present.position, f.body.position) < 1e-4f,
-                    "the followed target and recorded route disagree during launch");
+                Require(Vector3.Distance(f.path.Present.position, f.body.position) < 1e-4f
+                    && Vector3.Distance(before, f.body.position) < 2.5f * f.length * f.dt,
+                    "the followed target stretched or disagreed with the recorded route during launch");
+                for (int j = 0; j < stations.Length; j++)
+                {
+                    Vector3 change = f.path.Sample(stations[j] - f.Progress).position - history[j].position;
+                    Require(change.magnitude < 2e-6f,
+                        $"growth of the new branch changed old history by {change:G8} m at station {stations[j]} (tick {i})");
+                }
             }
             return "same chest, route and history on each of the first 20 solver ticks";
         }
@@ -701,6 +722,195 @@ namespace OtterLocomotion.EditorTools
             Require(Mathf.Abs(f.rider.Height(f.body.position) - (now.position.y - Surface)) < 0.001f,
                 "the force/pose height does not use the recorded wave");
             return $"two fixed steps; phase moved {phaseDelta:F2}°, tangent changed {Vector3.Angle(seam.Ahead, now.Ahead):F2}°";
+        }
+
+        static string SteerRejoined()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Airborne);
+            Vector3 at = f.body.position;
+            Call(f.Jump, "RecordContact", new[] { at - 0.01f * Vector3.right, at }, Vector3.right);
+            Require(f.Planner.TryCreateRejoinCandidate(f.path, f.Planner.ApexS, 0f, default, out var rejoin)
+                && (bool)Call(f.Jump, "CommitIfClear", rejoin), "could not set up a clear rejoin at the apex");
+            float progress = f.Progress, phase = f.Phase;
+            PathPoint[] before = f.path.Future.ToArray();
+            Require(f.Planner.TryCreateSteerCandidate(f.path, Vector3.right, 0.24f, out var turn),
+                "limited steering was disabled on a committed rejoin");
+            var block = f.Box(turn.RecoveryTarget.position, f.length * new Vector3(0.1f, 0.5f, 0.1f));
+            Require(!(bool)Call(f.Jump, "CommitIfClear", turn) && f.path.Future.SequenceEqual(before)
+                && f.Progress == progress && f.Phase == phase, "blocked steer replaced the clear committed route");
+            block.enabled = false;
+            Require((bool)Call(f.Jump, "CommitIfClear", turn) && f.Stage == DolphinJumpStage.Airborne
+                && f.Progress == progress && f.Phase == phase, "clear steer did not commit or advanced a stage during the preview");
+            f.Guide(Vector3.right);
+            for (int i = 0; i < 550 && f.Active; i++) f.Step();
+            Require(!f.Active && f.ApexVisited && Vector3.Angle(f.Steering, Vector3.forward) > 3f,
+                "the steered rejoin did not finish through its physical apex and wet stages");
+            return "blocked and then accepted the same turn; rejoin, phase and physical apex survived";
+        }
+
+        static string NoDragSubmission()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Recovery);
+            var drag = f.body.GetComponent<WaterDrag>();
+            drag.SetCoefficients(1e10f, 0f);
+            f.body.velocity = Vector3.forward;
+            f.body.AddForce(Vector3.forward * f.body.mass, ForceMode.Force);
+            Call(drag, "FixedUpdate");
+            Physics.Simulate(f.dt);
+            Require(Mathf.Abs(f.body.velocity.z - (1f + f.dt)) < 1e-4f,
+                $"the cancelling pair erased an existing solver contribution: vz={f.body.velocity.z:F5}");
+            return "a previously accumulated force survived an inactive drag producer";
+        }
+
+        static string WetPace()
+        {
+            (float air, float wet) Run(float drive)
+            {
+                using var f = new Fixture();
+                var brain = f.body.GetComponent<OtterLocomotionBrain>();
+                brain.Rhythm.limbs[(int)LimbId.HL] = new LimbStroke { active = true, drive = drive, powerFraction = 0.4f };
+                f.Begin();
+                f.DriveTo(DolphinJumpStage.Airborne);
+                for (int i = 0; i < 10; i++) f.Step();
+                float airborne = f.Progress;
+                f.DriveTo(DolphinJumpStage.Recovery);
+                float before = f.Progress;
+                for (int i = 0; i < 14 && f.Active; i++) f.Step();
+                Require(f.Active && f.ApexVisited && Vector3.Distance(f.body.position, f.path.Present.position) < 1e-4f,
+                    "wet propulsion left the approved geometry");
+                return (airborne, f.Progress - before);
+            }
+            var coast = Run(0f);
+            var drive = Run(1f);
+            Require(coast.air == drive.air && drive.wet > coast.wet + 0.004f,
+                $"wet propulsion was not curve-owned pace intent (coast {coast.wet:F4} m, drive {drive.wet:F4} m)");
+            return $"same airborne route clock; wet arc {coast.wet:F4} → {drive.wet:F4} m in fourteen ticks";
+        }
+
+        static string PerLimbImmersion()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Reentry);
+            for (int i = 0; i < 8; i++) f.Step();
+            var animator = f.rider.animator;
+            Set(animator, "track", f.rider);
+            Vector3 point = f.body.position;
+            float Tuck(float height)
+            {
+                point.y = Surface + height;
+                return (float)(Call(animator, "TuckAt", point) ?? Property(animator, "Streamline"));
+            }
+            float dry = Tuck(0.1f), dipping = Tuck(-0.03f), wet = Tuck(-0.3f);
+            Require(dry > dipping + 0.01f && dipping > wet + 0.01f,
+                $"dry, dipping and immersed limbs had tuck {dry:F3}/{dipping:F3}/{wet:F3}");
+            return $"immersion faded each limb independently ({dry:F3}/{dipping:F3}/{wet:F3})";
+        }
+
+        static string BuoyancyModeAtHandoff()
+        {
+            foreach (bool afloatAtLaunch in new[] { true, false })
+            {
+                using var f = new Fixture();
+                var buoyancy = f.body.gameObject.AddComponent<Buoyancy>();
+                Set(buoyancy, "body", f.body);
+                Set(buoyancy, "rider", f.rider);
+                Set(buoyancy, "water", f.water);
+                Set(buoyancy, "started", true);
+                var unrelated = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezeRotationZ;
+                f.body.constraints = unrelated;
+                buoyancy.enabled = afloatAtLaunch;
+                Call(buoyancy, "Float", afloatAtLaunch);
+                Physics.SyncTransforms();
+                f.Begin();
+                f.DriveTo(DolphinJumpStage.Airborne);
+                Vector3 command = f.body.velocity;
+                buoyancy.enabled = !afloatAtLaunch;
+                Call(buoyancy, "Float", !afloatAtLaunch);
+                Require(!f.body.useGravity && f.body.velocity == command, "the toggle changed the route's active command");
+                for (int i = 0; i < 600 && f.Active; i++) f.Step();
+                var expected = unrelated | (afloatAtLaunch ? RigidbodyConstraints.FreezePositionY : RigidbodyConstraints.None);
+                Require(!f.Active && f.body.useGravity == !afloatAtLaunch && f.body.constraints == expected
+                    && f.body.drag == 4f && f.body.angularDrag == 3f
+                    && (!afloatAtLaunch || Mathf.Abs(f.body.velocity.y) < 1e-5f),
+                    $"launch afloat={afloatAtLaunch}: released with gravity={f.body.useGravity}, constraints={f.body.constraints}");
+            }
+            return "both final component states restored compatible heave and preserved unrelated body settings";
+        }
+
+        static string TailOnlyEscape()
+        {
+            using var f = new Fixture();
+            Vector3 tail = f.path.Sample(-f.length).position;
+            f.Box(tail - 0.24f * f.length * Vector3.forward, f.length * new Vector3(0.14f, 0.22f, 0.05f));
+            f.Begin();
+            float before = f.path.Travelled;
+            for (int i = 0; i < 24; i++) f.Step();
+            Require(f.Active && f.Progress > 0.1f * f.length && Mathf.Abs(f.path.Travelled - before - f.Progress) < 1e-5f,
+                "a separating tail overlap stalled or needed fabricated chest contact");
+            return "swept the tail out of its initial clearance margin with no contact history";
+        }
+
+        static string NonContactDrift()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Airborne);
+            var old = f.path.Future.ToArray();
+            float progress = f.Progress, travelled = f.path.Travelled, phase = f.Phase;
+            f.Presolve();
+            f.body.AddForce(new Vector3(7f, 1f, 0f), ForceMode.VelocityChange);
+            Physics.Simulate(f.dt);
+            Call(f.rider, "FinishJumpStep");
+            Require(f.Active && f.path.Future.SequenceEqual(old) && f.path.Travelled == travelled
+                && f.Progress == progress && f.Phase == phase && !f.ApexVisited && f.Stage == DolphinJumpStage.Airborne,
+                "non-contact solver drift was published as collision history or consumed a route knot");
+            float command = 0f;
+            for (int i = 0; i < 60 && f.Progress <= progress; i++)
+            {
+                f.Presolve();
+                command = Mathf.Max(command, f.body.velocity.magnitude);
+                Physics.Simulate(f.dt);
+                Call(f.rider, "FinishJumpStep");
+            }
+            Require(f.Progress > progress && command <= 3f * f.length && f.path.Travelled - travelled == f.Progress - progress,
+                $"did not rejoin within a bounded command ({command:F3} m/s) or fabricated distance");
+            f.DriveTo(DolphinJumpStage.Reentry);
+            Require(f.ApexVisited && Mathf.Abs(f.body.position.y - Surface) < 0.001f, "the retained knots were not reached after correction");
+            return $"bounded correction {command:F3} m/s, then the original apex and descending water crossing";
+        }
+
+        static string ContactAfterDrift()
+        {
+            using var f = new Fixture();
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Airborne);
+            float travelled = f.path.Travelled, progress = f.Progress;
+            PathPoint behind = f.path.Sample(-0.005f);
+            f.Presolve();
+            f.body.AddForce(Vector3.right * 7f, ForceMode.VelocityChange);
+            Physics.Simulate(f.dt);
+            Call(f.rider, "FinishJumpStep");
+            Vector3 beforeContact = f.body.position;
+            f.Presolve();
+            Vector3 afterContact = beforeContact + Vector3.forward * 0.015f;
+            // Supply the same pre/post-solver measurements as the qualified PhysX callback.
+            var positions = (List<Vector3>)f.Jump.GetType().GetField("contactPositions", Instance).GetValue(f.Jump);
+            positions.Add(beforeContact);
+            f.body.position = afterContact;
+            Set(f.Jump, "hasContact", true);
+            Set(f.Jump, "contactNormal", Vector3.back);
+            Call(f.rider, "FinishJumpStep");
+            float recorded = f.path.Travelled - travelled;
+            Require(f.Progress == progress && Mathf.Abs(recorded - 0.015f) < 1e-5f
+                && f.path.Present.position.Equals(afterContact) && f.path.Future.Count == 0
+                && Vector3.Distance(f.path.Sample(-0.005f - recorded).position, behind.position) < 2e-6f,
+                $"contact step recorded {recorded:F4} m instead of its own movement, or changed the preceding route");
+            return $"recorded {recorded:F4} m of contact, excluding the earlier drift";
         }
 
         static object Call(object target, string name, params object[] args) =>

@@ -655,7 +655,10 @@ namespace OtterLocomotion
         /// <summary>The fluke's beat (cycles; the hind rhythm's phase) and strength (the hind drive, 0..1).</summary>
         public float FlukePhase { get; private set; }
         public float FlukeDrive { get; private set; }
-        private float Streamline => track != null ? track.JumpStreamline : 0f;
+        private float TuckAt(Vector3 position) => track != null ? track.JumpTuckAt(position) : 0f;
+
+        private float Tuck(in Limb limb) => TuckAt(limb.web != null ? limb.web.TransformPoint(limb.centerLocal)
+            : limb.ik != null && limb.ik.end.bone != null ? limb.ik.end.bone.position : transform.position);
 
         internal void FollowDolphinPhase(float phase) => FlukePhase = Mathf.Repeat(phase, 1f);
 
@@ -1046,8 +1049,9 @@ namespace OtterLocomotion
             // the hind feet keep one beat when they kick together; the left one's unless it is resting
             var a = brain.Rhythm.limbs[(int)LimbId.HL];
             var b = brain.Rhythm.limbs[(int)LimbId.HR];
-            float drive = Mathf.Max(a.active && !a.parking ? a.drive : 0f, b.active && !b.parking ? b.drive : 0f);
-            FlukeDrive = Mathf.Lerp(FlukeDrive, (1f - Streamline) * drive, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, sizeTime)));
+            float drive = Mathf.Max(a.active && !a.parking ? (1f - Tuck(limbs[(int)LimbId.HL])) * a.drive : 0f,
+                b.active && !b.parking ? (1f - Tuck(limbs[(int)LimbId.HR])) * b.drive : 0f);
+            FlukeDrive = Mathf.Lerp(FlukeDrive, drive, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, sizeTime)));
             FlukePhase = FlukePhaseAt(Time.time);
         }
 
@@ -1068,7 +1072,6 @@ namespace OtterLocomotion
             // the rhythm steps with physics; run its phase on to this frame
             float ahead = Time.time - Time.fixedTime;
             float grow = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, sizeTime));
-            float tuck = Streamline;
             var demand = brain.Demand;
             float turnGoal = Mathf.Clamp(demand.yawRateTarget / Mathf.Max(1f, hindTurn.fullTurnRate), -1f, 1f);
             turn = Mathf.Lerp(turn, turnGoal, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, hindTurn.response)));
@@ -1084,6 +1087,7 @@ namespace OtterLocomotion
                 ref var l = ref limbs[i];
                 if (!l.valid) continue;
                 bool fore = OtterRig.IsFore((LimbId)i);
+                float tuck = Tuck(l);
                 var st = brain.Rhythm.limbs[i];
                 l.size = Mathf.Lerp(l.size, (1f - tuck) * TargetSize(i, l, st), grow);
                 if (!fore) l.yaw = KickYaw(l, travel);
@@ -1543,6 +1547,7 @@ namespace OtterLocomotion
                 // the web's path through still water as the leg carries it, before its own turn: the turn swings the web
                 // about the ankle the way it is already going, so pitching it by its posed path would run away
                 Vector3 carried = l.web.TransformPoint(l.centerLocal);
+                float tuck = TuckAt(carried);
                 Vector3 water = l.hasLastCarried ? (carried - l.lastCarried) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
                 l.lastCarried = carried;
                 l.hasLastCarried = true;
@@ -1558,7 +1563,7 @@ namespace OtterLocomotion
                 Quaternion held = l.girdle.rotation * l.poseLocal;
                 if (Fluke > 1e-3f) goal = Vector3.Lerp(goal, FlukeAngles(ref l, rest, held * Vector3.up), Fluke);
                 else l.flukeFace = 0f;
-                goal = Vector3.Lerp(goal, Vector3.zero, Streamline);
+                goal = Vector3.Lerp(goal, Vector3.zero, tuck);
                 // the web held where it was in the hip's space, as the shin now carries the ankle, comes round toward its
                 // goal: it keeps its line while the shin swings under it, and nearing the end of a joint's range is carried along
                 l.ankle = Ease(l.ankle, Cushion(Angles(rest, held, l.side), l.ankle), goal, l.ankleGoal, followTime, Time.deltaTime);
@@ -1574,10 +1579,10 @@ namespace OtterLocomotion
                 // the spread follows the set for the push through the frame, as the hinge does (Hinge)
                 int steps = WebSteps;
                 float dt = Time.deltaTime / steps;
-                float widthFrom = WidthGoal(PushBefore(i, l, Time.deltaTime), kicking);
+                float widthFrom = WidthGoal(PushBefore(i, l, Time.deltaTime), kicking, tuck);
                 for (int k = 1; k <= steps; k++)
                 {
-                    float widthTo = WidthGoal(PushBefore(i, l, Time.deltaTime - k * dt), kicking);
+                    float widthTo = WidthGoal(PushBefore(i, l, Time.deltaTime - k * dt), kicking, tuck);
                     l.width = Ease(l.width, l.width, widthTo, widthFrom, followTime, dt);
                     widthFrom = widthTo;
                 }
@@ -1643,9 +1648,9 @@ namespace OtterLocomotion
         // the steps the web's swing and spread are taken in through a frame
         private static int WebSteps => Mathf.Clamp(Mathf.CeilToInt(Time.deltaTime / 0.0025f), 1, 16);
 
-        private float WidthGoal(float push, float kicking) =>
+        private float WidthGoal(float push, float kicking, float tuck) =>
             Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(1f, Mathf.Lerp(flipper.fold, flipper.spread, push), kicking), fluke.width, Fluke),
-                flipper.fold, Streamline);
+                flipper.fold, tuck);
 
         // A web's pose (toes forward, normal up) against its rest on the shin as the ankle's angles (deg), taken in turn:
         // flex about the axis across the foot (+ = the toes toward the belly side, the normal toward where they pointed:

@@ -54,6 +54,8 @@ namespace OtterLocomotion
     /// </summary>
     internal sealed class DolphinJumpRuntime
     {
+        const float TrackingToleranceSquared = 1e-6f;
+        const float WetPaceBoost = 0.12f;
         readonly Rigidbody body;
         readonly SwimPath path;
         readonly Water water;
@@ -65,7 +67,7 @@ namespace OtterLocomotion
         readonly List<Vector3> contactPositions = new List<Vector3>(4);
         readonly List<PathPoint> measured = new List<PathPoint>(4);
 
-        bool gravity;
+        bool gravity, buoyancySupportedAtLaunch;
         RigidbodyConstraints constraints;
         CollisionDetectionMode collisionMode;
         float drag, angularDrag;
@@ -73,7 +75,7 @@ namespace OtterLocomotion
         Vector3 contactNormal, preSolveChest, target;
         Quaternion contactFrame;
         int contactId;
-        float pending, remainingFrameBlend, pace, followedDistance, stepTime, stepDuration, releasedProgress;
+        float pending, remainingFrameBlend, pace, forwardRate, followedDistance, stepTime, stepDuration, releasedProgress;
         int blockedRetry;
         bool driving, hasContact, leavingContact, releaseInPlace;
 
@@ -88,7 +90,7 @@ namespace OtterLocomotion
             this.length = length;
             this.chestOffset = chestOffset;
             this.tailReach = tailReach;
-            this.pace = nominalPace = pace;
+            this.pace = forwardRate = nominalPace = pace;
             Wave = wave;
             surface = water.SurfaceY;
             clearance = new DolphinJumpClearance(body, path, length, water.FloorY,
@@ -105,7 +107,7 @@ namespace OtterLocomotion
         public bool ApexVisited { get; private set; }
         public DolphinJumpWave Wave { get; }
         public float WavePhase => Wave.Phase(path.ExactTravelled);
-        public float PhaseRate => pace / Wave.Stride;
+        public float PhaseRate => forwardRate / Wave.Stride;
         public float WaterWeight => Stage < DolphinJumpStage.Reentry ? 0f
             : Mathf.SmoothStep(0f, 1f, (Progress - planner.AirborneEnd) / (settings.forceBlendBL * length));
         public float PoseWeight => Stage == DolphinJumpStage.Launch
@@ -115,6 +117,13 @@ namespace OtterLocomotion
                 Mathf.Min(planner.ReentryEnd + tailReach, planner.RecoveryEnd - 0.01f), planner.RecoveryEnd, Progress));
 
         public Vector3 Chest => body.position + body.rotation * chestOffset;
+
+        public float TuckAt(Vector3 position) => PoseWeight * (1f - WetShare(position));
+
+        float WetShare(Vector3 position) => WaterAvailable
+            ? WaterWeight * Mathf.SmoothStep(0f, 1f, water.Depth(position) / (0.12f * length)) : 0f;
+
+        bool BuoyancySupportsHeave => body.TryGetComponent(out Buoyancy producer) && producer.SupportingHeave;
 
         // With Rigidbody interpolation the render pose is behind the last committed physics pose.
         public float ShownAt(float time, float dt) => body.interpolation != RigidbodyInterpolation.Interpolate ? 0f
@@ -129,6 +138,7 @@ namespace OtterLocomotion
                 return false;
             if (!CommitIfClear(candidate)) return false;
             gravity = body.useGravity;
+            buoyancySupportedAtLaunch = BuoyancySupportsHeave;
             constraints = body.constraints;
             drag = body.drag;
             angularDrag = body.angularDrag;
@@ -172,16 +182,25 @@ namespace OtterLocomotion
             body.collisionDetectionMode = collisionMode;
             body.drag = drag;
             body.angularDrag = angularDrag;
-            body.constraints = constraints;
-            body.useGravity = gravity;
+            var restored = constraints;
+            bool floatNow = BuoyancySupportsHeave, useGravity = gravity;
+            if (floatNow != buoyancySupportedAtLaunch)
+            {
+                // A change of buoyancy mode transfers heave to the new owner; other saved
+                // Rigidbody settings still come back exactly as they were at takeoff.
+                restored = floatNow ? restored & ~RigidbodyConstraints.FreezePositionY : restored | RigidbodyConstraints.FreezePositionY;
+                useGravity = floatNow;
+            }
+            body.constraints = restored;
+            body.useGravity = useGravity;
             Vector3 v = body.velocity;
-            if ((constraints & RigidbodyConstraints.FreezePositionX) != 0) v.x = 0f;
-            if ((constraints & RigidbodyConstraints.FreezePositionY) != 0) v.y = 0f;
-            if ((constraints & RigidbodyConstraints.FreezePositionZ) != 0) v.z = 0f;
+            if ((restored & RigidbodyConstraints.FreezePositionX) != 0) v.x = 0f;
+            if ((restored & RigidbodyConstraints.FreezePositionY) != 0) v.y = 0f;
+            if ((restored & RigidbodyConstraints.FreezePositionZ) != 0) v.z = 0f;
             body.velocity = v;
         }
 
-        public void Drive(float dt, Vector3 heading)
+        public void Drive(float dt, Vector3 heading, float hindDrive)
         {
             HoldBody();
             stepTime = Time.fixedTime;
@@ -197,6 +216,22 @@ namespace OtterLocomotion
                 body.velocity = body.angularVelocity = Vector3.zero;
                 return; // The post-solver owner safely cancels and restores the snapshot.
             }
+
+            Vector3 offset = preSolveChest - path.Present.position;
+            if (offset.sqrMagnitude > TrackingToleranceSquared)
+            {
+                // Reacquire the approved station at bounded speed before spending more arc.
+                // A tracking error neither adds history nor changes the committed route.
+                Vector3 move = Vector3.ClampMagnitude(-offset, nominalPace * dt);
+                body.angularVelocity = Vector3.zero;
+                body.velocity = clearance.CanAlign(offset, move, Progress) ? move / dt : Vector3.zero;
+                return;
+            }
+
+            // Wet stroke intent can only change the fixed-step arc budget. Render-sampled
+            // web forces are never submitted to the body while the curve owns it.
+            float wetDrive = WaterWeight > 0f ? Mathf.Clamp01(hindDrive) * WetShare(path.Sample(-0.45f * length).position) : 0f;
+            float drivenPace = nominalPace * (1f + WetPaceBoost * wetDrive);
             float ahead = settings.collisionLookAheadBL * length;
             if (path.Future.Count == 0)
             {
@@ -207,9 +242,10 @@ namespace OtterLocomotion
                     {
                         // No feasible bounded connector. A clear exit can hand ownership back at the
                         // measured pose, but never while any part of the body is still obstructed.
-                        float exit = Mathf.Max(0.6f * length, ahead, nominalPace * dt);
+                        float exit = Mathf.Max(0.6f * length, ahead, drivenPace * dt);
                         releaseInPlace = !float.IsNegativeInfinity(water.Depth(Chest))
-                            && !clearance.Sweep(path.Present.Straight, exit, exit, Progress, false, true, out _, out _, out _);
+                            && !clearance.Sweep(path.Present.Straight, exit, exit, Progress, false, true, out _, out _, out bool overlap)
+                            && !overlap;
                     }
                 }
             }
@@ -218,7 +254,9 @@ namespace OtterLocomotion
 
             float clear = path.FutureLength;
             bool initialOverlap = false;
-            if (clear > 0f && clearance.Sweep(path.Sample, clear, Mathf.Min(clear, Mathf.Max(nominalPace * dt, ahead)),
+            // Rounding the step count to an exact knot can use up to 1.5 nominal steps.
+            float prediction = Mathf.Max(ahead, 1.5f * Mathf.Max(pace, drivenPace) * dt);
+            if (clear > 0f && clearance.Sweep(path.Sample, clear, Mathf.Min(clear, prediction),
                 Progress, leavingContact, false, out float hitAt, out Vector3 normal, out initialOverlap))
             {
                 if (blockedRetry-- <= 0 && Reroute(hitAt, normal)) clear = path.FutureLength;
@@ -236,9 +274,9 @@ namespace OtterLocomotion
 
             if (clear > 0f)
             {
-                float safePace = Mathf.Min(nominalPace, Mathf.Sqrt(2f * nominalPace * nominalPace / length * clear));
+                float safePace = Mathf.Min(drivenPace, Mathf.Sqrt(2f * drivenPace * drivenPace / length * clear));
                 // An unobstructed endpoint is not a wall: match the ordinary wave's tangent at swimming pace.
-                if (clear == path.FutureLength) safePace = nominalPace;
+                if (clear == path.FutureLength) safePace = drivenPace;
                 pace = Mathf.MoveTowards(pace, safePace, 3f * nominalPace * dt);
                 float step = Mathf.Min(clear, pace * dt);
                 float probe = Mathf.Min(clear, step * 5f);
@@ -300,9 +338,17 @@ namespace OtterLocomotion
         {
             if (!driving) return false;
             driving = false;
-            followedDistance = 0f;
+            followedDistance = forwardRate = 0f;
             if (hasContact)
             {
+                // If the previous tick drifted, the measured step starts at its actual
+                // presolve chest. Don't charge that old tracking error as contact arc.
+                PathPoint anchor = path.Present;
+                if (!preSolveChest.Equals(anchor.position))
+                {
+                    anchor.position = preSolveChest;
+                    path.AnchorPresent(anchor);
+                }
                 contactPositions.Add(Chest);
                 double before = path.ExactTravelled;
                 RecordContact(contactPositions, contactNormal);
@@ -311,16 +357,9 @@ namespace OtterLocomotion
             }
             bool advancing = pending > 0f;
             Vector3 expected = advancing ? target : preSolveChest;
-            if ((Chest - expected).sqrMagnitude > (advancing ? 1e-6f : 1e-8f))
-            {
-                // A solver correction must not spend the requested route even if there was no callback.
-                contactPositions.Add(preSolveChest);
-                contactPositions.Add(Chest);
-                double before = path.ExactTravelled;
-                RecordContact(contactPositions, Vector3.zero);
-                followedDistance = (float)(path.ExactTravelled - before);
+            // A miss without a qualifying collision is not factual contact.
+            if ((Chest - expected).sqrMagnitude > (advancing ? TrackingToleranceSquared : 1e-8f))
                 return false;
-            }
             if (releaseInPlace)
             {
                 ReleasedInPlace = true;
@@ -330,6 +369,7 @@ namespace OtterLocomotion
             if (!advancing) return false;
             path.Advance(pending);
             followedDistance = pending;
+            forwardRate = pending / stepDuration;
             PathPoint reached = path.Present;
             // Only an actually consumed exact knot may benefit from numerical station tolerance.
             float at = Progress, knotAt = at + (reached.jumpKnot ? 5e-6f : 0f);
@@ -352,7 +392,7 @@ namespace OtterLocomotion
         void SetTangentVelocity(PathPoint point) => body.velocity = point.Ahead * (pending / stepDuration)
             + Vector3.Cross(body.angularVelocity, body.worldCenterOfMass - Chest);
 
-        public void RecordContact(IReadOnlyList<Vector3> positions, Vector3 normal)
+        void RecordContact(IReadOnlyList<Vector3> positions, Vector3 normal)
         {
             contactNormal = normal;
             blockedRetry = 0;

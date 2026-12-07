@@ -28,7 +28,7 @@ namespace OtterLocomotion
         internal float JumpWavePhase => JumpActive ? jump.WavePhase : wavePhase;
         internal float JumpPose => JumpActive ? jump.PoseWeight : 0f;
         internal float JumpWaterWeight => JumpActive ? jump.WaterWeight : 1f;
-        internal float JumpStreamline => JumpPose * (1f - JumpWaterWeight);
+        internal float JumpTuckAt(Vector3 position) => JumpActive ? jump.TuckAt(position) : 0f;
         internal bool HasJumpWave => JumpActive || followingJumpWave;
         internal bool OnPostureManeuver => maneuvering || rolling || trailing;
 
@@ -115,7 +115,11 @@ namespace OtterLocomotion
 
         private void StepJump(float dt)
         {
-            if (JumpActive) jump.Drive(dt, jumpControls != null ? jumpControls.Gears.BodyHeading : Heading);
+            if (!JumpActive) return;
+            var left = brain.Rhythm.limbs[(int)LimbId.HL];
+            var right = brain.Rhythm.limbs[(int)LimbId.HR];
+            float drive = Mathf.Max(left.active && !left.parking ? left.drive : 0f, right.active && !right.parking ? right.drive : 0f);
+            jump.Drive(dt, jumpControls != null ? jumpControls.Gears.BodyHeading : Heading, drive);
         }
 
         private IEnumerator ObserveFixedSteps()
@@ -203,12 +207,6 @@ namespace OtterLocomotion
 
         private void OnCollisionEnter(Collision contact) => jump?.CaptureContact(contact);
         private void OnCollisionStay(Collision contact) => jump?.CaptureContact(contact);
-
-        // Submerged water forces can fade in without ever sharing authority over the route's pace.
-        internal void BalanceJumpForce(Vector3 force)
-        {
-            if (JumpActive) body.AddForce(-force, ForceMode.Force);
-        }
 
         private void SyncJumpBeat()
         {

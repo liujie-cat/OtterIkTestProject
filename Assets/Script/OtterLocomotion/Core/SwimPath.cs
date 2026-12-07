@@ -82,9 +82,11 @@ namespace OtterLocomotion
             return new PathPoint
             {
                 s = a.s + h * t,
+                // Evaluate Hermite in local coordinates; rebasing a station must not turn
+                // a change in the interpolation fraction into world-space origin jitter.
                 position = b.contactSpan ? Vector3.Lerp(a.position, b.position, t)
-                    : (2f * t3 - 3f * t2 + 1f) * a.position + (t3 - 2f * t2 + t) * h * a.Ahead
-                        + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
+                    : a.position + ((3f * t2 - 2f * t3) * (b.position - a.position)
+                        + (t3 - 2f * t2 + t) * h * a.Ahead + (t3 - t2) * h * b.Ahead),
                 frame = Quaternion.Slerp(a.frame, b.frame, t),
                 turn = Vector3.Lerp(a.turn, b.turn, t),
                 turnChange = Vector3.Lerp(a.turnChange, b.turnChange, t),
@@ -141,6 +143,9 @@ namespace OtterLocomotion
         private readonly List<PathPoint> past = new List<PathPoint>();
         private readonly List<PathPoint> future = new List<PathPoint>();
         private PathPoint present;
+        // When a physical anchor replaces a posed target, the old and new branches share a station
+        // but not a position. Negative samples still terminate at the old, frozen endpoint.
+        private PathPoint? historyTip;
         // how far the present is on from the last point the past keeps a point at (m, 0 .. Spacing)
         private double onGrid;
 
@@ -172,6 +177,7 @@ namespace OtterLocomotion
             Revision++;
             past.Clear();
             future.Clear();
+            historyTip = null;
             onGrid = 0f;
             ExactTravelled = ExactForwardTravelled = 0.0;
             present = new PathPoint { s = 0f, position = position, frame = frame, weight = weight, roll = roll };
@@ -220,13 +226,26 @@ namespace OtterLocomotion
             future.AddRange(points);
         }
 
-        // Ordinary swimming records a posed target, not the rigidbody's chest. At takeoff replace
-        // that one untravelled station with its physical anchor, without translating Past or spending arc.
+        // Keep both sides of the branch; refitting the final historical span to the physical
+        // anchor would move already-travelled interpolated samples, even if Past's knots stayed put.
         internal void AnchorPresent(PathPoint anchor)
         {
             Revision++;
+            historyTip ??= present;
+            anchor.s = 0f;
+            anchor.curve = null;
+            anchor.curveS = 0.0;
+            anchor.jumpKnot = anchor.contactSpan = false;
             present = anchor;
-            present.s = 0f;
+        }
+
+        private bool KeepHistoryTip(float station)
+        {
+            if (!(historyTip is PathPoint tip)) return false;
+            tip.s = station;
+            past.Add(tip);
+            historyTip = null;
+            return true;
         }
 
         /// <summary>Moves the present a distance on along the future, straight on past its end, locking what it passes
@@ -240,7 +259,8 @@ namespace OtterLocomotion
             PathPoint next = Ahead(distance);
             int passed = 0;
             bool explicitCurve = future.Count > 0 && future[0].curve != null;
-            if (onGrid == 0.0 || explicitCurve || keepStart || present.jumpKnot || present.contactSpan) past.Add(present);
+            if (KeepHistoryTip(0f) || onGrid == 0.0 || explicitCurve || keepStart || present.jumpKnot || present.contactSpan)
+                past.Add(present);
             if (explicitCurve)
             {
                 // Keep the traversed span knots, including their analytic geometry, rather than fitting a
@@ -342,6 +362,7 @@ namespace OtterLocomotion
                 point.s = (float)(point.s - distance);
                 past[i] = point;
             }
+            KeepHistoryTip((float)-distance);
             double grid = Spacing - onGrid;
             for (int i = 1; i < anchors.Count; i++)
             {
@@ -382,6 +403,7 @@ namespace OtterLocomotion
             Revision++;
             present.position += offset;
             present.curve = null;
+            if (historyTip is PathPoint tip) historyTip = Shifted(tip, offset);
             for (int i = 0; i < past.Count; i++) past[i] = Shifted(past[i], offset);
             for (int i = 0; i < future.Count; i++) future[i] = Shifted(future[i], offset);
         }
@@ -392,6 +414,7 @@ namespace OtterLocomotion
         {
             Revision++;
             present = RotatedAround(present, pivot, rotation);
+            if (historyTip is PathPoint tip) historyTip = RotatedAround(tip, pivot, rotation);
             for (int i = 0; i < past.Count; i++) past[i] = RotatedAround(past[i], pivot, rotation);
             for (int i = 0; i < future.Count; i++) future[i] = RotatedAround(future[i], pivot, rotation);
         }
@@ -404,6 +427,7 @@ namespace OtterLocomotion
             Revision++;
             Quaternion turn = Quaternion.Euler(0f, 0f, angle);
             present = Rolled(present, turn, angle);
+            if (historyTip is PathPoint tip) historyTip = Rolled(tip, turn, angle);
             for (int i = 0; i < past.Count; i++) past[i] = Rolled(past[i], turn, angle);
             for (int i = 0; i < future.Count; i++) future[i] = Rolled(future[i], turn, angle);
         }
@@ -413,10 +437,13 @@ namespace OtterLocomotion
         public void Settle(float angle)
         {
             Revision++;
-            for (int i = 0; i < past.Count; i++)
+            if (historyTip is PathPoint tip) historyTip = Settled(tip);
+            for (int i = 0; i < past.Count; i++) past[i] = Settled(past[i]);
+
+            PathPoint Settled(PathPoint point)
             {
-                float by = Mathf.Clamp(present.roll - past[i].roll, -angle, angle);
-                if (Mathf.Abs(by) > 1e-6f) past[i] = Rolled(past[i], Quaternion.Euler(0f, 0f, by), by);
+                float by = Mathf.Clamp(present.roll - point.roll, -angle, angle);
+                return Mathf.Abs(by) > 1e-6f ? Rolled(point, Quaternion.Euler(0f, 0f, by), by) : point;
             }
         }
 
@@ -425,12 +452,13 @@ namespace OtterLocomotion
         public void Fade(float floor, float by)
         {
             Revision++;
-            for (int i = 0; i < past.Count; i++)
+            if (historyTip is PathPoint tip) historyTip = Faded(tip);
+            for (int i = 0; i < past.Count; i++) past[i] = Faded(past[i]);
+
+            PathPoint Faded(PathPoint point)
             {
-                PathPoint p = past[i];
-                if (p.weight <= floor) continue;
-                p.weight = Mathf.Max(floor, p.weight - by);
-                past[i] = p;
+                if (point.weight > floor) point.weight = Mathf.Max(floor, point.weight - by);
+                return point;
             }
         }
 
@@ -448,10 +476,17 @@ namespace OtterLocomotion
 
         private PathPoint Behind(float s)
         {
-            if (past.Count == 0) return present.Straight(s);
-            if (s <= past[0].s) return past[0].Straight(s - past[0].s);
+            if (past.Count == 0) return (historyTip ?? present).Straight(s);
+            if (s < past[0].s) return past[0].Straight(s - past[0].s);
             int hi = Find(past, s);
-            PathPoint a = past[hi - 1], b = hi < past.Count ? past[hi] : present;
+            if (hi < past.Count && past[hi].s == s)
+            {
+                // At the branch itself choose the actual launch. Either side uses its own
+                // endpoint, never an interpolated bridge across the zero-distance gap.
+                while (hi + 1 < past.Count && past[hi + 1].s == s) hi++;
+                return past[hi];
+            }
+            PathPoint a = past[hi - 1], b = hi < past.Count ? past[hi] : (historyTip ?? present);
             return PathPoint.Between(a, b, s);
         }
 

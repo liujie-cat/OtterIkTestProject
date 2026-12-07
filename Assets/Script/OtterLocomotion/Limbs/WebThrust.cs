@@ -282,8 +282,8 @@ namespace OtterLocomotion
             previousWayOff = wayOff;
             previousHipsWay = hipsWay;
             if (hips != null) previousHips = hips.rotation;
-            // Wet strokes have real pose and thrust telemetry during recovery, but their entire impulse
-            // is spent against the path authority here. It must not be queued for the next owner.
+            // During a jump this is telemetry only. PathRider reads fixed-step stroke intent
+            // for curve pace; no render-sampled impulse is applied or carried across release.
             if (!routeOwned && (track == null || !track.isActiveAndEnabled || !track.Maneuvering)) impulse += total;
         }
 

@@ -92,7 +92,8 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
   规划器可能反复求值以匹配恢复曲线的实际弧长，不会把返回点旋转、移高或吸附到曲线端点。
   `AirborneEnd` 是下行穿越水面的位置，`ReentryEnd` 是水面以下 `reentryDepthBL * bodyLength` 的位置。
 - 阶段和 `ApexS` 从本次起跳起算；实时前进使用 `SplitAdvance` 给出的 `Future` 精确节点距离，
-  包括不足 1 µm 的剩余距离。`TryCreateSteerCandidate` 保留已批准的 look-ahead 段；无变化或不可行时不生成候选。
+  包括不足 1 µm 的剩余距离。`TryCreateSteerCandidate` 保留已批准的 look-ahead 段、碰撞标架过渡和并入连接段；
+  并入后仍可有限转向，但沿用已批准改道的高度、阶段节点和顶点取舍。无变化或不可行时不生成候选。
 - 接触后调用 `TryCreateRejoinCandidate`（可以给绕障 waypoint）、`TryCreateSafeEntryCandidate` 或
   `TryCreateRecoveryCandidate`，
   传入尚未消耗的标架修正距离和目标标架。重并入优先保留原路线，只有终点的累计距离使普通轨道目标发生变化
@@ -110,12 +111,11 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 `PathRider` 持有阶段、规划器和同一条 `SwimPath`：
 
 1. 接收合法 `Jump`，以刚体的实际胸口作为候选起点，冻结精确顶点和相位基准。只有净空通过才更新
-   `Present`；不平移 `Past`，也不把普通游动的目标与实际胸口间的误差记入弧长。
+   `Present`；旧分支保留历史末端及其插值，新分支从实际胸口起步，不把两个端点之间的误差记入弧长。
 2. 每个 `FixedUpdate` 先确定下一个弧长目标，必要时钳在精确的顶点或阶段边界。物理解算后，无接触的步才提交
-   `Advance(ds)`；接触步按第 7 节把本步 contact motion 重采样为新历史，不能把旧曲线的 `ds` 锁入，
-   也不能把实测位移弦当成新切线。
+   `Advance(ds)`；确认 PhysX 接触的步按第 7 节重采样实际接触运动，不能锁入旧曲线的 `ds` 或把位移弦当成切线。
 3. 使用路径样点的前馈速度和位置误差校正驱动动态刚体；用现有 `Lay`、`NeckLook`、`TailRudder` 与
-   `SpineComposer` 消费路径。
+   `SpineComposer` 消费路径。无接触的偏离只以有界速度、经包络净空检查后回到已批准站位；不推进路径、不改写历史。
 4. 在物理解算后的同一个固定步边界交还三维平移；下一物理步所有普通力同时恢复，与渲染 `Update` 的频率无关。
    普通保持力与脊椎在恢复后继续读取同一条按实际弧长推进相位的波，不清空 `Past`。
 
@@ -132,18 +132,14 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 `Buoyancy` 当前会开启 `Rigidbody.useGravity` 并施加 `Push`，`WaterDrag` 和蹼也会施力。跃水激活时必须显式
 仲裁，而不能期待这些力恰好互相抵消：
 
-- 跃水控制器拥有三维平移；Unity `useGravity` 对跃水轨迹不产生净加速度。可以在整个跃水期间关闭重力，或像
-  `PathRider` 现有保持力一样逐步精确抵消 `Physics.gravity`，但验证结果必须与重力设置无关。
-- 离水时抑制 `Buoyancy.Push`；入水后按连续的 submerged/reentry 权重恢复。恢复过程中如仍使用浮力，路径保持力
-  必须减去实际 `Push`，避免双重竖直权威。
-- `WaterDrag`、`WebThrust`、刹车和其他推进可继续用于动作表现或水平 pace 预算，但在无意外碰撞时其合力不能
-  改变曲线上的 `s`、顶点或阶段边界。路径跟随器必须抵消偏离曲线的分量；只有第 7 节定义的实际碰撞位移可以
-  作为新的已走历史并改变剩余路线，普通物理速度不能反过来拥有路径进度。
-- 蹼入水后逐步恢复划水轨迹与推力遥测；跃水拥有平移时这些冲量不进入待应用队列。禁用/启用 `Buoyancy` 不会
-  修改本次跃水保存的刚体设置或当前速度指令；中止时只保留安全的水平切向运动。
+- 跃水控制器拥有三维平移并关闭 Unity 重力。`Buoyancy` 可以继续测量浸没量，但与 `WaterDrag`、`BodyKeel`、
+  普通保持力和蹼推进一样，在跃水期间不提交力、力矩或冲量，也不提交一对抵消的力。
+- 划水姿态和推力遥测随各肢体重新浸水而恢复；实际推进意图由固定步的划水节律和臀部入水程度决定，只调节
+  沿曲线的弧长预算，不改变路线几何、顶点或阶段边界。视觉采样的冲量不会排队等到交接后再施加。
 - 刚体的 X/Z 旋转仍冻结，Y 偏航按路径水平切线驱动；完整俯仰和滚转由路径标架及脊椎视觉表达。
-- 退出或组件禁用时恢复进入跃水前的 gravity、buoyancy 和 force-owner 状态；恢复本身必须连续，不能留住竖直
-  速度脉冲。
+- 跃水期间切换 `Buoyancy` 不改变当前指令。交接时恢复刚体保存的设置；若浮力接管模式已变，仅重力及 Y 平移
+  约束按当前模式恢复（浮力开启时自由升沉，关闭时保持高度）。首次启用浮力也在交接前完成测量，不吸附至初始吃水。
+  中止只保留安全的水平切向运动。
 
 ## 5. 设置
 
@@ -165,7 +161,7 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 | `collisionLookAheadBL` | 每步预测碰撞的未来距离 |
 | `contactFrameBlendBL` | 碰撞历史的标架修正至少分布在这么长的路径上，防止后半身瞬时折转 |
 | `rejoinLengthBL` | 避障后以受限曲率重新并入原计划所需的最小长度 |
-| `forceBlendBL` | 入水和恢复时浮力/水阻重新接管的弧长 |
+| `forceBlendBL` | 入水划水及交接后普通海豚波保持力的过渡弧长 |
 
 所有设置在一次跳跃开始时快照；Play Mode 中的 Inspector 修改只影响下一次跳跃，避免普通重算改变已批准的本次
 顶点和边界。无效组合在启动时钳制并告警；起跳前若顶点、净空与 `minRadiusBL` 无法同时满足，拒绝起跳而不是
@@ -192,7 +188,8 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 
 每个物理步对 `collisionLookAheadBL` 内的未来路径按身体包络做确定性 sweep，而不是只射一条胸口射线。
 沿同一路径检查头的前伸以及臀和尾所在的历史站位。命中按沿路径距离排序，并以稳定 collider ID 破同距。
-接触后的初始重叠只允许分离：对可读非凸网格逐面检查连续扫掠，不能跳过同一网格上的另一面；
+初始重叠只允许分离：臀或尾的包络与凸障碍重叠时，不需要胸口先发生接触；每一段都必须证明不会靠近障碍，
+候选最终必须退出重叠。胸口接触后，对可读非凸网格逐面检查连续扫掠，不能跳过同一网格上的另一面；
 没有可读网格时只可放宽初始额外余量，实际包络仍须连续无碰撞。
 
 1. **有绕行空间**：保持现在点的位置、切线和曲率，以 `minRadiusBL` 为下限把未走未来平滑偏离障碍；越过障碍
@@ -223,7 +220,8 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 
 `Travelled` 是实测历史与波相位的弧长，不是跃水阶段的时钟。阶段边界和顶点用 `DolphinJumpPlanner.RouteProgress`
 判断；它只计入沿已批准路线成功推进的弧长。一次来回碰撞即使增加了很长的 `Travelled`，也不会跨过尚未经过的
-顶点或入水点。重并入的候选从这个逻辑位置规划，以实测终点接上新未来。
+顶点或入水点。如果先发生无接触偏离，下一次接触从该步实际的求解前胸口位置开始记录，不把前一步的偏离加入
+`Travelled`。重并入的候选从逻辑进度规划，以实测终点接上新未来。
 
 必须区分“物理世界已经造成的实测接触段”和“规划器生成的未来”。外部碰撞可能在一个物理步内造成比
 `minRadiusBL` 更尖锐的实际折线；实测段是事实，允许其估算曲率超过规划上限，不能为满足上限而篡改实际位置。
@@ -269,7 +267,9 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 
 Unity 的 **Tools → Otter Locomotion** 菜单可运行 Dolphin Jump Planner、Dolphin Jump Runtime，以及正常、碰撞
 和重力/浮力扰动的 Dolphin Jump Play Mode 自测。批处理还可调用 `DolphinJumpPlayModeSelfTest.RunLateContact`
-和 `RunBatchedFixed`，验证恢复末尾的阻挡移除及一次渲染前完成多次物理步的接缝。
+和 `RunBatchedFixed`，验证恢复末尾的阻挡移除及一次渲染前完成多次物理步的接缝；`RunLeaveBuoyancyOff`
+验证跃水期间关闭的浮力不会在交接后留下无支撑的重力；`RunEnableBuoyancyLate` 验证首次启用浮力不会等待下一渲染帧
+或移动胸口。
 跃水高度在海獭 `OtterControls` 的 **Dolphin jump → Apex Height BL** 中调整。
 
 完成标准是轨迹与阶段由曲线唯一决定、无碰撞时实际顶点精确、较早历史不可变、转向有界、入水和恢复连续；发生

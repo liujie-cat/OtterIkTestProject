@@ -48,7 +48,7 @@ public class WaterDrag : MonoBehaviour
 
     private void FixedUpdate()
     {
-        if (rb == null) return;
+        if (rb == null || (rider != null && rider.JumpActive)) return;
 
         // Velocity drag
         Vector3 v = rb.velocity;
@@ -59,16 +59,9 @@ public class WaterDrag : MonoBehaviour
         {
             // F = -(linear + quadratic*|v|) * v
             float coeff = Mathf.Max(0f, linear) + Mathf.Max(0f, quadratic) * speed;
-            Vector3 force = -coeff * v;
-            if (rider != null && rider.JumpActive)
-            {
-                force *= rider.JumpWaterWeight;
-                rider.BalanceJumpForce(force);
-            }
-            rb.AddForce(force, ForceMode.Force);
+            rb.AddForce(-coeff * v, ForceMode.Force);
         }
 
-        if (rider != null && rider.JumpActive) return; // The path's horizontal tangent now owns yaw.
         // Angular drag (optional)
         Vector3 w = rb.angularVelocity;
         if (horizontalOnly)

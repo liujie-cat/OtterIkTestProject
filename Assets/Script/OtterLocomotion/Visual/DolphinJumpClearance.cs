@@ -76,6 +76,30 @@ namespace OtterLocomotion
 
         public bool Sweep(Func<float, PathPoint> sample, float end, float distance, float travelled,
             bool maySeparate, bool requireExit, out float first, out Vector3 normal, out bool initialOverlap)
+            => Sweep(distance, maySeparate, requireExit, (probe, ahead) => Pose(probe, sample, end, travelled, ahead),
+                out first, out normal, out initialOverlap);
+
+        // Correct a solver offset without spending route distance: sweep the current pose back
+        // towards the approved station, including its historical probes.
+        public bool CanAlign(Vector3 offset, Vector3 move, float travelled)
+        {
+            float distance = move.magnitude, end = path.FutureLength;
+            return distance <= 1e-7f || !Sweep(distance, true, false,
+                (probe, s) => Pose(probe, path.Sample, end, travelled, 0f) + offset + move * (s / distance),
+                out _, out _, out _);
+        }
+
+        Vector3 Pose((float station, Vector3 offset) probe, Func<float, PathPoint> sample, float end, float travelled, float ahead)
+        {
+            float station = ahead + probe.station;
+            PathPoint point = station < 0f ? path.Sample(station)
+                : station <= end ? sample(station) : sample(end).Straight(station - end);
+            return point.position + point.Level * probe.offset * (1f - Mathf.SmoothStep(0f, 1f, (travelled + ahead) / poseBlend));
+        }
+
+        bool Sweep(float distance, bool maySeparate, bool requireExit,
+            Func<(float station, Vector3 offset), float, Vector3> pose,
+            out float first, out Vector3 normal, out bool initialOverlap)
         {
             meshes.Clear();
             first = distance;
@@ -85,7 +109,7 @@ namespace OtterLocomotion
             int winner = int.MaxValue;
             foreach (var probe in probes)
             {
-                Vector3 a = Pose(probe, 0f);
+                Vector3 a = pose(probe, 0f);
                 escapes.Clear();
                 if (a.y - Radius < floor) return AtStart(out first);
                 int count = Overlaps(a);
@@ -94,14 +118,17 @@ namespace OtterLocomotion
                     Collider collider = overlaps[i];
                     if (Ignored(collider)) continue;
                     initialOverlap = true;
-                    if (!maySeparate || !TryEscape(collider, a)) return AtStart(out first);
+                    // The visible tail can overlap the clearance margin without ever touching
+                    // the chest's PhysX collider. Still certify continuous separation per probe.
+                    bool tailEscape = probe.station < 0f && IsConvex(collider);
+                    if ((!maySeparate && !tailEscape) || !TryEscape(collider, a)) return AtStart(out first);
                 }
 
                 float before = 0f;
                 while (before < first)
                 {
                     float after = Mathf.Min(first, before + step);
-                    Vector3 b = Pose(probe, after);
+                    Vector3 b = pose(probe, after);
                     if (b.y - Radius < floor || !Separates(a, b))
                     {
                         first = before;
@@ -136,17 +163,11 @@ namespace OtterLocomotion
                 if (!blocked && requireExit && escapes.Count > 0) return AtStart(out first);
             }
             return blocked;
-
-            Vector3 Pose((float station, Vector3 offset) probe, float ahead)
-            {
-                float station = ahead + probe.station;
-                PathPoint point = station < 0f ? path.Sample(station)
-                    : station <= end ? sample(station) : sample(end).Straight(station - end);
-                return point.position + point.Level * probe.offset * (1f - Mathf.SmoothStep(0f, 1f, (travelled + ahead) / poseBlend));
-            }
         }
 
         static bool AtStart(out float first) { first = 0f; return true; }
+        static bool IsConvex(Collider collider) =>
+            collider is BoxCollider || collider is SphereCollider || collider is CapsuleCollider || collider is MeshCollider { convex: true };
 
         int Overlaps(Vector3 point)
         {
@@ -175,8 +196,7 @@ namespace OtterLocomotion
                 escapes.Add((collider, triangles, false));
                 return true;
             }
-            if (!(collider is BoxCollider || collider is SphereCollider || collider is CapsuleCollider || collider is MeshCollider))
-                return TryShellEscape(collider, from);
+            if (!IsConvex(collider)) return TryShellEscape(collider, from);
             if ((collider.ClosestPoint(from) - from).sqrMagnitude < 1e-10f) return false;
             escapes.Add((collider, null, false));
             return true;

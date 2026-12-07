@@ -43,7 +43,7 @@ namespace OtterLocomotion
         public float contactFrameBlendBL = 0.8f;
         [Tooltip("Minimum collision connector length (body lengths).")]
         public float rejoinLengthBL = 1.8f;
-        [Tooltip("Distance over which ordinary forces regain ownership (body lengths).")]
+        [Tooltip("Distance for wet strokes to return during reentry and ordinary wave hold to blend after release (body lengths).")]
         public float forceBlendBL = 0.5f;
 
         private static readonly DolphinJumpSettings Defaults = new DolphinJumpSettings();

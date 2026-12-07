@@ -27,7 +27,9 @@ namespace OtterLocomotion.EditorTools
         static bool started, completed, descending;
         static BoxCollider obstruction;
         static bool testContact, lateContact, batchedTicks, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
+        static bool leaveBuoyancyOff, enableBuoyancyLate;
         static float strongestWetPush, largestSeamShift, largestTailTurn, largestSpineTurn, largestPhaseStep;
+        static float jumpBuoyancyPush, releaseY, largestReleasedHeave;
         static int seamSamples;
         static bool queuedJumpImpulse, observedBatch;
         static Vector3 lastTailDirection, lastSpineDirection;
@@ -53,6 +55,8 @@ namespace OtterLocomotion.EditorTools
 
         public static void RunLateContact() => EnterPlay(4);
         public static void RunBatchedFixed() => EnterPlay(5);
+        public static void RunLeaveBuoyancyOff() => EnterPlay(6);
+        public static void RunEnableBuoyancyLate() => EnterPlay(7);
 
         static void EnterPlay(int mode)
         {
@@ -69,10 +73,14 @@ namespace OtterLocomotion.EditorTools
             lateContact = mode == 4;
             testContact = mode == 2 || lateContact;
             batchedTicks = mode == 5;
-            testForces = mode == 3;
+            leaveBuoyancyOff = mode == 6;
+            enableBuoyancyLate = mode == 7;
+            testForces = mode == 3 || leaveBuoyancyOff || enableBuoyancyLate;
+            originalGravity = Physics.gravity;
             started = completed = descending = observedContact = rejoined = changedForces = restoredBuoyancy = false;
             requests = lastFrame = 0;
             largestStep = strongestWetPush = largestSeamShift = largestTailTurn = largestSpineTurn = largestPhaseStep = 0f;
+            jumpBuoyancyPush = largestReleasedHeave = 0f;
             seamSamples = 0;
             queuedJumpImpulse = observedBatch = false;
             lastFixedTime = 0f;
@@ -81,6 +89,9 @@ namespace OtterLocomotion.EditorTools
             stages.Clear();
             Array.Clear(entry, 0, entry.Length);
             body = OtterTestSceneSetup.FindBody();
+            // A producer that has never run Start must also be ready at the handoff, not
+            // await the next render to find and snap to its standalone starting draft.
+            if (enableBuoyancyLate) body.GetComponent<Buoyancy>().enabled = false;
             rider = body.GetComponent<PathRider>();
             webs = body.GetComponent<WebThrust>();
             limbs = body.GetComponent<LimbStrokeAnimator>();
@@ -143,7 +154,9 @@ namespace OtterLocomotion.EditorTools
             }
             else if (started)
             {
+                if (!completed) releaseY = body.position.y;
                 completed = true;
+                largestReleasedHeave = Mathf.Max(largestReleasedHeave, Mathf.Abs(body.position.y - releaseY));
                 if (seamSamples < 6)
                 {
                     largestSeamShift = Mathf.Max(largestSeamShift, Vector3.Distance(chestAt, lastChest));
@@ -169,10 +182,15 @@ namespace OtterLocomotion.EditorTools
             float length = body.GetComponent<OtterLocomotionBrain>().BodyLength;
             bool seam = seamSamples == 6 && largestSeamShift < 0.25f * length
                 && largestSpineTurn < 18f && largestTailTurn < 24f && largestPhaseStep < 35f;
+            var buoyancy = body.GetComponent<Buoyancy>();
+            bool frozenY = (body.constraints & RigidbodyConstraints.FreezePositionY) != 0;
+            bool flotation = leaveBuoyancyOff
+                ? !buoyancy.enabled && !body.useGravity && frozenY && largestReleasedHeave < 0.001f
+                : buoyancy.enabled && restoredBuoyancy && body.useGravity && !frozenY;
             bool pass = requests == 1 && completed && strictOrder && route
                 && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
                 && (!batchedTicks || observedBatch)
-                && (!testForces || changedForces && restoredBuoyancy && body.useGravity && body.GetComponent<Buoyancy>().enabled);
+                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation);
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
@@ -180,7 +198,8 @@ namespace OtterLocomotion.EditorTools
                 + $"post-release Δchest/spine/tail/phase={largestSeamShift:F4} m/{largestSpineTurn:F1}°/{largestTailTurn:F1}°/{largestPhaseStep:F1}°"
                 + (testContact ? $", contact arc={contactArc:F4} m, factual contact={observedContact}, rejoined={rejoined}"
                     + $", route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
-                + (testForces ? $", changed gravity and suspended buoyancy={changedForces}, restored buoyancy={restoredBuoyancy}" : "");
+                + (testForces ? $", changed flotation={changedForces}, active buoyancy push={jumpBuoyancyPush:F4} N, "
+                    + $"release flotation mode correct={flotation}, released heave={largestReleasedHeave:F4} m" : "");
             if (pass) Debug.Log(message);
             else
             {
@@ -230,14 +249,30 @@ namespace OtterLocomotion.EditorTools
         static void StepForces(DolphinJumpStage stage)
         {
             var buoyancy = body.GetComponent<Buoyancy>();
+            if (stage >= DolphinJumpStage.Reentry && buoyancy.enabled)
+                jumpBuoyancyPush = Mathf.Max(jumpBuoyancyPush, Mathf.Abs(buoyancy.Push));
+            if (enableBuoyancyLate)
+            {
+                if (!changedForces && stage == DolphinJumpStage.Recovery
+                    && rider.Path.FutureLength < 0.18f * body.GetComponent<OtterLocomotionBrain>().BodyLength)
+                {
+                    Vector3 position = body.position, velocity = body.velocity;
+                    bool uninitialized = buoyancy.Volume == 0f;
+                    buoyancy.enabled = true;
+                    changedForces = true;
+                    restoredBuoyancy = uninitialized && buoyancy.Volume > 0f && !body.useGravity
+                        && body.position.Equals(position) && body.velocity.Equals(velocity);
+                    Debug.Log($"[DolphinJumpPlayModeSelfTest] Late enable volume={buoyancy.Volume:F5} m³, ready={restoredBuoyancy}");
+                }
+                return;
+            }
             if (!changedForces && stage == DolphinJumpStage.Airborne)
             {
-                originalGravity = Physics.gravity;
                 Physics.gravity = new Vector3(0f, -25f, 0f);
                 buoyancy.enabled = false;
                 changedForces = true;
             }
-            if (changedForces && !restoredBuoyancy && stage == DolphinJumpStage.Reentry)
+            if (changedForces && !leaveBuoyancyOff && !restoredBuoyancy && stage == DolphinJumpStage.Reentry)
             {
                 buoyancy.enabled = true;
                 restoredBuoyancy = true;

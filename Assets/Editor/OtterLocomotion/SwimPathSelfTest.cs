@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -435,6 +436,33 @@ namespace OtterLocomotion.EditorTools
                 Check("stationary contact invalidates Future without changing Present or Travelled",
                     path.Travelled == 0f && path.Past.Count == count && path.Future.Count == 0
                     && path.Present.frame.Equals(Quaternion.identity), $"travelled {path.Travelled:F3} m, frame {Turned(path.Present.frame, Quaternion.identity):F3}°");
+            }
+
+            // The ordinary posed tip and the physical launch can differ at the same station.
+            foreach (bool contactFirst in new[] { false, true })
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity, 0.25f);
+                path.MoveTo(new PathPoint { position = 0.007f * Vector3.forward, frame = Frame(9f, 5f, false), weight = 0.8f });
+                const float Behind = -0.0002f;
+                PathPoint before = path.Sample(Behind), anchor = path.Present;
+                float travelled = path.Travelled;
+                anchor.position += new Vector3(0.05f, -0.035f, 0.015f);
+                anchor.frame = Frame(-20f, -12f, false);
+                typeof(SwimPath).GetMethod("AnchorPresent", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(path, new object[] { anchor });
+                bool same = before.Equals(path.Sample(Behind)) && path.Travelled == travelled;
+                bool startsHere = path.Sample(0f).position.Equals(anchor.position)
+                    && path.Sample(0.005f).position.Equals(anchor.Straight(0.005f).position);
+                const float Step = 0.019f;
+                if (contactFirst) path.RecordContactMotion(new[] { anchor.Straight(Step) });
+                else path.Advance(Step);
+                float from = travelled - path.Travelled;
+                PathPoint oldBranch = path.Sample(from + Behind), newBranch = path.Sample(from + 0.0002f);
+                float change = Vector3.Distance(before.position, oldBranch.position);
+                Check($"launch anchor preserves the off-grid history tip through {(contactFirst ? "contact" : "advance")}",
+                    same && startsHere && change < 1e-6f && Vector3.Distance(newBranch.position, anchor.position) < 0.0003f,
+                    $"immediate history bit-stable={same}, rebased history error={change:E2} m, new route starts on actual chest={startsHere}");
             }
 
             // a rigid body's heading can turn much faster than its spine can bend when it is moving slowly. The way

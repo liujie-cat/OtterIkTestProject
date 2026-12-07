@@ -89,13 +89,16 @@ namespace OtterLocomotion
             Jump active = jump;
             Route basis = live;
             int revision = path.Revision;
-            if (basis.collision || !Finite(fixedDeltaTime) || !Finite(requestedHeading)) return false;
+            if (!Finite(fixedDeltaTime) || !Finite(requestedHeading)) return false;
             float requested = Vector3.SignedAngle(active.heading, Horizontal(requestedHeading, SteeringHeading), Vector3.up);
             float limit = active.settings.steerAngleDeg;
             float accepted = Mathf.MoveTowards(steeringAngle, Mathf.Clamp(requested, -limit, limit),
                 active.settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime));
-            return accepted != steeringAngle && TryNormal(active, path, path.Present, accepted, true, out Route route)
-                && Preview(active, basis, revision, accepted, route, out candidate);
+            if (accepted == steeringAngle || path.Future.Count == 0) return false;
+            bool planned = basis.collision
+                ? TrySteerCollision(active, path, basis, accepted, out Route route)
+                : TryNormal(active, path, path.Present, accepted, true, out route);
+            return planned && Preview(active, basis, revision, accepted, route, out candidate);
         }
 
         public DolphinJumpStage StageAt(float travelled)
@@ -267,7 +270,7 @@ namespace OtterLocomotion
                 if (!AppendRecovery(jump, builder, heading, origin, !live.apexAbandoned, out target)) return false;
             }
             Route route = builder.Build(launch, apex, airborne, reentry, target, origin,
-                true, live.apexAbandoned, connectorEnd, blendEnd);
+                heading, true, live.apexAbandoned, connectorEnd, blendEnd);
             return Preview(jump, live, revision, angle, route, out candidate);
         }
 
@@ -306,9 +309,10 @@ namespace OtterLocomotion
             float reentry = (float)builder.At;
             Vector3 origin = builder.End.position;
             bool abandon = live.apexAbandoned || stageAt < live.apex;
-            if (!AppendRecovery(jump, builder, jump.Heading(angle), origin, !abandon, out PathPoint target)) return false;
+            Vector3 heading = jump.Heading(angle);
+            if (!AppendRecovery(jump, builder, heading, origin, !abandon, out PathPoint target)) return false;
             Route route = builder.Build(launch, live.apex, airborne, reentry, target, origin,
-                true, abandon, airborne, blendEnd);
+                heading, true, abandon, airborne, blendEnd);
             return Preview(jump, live, revision, angle, route, out candidate);
         }
 
@@ -328,7 +332,7 @@ namespace OtterLocomotion
             if (!AppendRecovery(jump, builder, heading, origin, !live.apexAbandoned, out PathPoint target))
                 return false;
             var route = builder.Build(live.launch, live.apex, live.airborne, live.reentry, target, origin,
-                true, live.apexAbandoned, (float)builder.At, blendEnd);
+                heading, true, live.apexAbandoned, blendEnd, blendEnd);
             return Preview(jump, live, path.Revision, steeringAngle, route, out candidate);
         }
 
@@ -407,19 +411,73 @@ namespace OtterLocomotion
             route = null;
             PitchProfile pitch = jump.pitch;
             var builder = new RouteBuilder(present, jump.Distance(path));
-            if (steer)
+            // The approved prefix is the seam authority, even if the apex is just ahead of Present.
+            if (steer) CopySteeringPrefix(path, builder, jump.settings.steerLookAheadBL * jump.body);
+            if (!AppendApproach(jump, builder, accepted, pitch.Reentry, pitch.Angles, pitch.Height,
+                pitch.Launch, pitch.Apex, pitch.Airborne)) return false;
+
+            Vector3 origin = builder.End.position, heading = jump.Heading(accepted);
+            if (!AppendRecovery(jump, builder, heading, origin, true, out PathPoint target)) return false;
+            route = builder.Build(pitch.Launch, pitch.Apex, pitch.Airborne, pitch.Reentry, target, origin, heading);
+            return true;
+        }
+
+        static bool TrySteerCollision(Jump jump, SwimPath path, Route basis, float accepted, out Route route)
+        {
+            route = null;
+            var builder = new RouteBuilder(path.Present, jump.Distance(path));
+            double protect = Math.Max(basis.connectorEnd, basis.blendEnd) - builder.From;
+            CopySteeringPrefix(path, builder, Math.Max(jump.settings.steerLookAheadBL * jump.body, protect));
+            if (builder.At >= basis.end - 1e-5) return false;
+
+            // Keep the elevation profile of the accepted collision route (including shortened
+            // entry), not the original flight. Share that reference between steering updates.
+            Route elevation = basis.steeringElevation ?? basis;
+            double[] knots = basis.apexAbandoned ? new double[] { basis.launch, basis.airborne }
+                : new double[] { basis.launch, basis.apex, basis.airborne };
+            Vector3 heading = jump.Heading(accepted), origin;
+            if (builder.At < basis.reentry && AppendApproach(jump, builder, accepted, basis.reentry, Angles,
+                s => elevation.At(s).position.y, knots))
+                origin = builder.End.position;
+            else
             {
-                if (path.Future.Count == 0) return false;
-                double lookAhead = jump.settings.steerLookAheadBL * jump.body;
-                foreach (PathPoint point in path.Future)
-                {
-                    // The old geometry is also the seam authority if the apex is just ahead of Present.
-                    builder.Copy(point);
-                    if (point.s >= lookAhead) break;
-                }
+                // If the remaining approach cannot fit the turn, keep it through wet depth.
+                // Preserve the remaining reach by turning the wave origin around that fixed seam.
+                if (builder.At < basis.reentry)
+                    builder.CopySuffix(basis, builder.At, basis.reentry);
+                Vector3 pivot = builder.End.position;
+                origin = pivot + Quaternion.FromToRotation(basis.recoveryHeading, heading) * (basis.recoveryOrigin - pivot);
             }
+            if (!AppendRecovery(jump, builder, heading, origin, !basis.apexAbandoned, out PathPoint target)) return false;
+            route = builder.Build(basis.launch, basis.apex, basis.airborne, basis.reentry, target, origin, heading,
+                true, basis.apexAbandoned, basis.connectorEnd, basis.blendEnd);
+            route.steeringElevation = elevation;
+            return true;
+
+            void Angles(double s, out double pitch, out double rate)
+            {
+                PathPoint p = elevation.At(s);
+                pitch = PitchOf(p);
+                rate = PitchRate(p, Horizontal(p.Ahead, jump.heading), pitch);
+            }
+        }
+
+        static void CopySteeringPrefix(SwimPath path, RouteBuilder builder, double distance)
+        {
+            foreach (PathPoint point in path.Future)
+            {
+                builder.Copy(point);
+                if (point.s >= distance) break;
+            }
+        }
+
+        delegate void PitchAngles(double s, out double pitch, out double rate);
+
+        static bool AppendApproach(Jump jump, RouteBuilder builder, float accepted, float reentry,
+            PitchAngles angles, Func<double, double> height, params double[] knots)
+        {
             double from = builder.At;
-            double length = pitch.Reentry - from;
+            double length = reentry - from;
             if (!SpanLengthFits(length) || !PointFits(builder.End, jump.limit)) return false;
             PathPoint start = builder.End;
             if (!Yaw.TryCreate(start, jump, accepted, length, out Yaw yaw)) return false;
@@ -430,19 +488,15 @@ namespace OtterLocomotion
             }
             Direction way = (double s, out Vector3 ahead, out Vector3 bend) =>
             {
-                pitch.Angles(from + s, out double p, out double dp);
+                angles(from + s, out double p, out double dp);
                 yaw.At(s, out double y, out double dy);
                 Polar(jump.heading, p, dp, y, dy, out ahead, out bend);
             };
             way(length, out Vector3 entering, out Vector3 entryBend);
             var swim = new IntegratedCurve(start, length, way,
                 EndFrame(Quaternion.LookRotation(entering, Vector3.up), Vector3.Cross(entering, entryBend), start, 0f),
-                s => pitch.Height(from + s));
-            builder.Append(swim, true, pitch.Launch, pitch.Apex, pitch.Airborne);
-
-            Vector3 origin = builder.End.position;
-            if (!AppendRecovery(jump, builder, jump.Heading(accepted), origin, true, out PathPoint target)) return false;
-            route = builder.Build(pitch.Launch, pitch.Apex, pitch.Airborne, pitch.Reentry, target, origin);
+                s => s == 0.0 ? start.position.y : height(from + s));
+            builder.Append(swim, true, knots);
             return true;
 
             bool YawFits(Yaw proposed)
@@ -451,7 +505,7 @@ namespace OtterLocomotion
                 for (int i = 0; i <= count; i++)
                 {
                     double s = length * i / count;
-                    pitch.Angles(from + s, out double p, out double dp);
+                    angles(from + s, out double p, out double dp);
                     proposed.At(s, out _, out double dy);
                     double lateral = Math.Cos(p) * dy;
                     if (dp * dp + lateral * lateral > jump.limit * jump.limit) return false;
@@ -650,7 +704,8 @@ namespace OtterLocomotion
             public double from;
             public float launch, apex, airborne, reentry, end, connectorEnd, blendEnd;
             public bool collision, apexAbandoned;
-            public Vector3 recoveryOrigin;
+            public Vector3 recoveryOrigin, recoveryHeading;
+            public Route steeringElevation;
             public List<PathPoint> points;
             public PathPoint At(double distance) => SamplePoints(start, points, (float)(distance - from));
         }
@@ -764,11 +819,11 @@ namespace OtterLocomotion
                 return false;
             }
 
-            public Route Build(float launch, float apex, float airborne, float reentry, PathPoint target, Vector3 origin,
+            public Route Build(float launch, float apex, float airborne, float reentry, PathPoint target, Vector3 origin, Vector3 heading,
                 bool collision = false, bool abandoned = false, float connectorEnd = 0f, float blendEnd = 0f)
             {
                 return new Route { start = start, from = From, points = Points, launch = launch, apex = apex,
-                    airborne = airborne, reentry = reentry, end = (float)at, target = target, recoveryOrigin = origin,
+                    airborne = airborne, reentry = reentry, end = (float)at, target = target, recoveryOrigin = origin, recoveryHeading = heading,
                     collision = collision, apexAbandoned = abandoned, connectorEnd = connectorEnd, blendEnd = blendEnd };
             }
         }
