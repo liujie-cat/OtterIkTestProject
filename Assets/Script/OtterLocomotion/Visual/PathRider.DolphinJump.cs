@@ -34,6 +34,37 @@ namespace OtterLocomotion
         internal bool OnPostureManeuver => maneuvering || rolling || trailing;
         internal float PeriscopeHeaveBlock => blendingJumpHeave ? RecoveryHeaveWeight(Mathf.Max(Weight, rollLying)) : Weight;
 
+        // Observe the actual solver pose and analytic knots even if several physics ticks
+        // run between renders. A render-only consumer can otherwise miss the exact apex.
+        internal struct JumpObservation
+        {
+            public bool launch, active, apexVisited, blending;
+            public DolphinJumpStage stage;
+            public float time, dt, progress, heightBL, apexY, phase, stride, pose, water, steerLimit, steerRateLimit;
+            public double travelled;
+            public int contacts, reroutes;
+            public Vector3 chest, velocity, route, tangent, heading;
+        }
+
+        internal event System.Action<JumpObservation> JumpObserved;
+
+        private void ObserveJump(bool launch = false)
+        {
+            if (JumpObserved == null) return;
+            Vector3 chest = jump.Chest;
+            PathPoint at = path.Present;
+            JumpObserved(new JumpObservation
+            {
+                launch = launch, active = JumpActive, apexVisited = jump.ApexVisited, blending = blendingJumpHeave,
+                stage = jump.Stage, time = Time.fixedTime, dt = Time.fixedDeltaTime, progress = jump.Progress,
+                heightBL = jump.ConfiguredApexBL, apexY = jump.ApexHeight, phase = JumpWavePhase, stride = jump.Wave.Stride,
+                pose = JumpPose, water = JumpWaterWeight, travelled = path.ExactTravelled,
+                contacts = jump.ContactCount, reroutes = jump.RerouteCount,
+                steerLimit = jump.SteeringLimit, steerRateLimit = jump.SteeringRateLimit, heading = jump.SteeringHeading,
+                chest = chest, velocity = body.GetPointVelocity(chest), route = at.position, tangent = at.Ahead,
+            });
+        }
+
         private void OnControl(ControlEvent e)
         {
             if (e.kind == ControlEventKind.Jump && !JumpActive) jumpRequested = true;
@@ -103,6 +134,7 @@ namespace OtterLocomotion
                 jump.SetContactCollider(jumpCollider);
             }
             SyncJumpBeat();
+            ObserveJump(launch: true);
             if (Application.isPlaying && jumpSteps == null) jumpSteps = StartCoroutine(ObserveFixedSteps());
 
             Vector3 Physical(Vector3 shown) =>
@@ -144,7 +176,11 @@ namespace OtterLocomotion
         {
             if (!JumpActive)
             {
-                if (blendingJumpHeave) AdvanceAfterJumpStep();
+                if (blendingJumpHeave)
+                {
+                    AdvanceAfterJumpStep();
+                    ObserveJump();
+                }
                 return;
             }
             if (!jump.WaterAvailable)
@@ -157,6 +193,7 @@ namespace OtterLocomotion
             if (!finished)
             {
                 SyncJumpBeat();
+                ObserveJump();
                 return;
             }
 
@@ -188,6 +225,7 @@ namespace OtterLocomotion
             handingOver = true;
             yawWas = body.angularVelocity.y;
             GetComponent<WebThrust>()?.DiscardMotion();
+            ObserveJump();
         }
 
         private void CancelJump()

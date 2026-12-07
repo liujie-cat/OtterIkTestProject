@@ -278,6 +278,7 @@ namespace OtterLocomotion.EditorTools
                 Check("a wet chest at the footprint edge still needs room for the handoff", () => FootprintEdge(dry: false));
                 Check("a dry recovery wave on open water previews a wet exit without snapping", OpenWaterDryWave);
                 Check("an unsafe pace extension at the pool edge falls back to a clear base route", FootprintPaceFallback);
+                Check("late transient contact can release inside the launch's shoreline reservation", TransientContactAtPoolEdge);
                 Check("stationary Park finishes recovery and releases heave", () => StoppedRecoveryHeave(upright: false));
                 Check("stationary Periscope finishes recovery and takes over heave", () => StoppedRecoveryHeave(upright: true));
                 Check("dive on the first ordinary tick preserves the heave baseline and takes over", ImmediateDiveHandoff);
@@ -1198,6 +1199,41 @@ namespace OtterLocomotion.EditorTools
             for (int i = 0; i < 600 && f.Active; i++) f.Step();
             Require(!f.Active && f.water.Depth(f.body.position) > 0f, "base recovery did not hand off over water");
             return "rejected the unsafe stretch and completed the shorter recovery";
+        }
+
+        static string TransientContactAtPoolEdge()
+        {
+            const float pace = 1.2f;
+            Vector3 end = FlatWaveExtent(pace);
+            using var f = new Fixture();
+            f.rider.rise = 0f;
+            float edge = end.z + 0.90f * f.length;
+            f.SetForwardPoolEdge(edge);
+            f.Begin(pace);
+            Require(Vector3.Distance(f.path.Sample(f.path.FutureLength).position, end) < 0.001f,
+                "the near-edge launch did not reserve the reference exit");
+            f.DriveTo(DolphinJumpStage.Recovery);
+            for (int i = 0; f.Active && f.path.FutureLength > 0.065f * f.length && i < 300; i++) f.Step();
+            Require(f.Active && f.path.FutureLength > 0f && f.path.FutureLength < 0.07f * f.length,
+                "fixture missed the last few centimetres of recovery");
+
+            float progress = f.Progress, travelled = f.path.Travelled;
+            // Supply the measured contact displacement, as in the runtime contact-history tests.
+            Vector3 contact = f.body.position - 0.01f * f.length * Vector3.forward;
+            var wall = f.Box(contact + 0.45f * f.length * Vector3.forward, f.length * new Vector3(5f, 2f, 0.06f));
+            f.body.position = contact;
+            Call(f.Jump, "RecordContact", new[] { contact }, Vector3.back);
+            for (int i = 0; i < 15; i++) f.Step();
+            Require(f.Active && f.Progress == progress && f.path.Travelled > travelled,
+                "the blocked contact spent route progress, lost contact arc, or released before clearance");
+
+            wall.enabled = false;
+            for (int i = 0; f.Active && i < 40; i++) f.Step();
+            Require(!f.Active && Vector3.Distance(contact, f.body.position) < 0.001f && f.Progress == progress
+                && f.water.Depth(f.body.position) > 0f,
+                $"removing the obstacle did not release at the measured wet pose: active={f.Active}, "
+                + $"room={(edge - contact.z) / f.length:F3} BL, progress={progress:F4}->{f.Progress:F4} m");
+            return $"stopped handoff with {(edge - contact.z) / f.length:F3} BL to the edge and unchanged route progress";
         }
 
         static string StoppedRecoveryHeave(bool upright)

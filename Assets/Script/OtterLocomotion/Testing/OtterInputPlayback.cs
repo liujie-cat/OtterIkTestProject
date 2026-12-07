@@ -186,6 +186,21 @@ namespace OtterLocomotion.Testing
             new Segment("sprint: let go, glide", 2.5f, Action.Idle),
         };
 
+        /// <summary>One Dolphin re-press, followed by pointer-only steering and an ordinary cruise after recovery.</summary>
+        public static List<Segment> JumpScript() => new List<Segment>
+        {
+            new Segment("parked: idle", 1.0f, Action.Idle),
+            new Segment("parked: pick it up, go, slow", 1.5f, Action.Go),
+            new Segment("slow: go, cruise", 2.0f, Action.Go),
+            new Segment("cruise: hold W into Dolphin", 3.5f, Action.GoHold),
+            new Segment("Dolphin: release W", 0.18f, Action.Idle),
+            new Segment("Dolphin: press W once to jump", 0.90f, Action.Go),
+            new Segment("jump: guide right", 0.70f, Action.Steer, 14f, 3f),
+            new Segment("jump: guide left", 0.85f, Action.Steer, -14f, 3f),
+            new Segment("jump: ease back toward straight for reentry", 4.4f, Action.Steer, -8f, 3f),
+            new Segment("swim normally", 4.0f, Action.Idle),
+        };
+
         /// <summary>
         /// Diving: a duck dive from cruising, on under water on the belly, the dive key held deeper and let go at that
         /// depth, a turn and the sprint into the wave down there, a tap back up to cruising at the surface; then down
@@ -332,6 +347,7 @@ namespace OtterLocomotion.Testing
             "speeds" => SpeedScript(),
             "circles" => CircleScript(),
             "dolphin" => DolphinScript(),
+            "jump" => JumpScript(),
             "dive" => DiveScript(),
             "diveturn" => DiveTurnScript(),
             "periscope" => PeriscopeScript(),

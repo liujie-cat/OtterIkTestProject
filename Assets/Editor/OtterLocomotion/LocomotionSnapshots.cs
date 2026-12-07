@@ -112,6 +112,14 @@ namespace OtterLocomotion.EditorTools
                 new Shot(6, 1.8f, "06_large_turn_paws", 8, 0.12f, paws: true),
                 new Shot(7, 1.6f, "07_wave_again_body", 8, 0.09f, body: true),
             },
+            "jump" => new[]
+            {
+                new Shot(5, 0.10f, "05_jump_launch", 8, 0.06f, body: true),
+                new Shot(6, 0.04f, "06_jump_right", 8, 0.08f, body: true),
+                new Shot(7, 0.08f, "07_jump_left", 8, 0.10f, body: true),
+                new Shot(8, 0.10f, "08_jump_reentry_recovery", 12, 0.25f, body: true),
+                new Shot(9, 0.8f, "09_swimming_again"),
+            },
             "dive" => new[]
             {
                 new Shot(3, 0.05f, "03_duck_dive_body", 12, 0.08f, body: true),

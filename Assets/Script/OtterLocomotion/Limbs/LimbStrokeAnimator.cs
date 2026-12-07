@@ -660,6 +660,8 @@ namespace OtterLocomotion
         private float Tuck(in Limb limb) => TuckAt(limb.web != null ? limb.web.TransformPoint(limb.centerLocal)
             : limb.ik != null && limb.ik.end.bone != null ? limb.ik.end.bone.position : transform.position);
 
+        internal float JumpStreamline(LimbId limb) => Tuck(limbs[(int)limb]);
+
         internal void FollowDolphinPhase(float phase) => FlukePhase = Mathf.Repeat(phase, 1f);
 
         /// <summary>A hind flipper's ankle turn from rest (deg), how far it is set for the push (0..1), its web width, and

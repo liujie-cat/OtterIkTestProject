@@ -65,7 +65,7 @@ namespace OtterLocomotion
         readonly DolphinJumpSettings settings;
         readonly DolphinJumpPlanner planner;
         readonly Vector3 chestOffset;
-        readonly float length, tailReach, surface, nominalPace, poseSpan, reachScale;
+        readonly float length, tailReach, surface, nominalPace, poseSpan, reachScale, exitLookAhead;
         readonly List<Vector3> contactPositions = new List<Vector3>(4);
         readonly List<PathPoint> measured = new List<PathPoint>(4);
 
@@ -95,6 +95,9 @@ namespace OtterLocomotion
             this.tailReach = tailReach;
             this.reachScale = reachScale;
             this.pace = forwardRate = nominalPace = pace;
+            // Reserve the same corridor for every candidate and handoff. Stopping at a
+            // wet recovery pose doesn't turn the obstacle prediction horizon into a wider shoreline requirement.
+            exitLookAhead = Mathf.Max(0.25f * length, 1.5f * pace * Time.fixedDeltaTime);
             Wave = wave;
             surface = water.SurfaceY;
             poseSpan = tailReach + headReach + 0.1f * length;
@@ -112,6 +115,12 @@ namespace OtterLocomotion
         public float Progress => Active ? planner.RouteProgress : releasedProgress;
         public float ApexHeight => planner.ApexHeight;
         public bool ApexVisited { get; private set; }
+        public float ConfiguredApexBL => settings.apexHeightBL;
+        public float SteeringLimit => settings.steerAngleDeg;
+        public float SteeringRateLimit => settings.steerRateDeg;
+        public Vector3 SteeringHeading => planner.SteeringHeading;
+        public int ContactCount { get; private set; }
+        public int RerouteCount { get; private set; }
         public DolphinJumpWave Wave { get; }
         public float WavePhase => Wave.Phase(path.ExactTravelled);
         public float PhaseRate => forwardRate / Wave.Stride;
@@ -280,7 +289,7 @@ namespace OtterLocomotion
                 {
                     blockedRetry = 4;
                     releaseInPlace = (Stage == DolphinJumpStage.Recovery || planner.IsWaterExit)
-                        && CanRelease(path.Present, StoppedExitLookAhead);
+                        && CanRelease(path.Present);
                 }
             }
             else if (planner.TryCreateSteerCandidate(path, heading, dt, out var steer))
@@ -420,7 +429,7 @@ namespace OtterLocomotion
             // A miss without a qualifying collision is not factual contact.
             if ((Chest - expected).sqrMagnitude > (advancing ? TrackingToleranceSquared : 1e-8f))
                 return false;
-            if (releaseInPlace && CanRelease(path.Present, StoppedExitLookAhead))
+            if (releaseInPlace && CanRelease(path.Present))
             {
                 NeedsRecoverySeam = true;
                 Stop();
@@ -446,7 +455,7 @@ namespace OtterLocomotion
                 if (stage > Stage) Stage = (DolphinJumpStage)((int)Stage + 1);
             }
             if (path.Future.Count > 0 || (!waterExit && Stage != DolphinJumpStage.Recovery)) return false;
-            if (!CanRelease(reached, MovingExitLookAhead))
+            if (!CanRelease(reached))
             {
                 body.velocity = body.angularVelocity = Vector3.zero;
                 return false;
@@ -459,17 +468,15 @@ namespace OtterLocomotion
             return true;
         }
 
-        float MovingExitLookAhead => Mathf.Max(0.25f * length, 1.5f * nominalPace * Mathf.Max(stepDuration, Time.fixedDeltaTime));
-        float StoppedExitLookAhead => Mathf.Max(0.6f * length, settings.collisionLookAheadBL * length, MovingExitLookAhead);
         bool InWater(Vector3 point, float minDepth = 0f) =>
             WaterAvailable && water.Depth(point) >= minDepth && point.y >= water.FloorY + clearance.Radius;
 
-        bool CanRelease(PathPoint start, float distance)
+        bool CanRelease(PathPoint start)
         {
             Vector3 actual = Chest;
             if (!InWater(actual)) return false;
             start.position = actual;
-            return !clearance.Sweep(start.Straight, distance, distance, Progress, false, true,
+            return !clearance.Sweep(start.Straight, exitLookAhead, exitLookAhead, Progress, false, true,
                 out _, out _, out bool overlap, actual - path.Present.position, footprintFrom: 0f) && !overlap;
         }
 
@@ -478,6 +485,7 @@ namespace OtterLocomotion
 
         void RecordContact(IReadOnlyList<Vector3> positions, Vector3 normal)
         {
+            ContactCount++;
             contactNormal = normal;
             blockedRetry = alignmentRetries = 0;
             leavingContact = true;
@@ -519,9 +527,16 @@ namespace OtterLocomotion
 
         bool Reroute(PathPoint start, float hitAt, Vector3 normal)
         {
+            if (!TryReroute(start, hitAt, normal)) return false;
+            RerouteCount++;
+            return true;
+        }
+
+        bool TryReroute(PathPoint start, float hitAt, Vector3 normal)
+        {
             float at = Progress;
             float blend = path.Future.Count == 0 ? remainingFrameBlend : 0f;
-            bool AlreadyAtExit() => path.Future.Count == 0 && CanRelease(start, StoppedExitLookAhead);
+            bool AlreadyAtExit() => path.Future.Count == 0 && CanRelease(start);
             if (planner.IsWaterExit) return !AlreadyAtExit() && TryWaterExit(start, blend, normal);
             float gap = (settings.rejoinLengthBL + settings.clearanceBL + 0.35f) * length + blend;
             float latestJoin = planner.RecoveryEnd - 0.3f * length;
@@ -646,7 +661,7 @@ namespace OtterLocomotion
             float end = candidate.Samples[candidate.Samples.Count - 1].s;
             if (!InWater(candidate.Sample(end).position, TrackingTolerance)) return false;
             Vector3 anchorOffset = candidate.Start.position - path.Present.position;
-            return !clearance.Sweep(candidate.Sample, end, end + MovingExitLookAhead, Progress, leavingContact, true,
+            return !clearance.Sweep(candidate.Sample, end, end + exitLookAhead, Progress, leavingContact, true,
                 out _, out _, out _, anchorOffset, footprintFrom ?? end)
                 && planner.TryCommitCandidate(path, candidate, poseSpan);
         }

@@ -63,8 +63,10 @@ namespace OtterLocomotion
         private void Update()
         {
             if (brain == null) return;
-            // the bank + = right side down
-            tilt = Mathf.Lerp(tilt, -brain.Demand.bankTargetDeg, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
+            // Use the jump path's own roll while it owns the pose. Banking on the raw
+            // swim demand here would bypass the steering limit when the pointer reverses.
+            float swim = track != null ? 1f - track.JumpPose : 1f;
+            tilt = Mathf.Lerp(tilt, -swim * brain.Demand.bankTargetDeg, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
         }
 
         public override bool Evaluate(int index, SpineChainDefinition spine, Transform jointOrShadow, Quaternion bindLocalRot, out Quaternion targetLocalRot, out float weight)

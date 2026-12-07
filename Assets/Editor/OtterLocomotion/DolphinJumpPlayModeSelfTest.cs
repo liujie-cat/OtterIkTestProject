@@ -15,6 +15,7 @@ namespace OtterLocomotion.EditorTools
     {
         const string State = "OtterLocomotion.DolphinJumpPlayModeSelfTest";
         static OtterInputPlayback playback;
+        static LocomotionTelemetry telemetry;
         static Rigidbody body;
         static PathRider rider;
         static Transform[] anchors;
@@ -147,8 +148,7 @@ namespace OtterLocomotion.EditorTools
             playback = new GameObject("Dolphin jump playback").AddComponent<OtterInputPlayback>();
             playback.controls = controls;
             playback.captureFramerate = Mathf.RoundToInt(1f / Time.fixedDeltaTime);
-            playback.segments = OtterInputPlayback.DolphinScript().Take(4).ToList();
-            playback.segments.Add(new OtterInputPlayback.Segment("release W in Dolphin", 0.18f, OtterInputPlayback.Action.Idle));
+            playback.segments = OtterInputPlayback.JumpScript().Take(5).ToList();
             // The baseline scenario measures ordinary dolphin hold, not the drift to the
             // hull's natural flotation height when the player lets the dolphin gait expire.
             if (enableBuoyancyLate)
@@ -157,6 +157,14 @@ namespace OtterLocomotion.EditorTools
             {
                 playback.segments.Add(new OtterInputPlayback.Segment("repress W for jump", 0.3f, OtterInputPlayback.Action.Go));
                 playback.segments.Add(new OtterInputPlayback.Segment("airborne and recovery", 9f, OtterInputPlayback.Action.Idle));
+            }
+            telemetry = null;
+            if (testContact)
+            {
+                telemetry = playback.gameObject.AddComponent<LocomotionTelemetry>();
+                telemetry.controls = controls;
+                telemetry.playback = playback;
+                telemetry.drawFootTrails = false;
             }
             deadline = EditorApplication.timeSinceStartup + 120.0;
         }
@@ -249,7 +257,9 @@ namespace OtterLocomotion.EditorTools
                 DolphinJumpStage.Reentry, DolphinJumpStage.Recovery });
             bool headFirst = entry[0] > 0 && entry[0] < entry[1];
             bool bodyOrder = headFirst && entry[1] < entry[2] && entry[2] <= entry[3];
-            bool route = testContact ? observedContact && rejoined && headFirst : bodyOrder && Mathf.Abs(highest - apex) <= 0.001f;
+            bool heldContactProgress = telemetry != null && telemetry.JumpContactHeldRoute;
+            bool route = testContact ? observedContact && rejoined && headFirst && heldContactProgress
+                : bodyOrder && Mathf.Abs(highest - apex) <= 0.001f;
             float length = body.GetComponent<OtterLocomotionBrain>().BodyLength;
             bool seam = seamSamples == 6 && largestSeamShift < 0.25f * length
                 && largestSpineTurn < 18f && largestTailTurn < 24f && largestPhaseStep < 35f;
@@ -272,7 +282,7 @@ namespace OtterLocomotion.EditorTools
                 + $", largest chest step={largestStep:F4} m, wet push={strongestWetPush:F4} N, queued={queuedJumpImpulse}, "
                 + $"post-release Δchest/spine/tail/phase={largestSeamShift:F4} m/{largestSpineTurn:F1}°/{largestTailTurn:F1}°/{largestPhaseStep:F1}°"
                 + (testContact ? $", contact arc={contactArc:F4} m, factual contact={observedContact}, rejoined={rejoined}"
-                    + $", route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
+                    + $", telemetry held contact progress={heldContactProgress}, route progress {obstructionProgress:F4}->{rider.JumpProgress:F4} m" : "")
                 + (testForces ? $", changed flotation={changedForces}, active buoyancy push={jumpBuoyancyPush:F4} N, "
                     + $"release flotation mode correct={flotation}, released heave={largestReleasedHeave:F4} m" : "")
                 + (enableBuoyancyLate && !diveOnRelease ? $", ordinary hold ticks={ordinaryHoldTicks}, wave kept={heldOrdinaryWave}, heave accel={returnAccel:F2} m/s², "
