@@ -16,7 +16,7 @@ namespace OtterLocomotion.EditorTools
     ///   DolphinJumpPlanner(DolphinJumpSettings settings, float bodyLength, float dolphinPhase)
     ///   bool Begin(SwimPath path)
     ///   bool Begin(SwimPath path, PathPoint recoveryTarget)
-    ///   void Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
+    ///   bool Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
     ///   float ClampAdvance(SwimPath path, float requestedDistance)
     ///   float[] SplitAdvance(SwimPath path, float distanceBudget)
     ///   bool TryRejoinAfterCollision(SwimPath path, PathPoint safeEntry)
@@ -118,6 +118,11 @@ namespace OtterLocomotion.EditorTools
             public bool Begin(object planner, SwimPath path, PathPoint recoveryTarget) =>
                 (bool)Invoke(RequireOptional(beginWithRecoveryTarget, "Begin(SwimPath, PathPoint)"), planner, path, recoveryTarget);
             public void Steer(object planner, SwimPath path, Vector3 heading, float dt) => Invoke(steer, planner, path, heading, dt);
+            public bool TrySteer(object planner, SwimPath path, Vector3 heading, float dt)
+            {
+                object result = Invoke(steer, planner, path, heading, dt);
+                return result is bool accepted ? accepted : true;
+            }
             public float ClampAdvance(object planner, SwimPath path, float requested) =>
                 (float)Invoke(RequireOptional(clampAdvance, "ClampAdvance"), planner, path, requested);
             public float[] SplitAdvance(object planner, SwimPath path, float budget) =>
@@ -245,20 +250,28 @@ namespace OtterLocomotion.EditorTools
                 Check("advance clamps to exact geometric knots", () => AdvanceClamp(api));
                 Check("advance budget preserves remainder across exact knots", () => AdvanceBudget(api));
                 Check("realistic dolphin-wave seam begins continuously", () => DolphinWaveStart(api));
+                Check("unavoidable incoming rise cannot miss the declared apex", () => UnavoidableApexRise(api));
                 Check("phase recovery target is stored and reached exactly", () => RecoveryTarget(api));
+                Check("maximum steering transforms phase recovery continuously", () => SteeredRecoveryTarget(api));
                 Check("one-degree reentry reaches recovery without endpoint snap", () => ShallowReentry(api));
+                Check("one-degree reentry traverses the configured depth", () => ReentryDepth(api));
                 Check("steering clamps and preserves travelled samples", () => Steering(api));
                 Check("active steering reversal carries current turn", () => SteeringReversal(api));
+                Check("carried yaw remains inside the steering envelope", () => SteeringEnvelope(api));
+                Check("infeasible late steering retains the valid future", () => InfeasibleSteering(api));
                 Check("combined pitch and yaw obey geometric curvature cap", () => CombinedCurvature(api));
                 Check("unchanged steering leaves Future untouched", () => UnchangedSteering(api));
                 Check("same inputs produce identical samples", () => Determinism(api));
                 Check("collision rejoins from actual chest with bounded future curvature", () => CollisionRejoin(api));
+                Check("collision recovery carries the entry turn", () => CollisionEntryTurn(api));
                 Check("infeasible collision connector reports failure unchanged", () => InfeasibleCollision(api));
                 Check("collision route cannot rewind or be steered away", () => CollisionRouteOwnership(api));
                 Check("replanning preserves crossed stage answers", () => HistoricalStages(api));
+                Check("repeated reroutes preserve history and apex abandonment", () => RepeatedReroutes(api));
                 Check("unsafe future shortens to a safe entry", () => ShortenedEntry(api));
                 Check("near-boundary samples are uniquely spaced", () => BoundarySamples(api));
                 Check("fine path geometry has no interpolation spikes", () => FineGeometry(api));
+                Check("sub-epsilon advance lands on the exact apex", () => SubEpsilonApexAdvance(api));
             }
             else
             {
@@ -269,20 +282,28 @@ namespace OtterLocomotion.EditorTools
                 Block("advance clamps to exact geometric knots");
                 Block("advance budget preserves remainder across exact knots");
                 Block("realistic dolphin-wave seam begins continuously");
+                Block("unavoidable incoming rise cannot miss the declared apex");
                 Block("phase recovery target is stored and reached exactly");
+                Block("maximum steering transforms phase recovery continuously");
                 Block("one-degree reentry reaches recovery without endpoint snap");
+                Block("one-degree reentry traverses the configured depth");
                 Block("steering clamps and preserves travelled samples");
                 Block("active steering reversal carries current turn");
+                Block("carried yaw remains inside the steering envelope");
+                Block("infeasible late steering retains the valid future");
                 Block("combined pitch and yaw obey geometric curvature cap");
                 Block("unchanged steering leaves Future untouched");
                 Block("same inputs produce identical samples");
                 Block("collision rejoins from actual chest with bounded future curvature");
+                Block("collision recovery carries the entry turn");
                 Block("infeasible collision connector reports failure unchanged");
                 Block("collision route cannot rewind or be steered away");
                 Block("replanning preserves crossed stage answers");
+                Block("repeated reroutes preserve history and apex abandonment");
                 Block("unsafe future shortens to a safe entry");
                 Block("near-boundary samples are uniquely spaced");
                 Block("fine path geometry has no interpolation spikes");
+                Block("sub-epsilon advance lands on the exact apex");
             }
 
             lines.Insert(0, $"# dolphin jump planner self-test {DateTime.Now:yyyy-MM-dd HH:mm:ss}: {passed} passed, {failed} failed, {blocked} blocked");
@@ -534,6 +555,29 @@ namespace OtterLocomotion.EditorTools
             return $"accepted slope {before.Ahead.y:F3}, curvature {incomingMagnitude:F3}/m with seam Δκ {Vector3.Distance(incoming, outgoing):F4}/m";
         }
 
+        static string UnavoidableApexRise(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "apexHeightBL", 0.08f);
+            const float IncomingPitch = 24f;
+            Vector3 ahead = Quaternion.AngleAxis(-IncomingPitch, Vector3.right) * Vector3.forward;
+            var path = new SwimPath(2.5f);
+            path.Reset(new Vector3(0f, -0.4f, 0f), PathPoint.Facing(ahead, false, Quaternion.identity), 1f);
+            object planner = api.NewPlanner(settings);
+            bool accepted = api.Begin(planner, path);
+            if (!accepted)
+                return $"rejected {IncomingPitch:F0}° incoming pitch for a 0.08 BL apex";
+
+            float apex = api.Float(planner, "ApexS");
+            float declared = api.Float(planner, "ApexHeight");
+            PathPoint reached = path.Sample(apex);
+            Require(Mathf.Abs(reached.position.y - declared) < 1e-4f,
+                $"{IncomingPitch:F0}° incoming pitch was accepted but apex rose to {reached.position.y:F6} m, declared {declared:F6} m (miss {reached.position.y - declared:F4} m)");
+            Require(Mathf.Abs(reached.Ahead.y) < 1e-4f,
+                $"{IncomingPitch:F0}° incoming pitch accepted with nonlevel apex tangent {reached.Ahead.y:F5}");
+            return $"solved the low apex from {IncomingPitch:F0}° incoming pitch exactly";
+        }
+
         static string RecoveryTarget(Api api)
         {
             Vector3 start = new Vector3(-0.15f, -0.3f, 0.25f);
@@ -575,6 +619,57 @@ namespace OtterLocomotion.EditorTools
             return $"stored and reached phase target within {Vector3.Distance(end.position, target.position):E2} m";
         }
 
+        static string SteeredRecoveryTarget(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "steerRateDeg", 360f);
+            Vector3 start = new Vector3(0.25f, -0.35f, -0.15f);
+            SwimPath ordinaryPath = NewPath(start);
+            object ordinaryPlanner = api.NewPlanner(settings);
+            Require(api.Begin(ordinaryPlanner, ordinaryPath), "ordinary target fixture was rejected");
+            PathPoint ordinary = ordinaryPath.Sample(api.Float(ordinaryPlanner, "RecoveryEnd"));
+            Vector3 tilted = Quaternion.AngleAxis(-4f, Vector3.right)
+                * (Quaternion.AngleAxis(5f, Vector3.up) * ordinary.Ahead);
+            PathPoint target = new PathPoint
+            {
+                position = ordinary.position + new Vector3(0.06f, 0.045f, 0.08f),
+                frame = PathPoint.Facing(tilted, false, ordinary.frame),
+                turn = new Vector3(0.035f, 0.045f, 0f),
+                weight = 1f,
+            };
+
+            SwimPath path = NewPath(start);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path, target), "nonflat phase target fixture was rejected");
+            Quaternion acceptedYaw = Quaternion.AngleAxis(22f, Vector3.up);
+            PathPoint expected = target;
+            expected.position = start + acceptedYaw * (target.position - start);
+            expected.frame = acceptedYaw * target.frame;
+            expected.turn = acceptedYaw * target.turn;
+            Require(api.TrySteer(planner, path, Vector3.right, 1f), "feasible maximum steering was rejected");
+
+            PathPoint stored = api.Point(planner, "RecoveryTarget");
+            Require(Vector3.Distance(stored.position, expected.position) < 1e-4f,
+                $"steered recovery target stayed {Vector3.Distance(stored.position, target.position):F4} m from its original position instead of rotating 22° (expected miss {Vector3.Distance(stored.position, expected.position):F4} m)");
+            Require(FrameError(stored.frame, expected.frame) < 0.1f,
+                $"steered recovery frame missed the rotated phase frame by {FrameError(stored.frame, expected.frame):F3}°");
+            PathPoint end = path.Sample(api.Float(planner, "RecoveryEnd"));
+            Require(Vector3.Distance(end.position, expected.position) < 1e-4f,
+                $"steered recovery endpoint missed transformed target by {Vector3.Distance(end.position, expected.position):F4} m");
+            Require(FrameError(end.frame, expected.frame) < 0.1f,
+                $"steered endpoint frame missed by {FrameError(end.frame, expected.frame):F3}°");
+            float limit = 1f / (0.45f * BodyLength);
+            float sharpest = MaxGeometricCurvatureFine(path, 0f, path.FutureLength, 0.002f, out float at);
+            Require(sharpest <= limit * 1.02f,
+                $"steered custom recovery published {sharpest:F4}/m curvature at {at:F4} m, limit {limit:F4}/m");
+            float seam = api.Float(planner, "ReentryEnd");
+            PathPoint before = path.Sample(seam - 0.002f);
+            PathPoint after = path.Sample(seam + 0.002f);
+            Require(Vector3.Distance(before.position, after.position) < 0.005f,
+                $"steered custom recovery jumps {Vector3.Distance(before.position, after.position):F4} m at its connector");
+            return $"rotated nonflat phase target 22°; curvature {sharpest:F3}/m";
+        }
+
         static string ShallowReentry(Api api)
         {
             object settings = api.NewSettings();
@@ -599,6 +694,22 @@ namespace OtterLocomotion.EditorTools
             Require(sharpest <= limit * 1.02f,
                 $"shallow recovery fine curvature {sharpest:F4}/m at {sharpestAt:F4} m ({FineDetail(path, sharpestAt, Fine)}) exceeds {limit:F4}/m");
             return $"endpoint chord speed {lastSpeed:F4}; fine curvature {sharpest:F3}/m";
+        }
+
+        static string ReentryDepth(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "reentryAngleDeg", 1f);
+            SwimPath path = NewPath(new Vector3(0f, -0.2f, 0f));
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "one-degree depth fixture was rejected");
+            PathPoint entered = path.Sample(api.Float(planner, "AirborneEnd"));
+            PathPoint recoveredFrom = path.Sample(api.Float(planner, "ReentryEnd"));
+            float traversed = entered.position.y - recoveredFrom.position.y;
+            float configured = 0.35f * BodyLength;
+            Require(Mathf.Abs(traversed - configured) < 1e-4f,
+                $"1° reentry traversed only {traversed:F6} m vertically, configured depth is {configured:F6} m");
+            return $"1° reentry traversed configured {configured:F3} m depth";
         }
 
         static string Steering(Api api)
@@ -663,10 +774,71 @@ namespace OtterLocomotion.EditorTools
             return $"heading reversed {beforeHeading:F1}°->{afterHeading:F1}° with seam Δκ {Vector3.Distance(incoming, outgoing):F4}/m";
         }
 
+        static string SteeringEnvelope(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "steerRateDeg", 180f);
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "steering-envelope baseline was rejected");
+            Require(api.TrySteer(planner, path, Vector3.right, 1f), "initial maximum steering was rejected");
+
+            float activeAt = 0f, strongest = 0f, activeHeading = 0f;
+            PathPoint previous = path.Present;
+            for (int i = 0; i < path.Future.Count; i++)
+            {
+                PathPoint point = path.Future[i];
+                float heading = Vector3.SignedAngle(Vector3.forward, Horizontal(point.Ahead), Vector3.up);
+                float yaw = CurvatureVector(previous, point).y;
+                if (yaw > strongest && heading > 4f && heading < 20f)
+                {
+                    strongest = yaw;
+                    activeAt = point.s;
+                    activeHeading = heading;
+                }
+                previous = point;
+            }
+            Require(activeAt > 0f && strongest > 0.1f,
+                $"could not find active carried-yaw fixture (heading {activeHeading:F2}°, turn {strongest:F3}/m)");
+            path.Advance(activeAt);
+            Require(api.TrySteer(planner, path, Vector3.left, 0.01f), "small reversal from active yaw was rejected");
+
+            float worst = Mathf.Abs(Vector3.SignedAngle(Vector3.forward, Horizontal(path.Present.Ahead), Vector3.up));
+            foreach (PathPoint point in path.Future)
+                worst = Mathf.Max(worst,
+                    Mathf.Abs(Vector3.SignedAngle(Vector3.forward, Horizontal(point.Ahead), Vector3.up)));
+            Require(worst <= 22.01f,
+                $"look-ahead carried path heading to {worst:F3}°, outside the frozen ±22° envelope (started at {activeHeading:F3}°, {strongest:F3}/m)");
+            return $"carried yaw from {activeHeading:F2}° stayed inside ±22° (max {worst:F3}°)";
+        }
+
+        static string InfeasibleSteering(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "steerRateDeg", 360f);
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "late-steering baseline was rejected");
+            path.Advance(api.Float(planner, "RecoveryEnd") - 0.015f);
+            var future = new List<PathPoint>(path.Future);
+            PathPoint present = path.Present;
+            Vector3 heading = api.Vector(planner, "SteeringHeading");
+
+            bool accepted = api.TrySteer(planner, path, Vector3.right, 1f);
+            Require(!accepted, "22° steering with only 0.015 m remaining reported success");
+            Require(SameBits(path.Present, present) && SameBits(path.Future, future),
+                "failed late steering replaced the prior valid geometry");
+            Require(SameBits(api.Vector(planner, "SteeringHeading"), heading),
+                "failed late steering changed the accepted heading");
+            return "0.015 m late steering rejected with bit-exact future and heading retention";
+        }
+
         static string CombinedCurvature(Api api)
         {
             object settings = api.NewSettings();
-            api.SetFloat(settings, "minRadiusBL", 1.45f);
+            // 1.45 BL is itself infeasible under the required dense interpolated-geometry check
+            // (0.8896/m measured versus a 0.8621/m cap), before any yaw is introduced.
+            api.SetFloat(settings, "minRadiusBL", 1.4f);
             api.SetFloat(settings, "steerAngleDeg", 60f);
             api.SetFloat(settings, "steerRateDeg", 360f);
             api.SetFloat(settings, "steerLookAheadBL", 0f);
@@ -674,7 +846,7 @@ namespace OtterLocomotion.EditorTools
             object planner = api.NewPlanner(settings);
             Require(api.Begin(planner, path), "tight-radius feasible baseline was rejected");
             api.Steer(planner, path, Vector3.right, 1f);
-            float limit = 1f / (1.45f * BodyLength);
+            float limit = 1f / (1.4f * BodyLength);
             float sharpest = MaxGeometricCurvature(path, 0f, path.FutureLength);
             Require(sharpest <= limit * 1.02f,
                 $"combined pitch/yaw curvature {sharpest:F4}/m exceeds {limit:F4}/m");
@@ -718,9 +890,12 @@ namespace OtterLocomotion.EditorTools
             api.Steer(pa, a, new Vector3(0.8f, 0f, 1f), 1f / 60f);
             api.Steer(pb, b, new Vector3(0.8f, 0f, 1f), 1f / 60f);
 
-            Require(Same(a.Past, b.Past) && Same(a.Future, b.Future) && Same(a.Present, b.Present), "path samples differ for identical inputs");
+            Require(SameBits(a.Past, b.Past) && SameBits(a.Future, b.Future) && SameBits(a.Present, b.Present),
+                "path samples differ bitwise for identical inputs");
             foreach (string property in new[] { "ApexS", "ApexHeight", "LaunchEnd", "AirborneEnd", "ReentryEnd", "RecoveryEnd" })
                 Require(FloatBits(api.Float(pa, property)) == FloatBits(api.Float(pb, property)), $"{property} differs for identical inputs");
+            Require(SameBits(api.Vector(pa, "SteeringHeading"), api.Vector(pb, "SteeringHeading")),
+                "accepted steering headings differ bitwise");
             return $"{a.Past.Count + 1 + a.Future.Count} PathPoints and all boundaries are bit-identical";
         }
 
@@ -744,6 +919,13 @@ namespace OtterLocomotion.EditorTools
             PathPoint contactPresent = path.Present;
             var contactHistory = new List<PathPoint>(path.Past);
             float contactTravelled = path.Travelled;
+            Require(SameBits(contactPresent.position, actual.position) && SameBits(contactPresent.frame, actual.frame),
+                "caller-recorded actual contact did not become the factual Present");
+            bool recordedPreContact = false;
+            for (int i = 0; i < contactHistory.Count; i++)
+                recordedPreContact |= SameBits(contactHistory[i].position, beforeContact.position);
+            Require(recordedPreContact,
+                "caller-recorded contact did not retain the pre-contact Present anywhere in history");
             PathPoint safeEntry = new PathPoint
             {
                 position = actualPosition + Vector3.ProjectOnPlane(actualAhead, Vector3.up).normalized * 2.2f + Vector3.down * 0.45f,
@@ -753,8 +935,8 @@ namespace OtterLocomotion.EditorTools
 
             Require(api.TryRejoin(planner, path, safeEntry), "feasible collision connector was rejected");
 
-            Require(Same(path.Present, contactPresent), "planner snapped Present away from actual displaced chest");
-            Require(Same(contactHistory, path.Past), "planner rewrote contact or earlier travelled history");
+            Require(SameBits(path.Present, contactPresent), "planner snapped Present away from actual displaced chest");
+            Require(SameBits(contactHistory, path.Past), "planner rewrote caller-recorded contact history");
             Require(path.Travelled == contactTravelled, "planner changed Travelled while generating the collision connector");
             Require(path.Future.Count > 1, "planner generated no collision-rejoin future");
             PathPoint first = path.Future[0];
@@ -790,6 +972,48 @@ namespace OtterLocomotion.EditorTools
             Require(seamCurvature <= limit * 1.02f,
                 $"connector end seam curvature {seamCurvature:F4}/m at {seamAt:F4}/{connectorLength:F4} m exceeds {limit:F4}/m");
             return $"actual chest seam Δκ {curvatureJump:F4}/m; {connectorLength:F3} m connector curvature {sharpestConnector:F3}/m <= {limit:F3}/m";
+        }
+
+        static string CollisionEntryTurn(Api api)
+        {
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = Started(api, path);
+            path.Advance(0.6f);
+            PathPoint before = path.Present;
+            PathPoint actual = new PathPoint
+            {
+                position = before.position + new Vector3(0.08f, -0.02f, 0.02f),
+                frame = before.frame,
+                weight = before.weight,
+            };
+            path.MoveTo(actual);
+            Vector3 horizontal = Horizontal(actual.Ahead);
+            PathPoint safeEntry = new PathPoint
+            {
+                position = actual.position + horizontal * 2.2f + Vector3.down * 0.45f,
+                frame = FacingDown(horizontal, 30f, actual.frame),
+                turn = Vector3.right * 0.35f,
+                weight = 1f,
+            };
+            Require(api.TryRejoin(planner, path, safeEntry), "curved-entry collision route was rejected");
+            float connector = api.Float(planner, "CollisionConnectorEnd") - path.Travelled;
+            const float H = 0.002f;
+            PathPoint beforeEntry = path.Sample(connector - H);
+            PathPoint entry = path.Sample(connector);
+            PathPoint afterEntry = path.Sample(connector + H);
+            Vector3 incoming = CurvatureVector(beforeEntry, entry);
+            Vector3 outgoing = CurvatureVector(entry, afterEntry);
+            float limit = 1f / (0.45f * BodyLength);
+            Require(Vector3.Distance(incoming, outgoing) < 0.05f * limit,
+                $"collision recovery discarded 0.35/m entry turn: seam {V(incoming)} -> {V(outgoing)}, Δ {Vector3.Distance(incoming, outgoing):F4}/m");
+            PathPoint reentryEnd = path.Sample(api.Float(planner, "ReentryEnd") - path.Travelled);
+            float depth = entry.position.y - reentryEnd.position.y;
+            Require(Mathf.Abs(depth - 0.35f * BodyLength) < 1e-4f,
+                $"entry-turn carry changed configured reentry depth to {depth:F5} m instead of {0.35f * BodyLength:F5} m");
+            PathPoint recovery = path.Sample(api.Float(planner, "RecoveryEnd") - path.Travelled);
+            Require(Mathf.Abs(recovery.position.y) < 1e-4f,
+                $"entry-turn carry shifted recovery endpoint off the surface track by {recovery.position.y:F5} m");
+            return $"carried 0.35/m entry turn with seam Δκ {Vector3.Distance(incoming, outgoing):F4}/m, exact depth and recovery height";
         }
 
         static string InfeasibleCollision(Api api)
@@ -887,6 +1111,54 @@ namespace OtterLocomotion.EditorTools
                 Require(api.Stage(planner, crossed[i]) == before[i],
                     $"crossed stage at {crossed[i]:F3} m changed {before[i]} -> {api.Stage(planner, crossed[i])}");
             return $"preserved {string.Join(", ", before)} for three crossed distances";
+        }
+
+        static string RepeatedReroutes(Api api)
+        {
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = Started(api, path);
+            float originalApex = api.Float(planner, "ApexS");
+            path.Advance(0.22f);
+            PathPoint now = path.Present;
+            Vector3 horizontal = Horizontal(now.Ahead);
+            PathPoint earlyEntry = new PathPoint
+            {
+                position = now.position + horizontal * 1.35f + Vector3.down * 0.2f,
+                frame = FacingDown(horizontal, 28f, now.frame),
+                weight = 1f,
+            };
+            Require(api.TryShorten(planner, path, earlyEntry), "first early-entry reroute was rejected");
+            Require(api.Bool(planner, "ApexAbandoned"), "first reroute did not abandon the apex");
+            float historicalAt = api.Float(planner, "AirborneEnd") + 0.04f;
+            string historicalStage = api.Stage(planner, historicalAt);
+            Require(historicalStage == "Reentry",
+                $"first reroute fixture stage is {historicalStage}, expected Reentry");
+
+            float secondAt = originalApex + 0.1f;
+            Require(path.Travelled + path.FutureLength > secondAt,
+                $"first reroute ends at {path.Travelled + path.FutureLength:F3}, before second contact {secondAt:F3}");
+            path.Advance(secondAt - path.Travelled);
+            PathPoint beforeContact = path.Present;
+            PathPoint actual = new PathPoint
+            {
+                position = beforeContact.position + new Vector3(0.04f, -0.015f, 0.02f),
+                frame = beforeContact.frame,
+                weight = beforeContact.weight,
+            };
+            path.MoveTo(actual);
+            horizontal = Horizontal(actual.Ahead);
+            PathPoint safeEntry = new PathPoint
+            {
+                position = actual.position + horizontal * 2.2f + Vector3.down * 0.35f,
+                frame = FacingDown(horizontal, 28f, actual.frame),
+                weight = 1f,
+            };
+            Require(api.TryRejoin(planner, path, safeEntry), "second collision reroute was rejected");
+            Require(api.Stage(planner, historicalAt) == historicalStage,
+                $"second reroute changed crossed stage at {historicalAt:F3} m from {historicalStage} to {api.Stage(planner, historicalAt)}");
+            Require(api.Bool(planner, "ApexAbandoned"),
+                $"second reroute after original apex {originalApex:F3} m cleared ApexAbandoned");
+            return $"retained {historicalStage} at {historicalAt:F3} m and latched ApexAbandoned across two reroutes";
         }
 
         static string ShortenedEntry(Api api)
@@ -990,6 +1262,40 @@ namespace OtterLocomotion.EditorTools
             Require(worstKnot <= limit * 1.02f,
                 $"fine interpolation curvature around {worstName} at {worstAt:F4} m is {worstKnot:F4}/m ({FineDetail(path, worstAt, Fine)}), limit {limit:F4}/m");
             return $"Present seam {firstSeam:F3}/m; sharpest fine knot {worstKnot:F3}/m";
+        }
+
+        static string SubEpsilonApexAdvance(Api api)
+        {
+            const float SmallBody = 0.1f;
+            const float Before = 0.48e-7f;
+            const float Budget = 0.031f;
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = Started(api, path, SmallBody);
+            float apex = api.Float(planner, "ApexS");
+            PathPoint expectedApex = path.Sample(apex);
+            path.Advance(apex - Before);
+            float[] steps = api.SplitAdvance(planner, path, Budget);
+            float sum = 0f;
+            bool exact = false;
+            for (int i = 0; i < steps.Length; i++)
+            {
+                sum += steps[i];
+                path.Advance(steps[i]);
+                if (FloatBits(path.Travelled) != FloatBits(apex)) continue;
+                exact = true;
+                Require(SameBits(path.Present.position, expectedApex.position)
+                    && SameBits(path.Present.frame, expectedApex.frame)
+                    && SameBits(path.Present.turn, expectedApex.turn),
+                    $"sub-epsilon traversal reached ApexS but not the bit-exact apex PathPoint (position delta {Vector3.Distance(path.Present.position, expectedApex.position):E2} m, frame {FrameError(path.Present.frame, expectedApex.frame):E2}°)");
+                Require(Mathf.Abs(path.Present.position.y - api.Float(planner, "ApexHeight")) < 1e-5f,
+                    $"sub-epsilon knot reached Travelled bits but Present missed apex height by {path.Present.position.y - api.Float(planner, "ApexHeight"):E2} m");
+                Require(Mathf.Abs(path.Present.Ahead.y) < 1e-4f,
+                    $"sub-epsilon knot Present tangent y is {path.Present.Ahead.y:E2}");
+            }
+            Require(exact, $"split did not expose exact apex from {Before * 1e6:F3} µm before it");
+            Require(Mathf.Abs(sum - Budget) < 1e-8f,
+                $"sub-epsilon split lost {Budget - sum:E2} m of its budget");
+            return $"landed exactly from {Before * 1e6:F3} µm before apex and retained {Budget:F3} m budget";
         }
 
         static object Started(Api api, SwimPath path, float bodyLength = BodyLength)
@@ -1145,9 +1451,43 @@ namespace OtterLocomotion.EditorTools
             a.s == b.s && a.position == b.position && a.frame == b.frame && a.turn == b.turn
             && a.turnChange == b.turnChange && a.weight == b.weight && a.roll == b.roll;
 
+        static bool SameBits(IReadOnlyList<PathPoint> a, IReadOnlyList<PathPoint> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (!SameBits(a[i], b[i])) return false;
+            return true;
+        }
+
+        static bool SameBits(PathPoint a, PathPoint b) =>
+            FloatBits(a.s) == FloatBits(b.s)
+            && SameBits(a.position, b.position)
+            && SameBits(a.frame, b.frame)
+            && SameBits(a.turn, b.turn)
+            && SameBits(a.turnChange, b.turnChange)
+            && FloatBits(a.weight) == FloatBits(b.weight)
+            && FloatBits(a.roll) == FloatBits(b.roll);
+
+        static bool SameBits(Vector3 a, Vector3 b) =>
+            FloatBits(a.x) == FloatBits(b.x)
+            && FloatBits(a.y) == FloatBits(b.y)
+            && FloatBits(a.z) == FloatBits(b.z);
+
+        static bool SameBits(Quaternion a, Quaternion b) =>
+            FloatBits(a.x) == FloatBits(b.x)
+            && FloatBits(a.y) == FloatBits(b.y)
+            && FloatBits(a.z) == FloatBits(b.z)
+            && FloatBits(a.w) == FloatBits(b.w);
+
         static int FloatBits(float value) => BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
 
         static int StageRank(string stage) => Array.IndexOf(new[] { "Launch", "Airborne", "Reentry", "Recovery" }, stage);
+
+        static Vector3 Horizontal(Vector3 value)
+        {
+            Vector3 horizontal = Vector3.ProjectOnPlane(value, Vector3.up);
+            return horizontal.sqrMagnitude > 1e-8f ? horizontal.normalized : Vector3.forward;
+        }
 
         static void Require(bool condition, string message)
         {

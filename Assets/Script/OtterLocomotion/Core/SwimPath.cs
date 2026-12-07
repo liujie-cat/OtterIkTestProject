@@ -196,7 +196,9 @@ namespace OtterLocomotion
                 while (used < future.Count && future[used].s < at - 1e-5f) used++;
                 past.Add(used < future.Count && future[used].s <= at + 1e-5f ? future[used++] : Ahead(at));
             }
-            while (future.Count > 0 && future[0].s <= distance + Eps) future.RemoveAt(0);
+            // Do not discard a future knot merely because it lies within the bookkeeping epsilon. A planner may split
+            // the next movement precisely at that knot (for example, the exact apex of a jump).
+            while (future.Count > 0 && future[0].s <= distance) future.RemoveAt(0);
             onGrid = Mathf.Repeat(onGrid + distance, Spacing);
             if (onGrid > Spacing - Eps) onGrid = 0f;
 
