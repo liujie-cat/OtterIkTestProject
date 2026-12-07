@@ -11,7 +11,8 @@ namespace OtterLocomotion
     public sealed class DolphinJumpPlanner
     {
         const int ApexIntegrationSteps = 512;
-        const int ConnectorArcSteps = 2048;
+        const int ConnectorArcSteps = 512;
+        const float KnotMergeDistance = 1e-4f;
 
         readonly DolphinJumpSettings sourceSettings;
         readonly float bodyLength;
@@ -21,8 +22,12 @@ namespace OtterLocomotion
         Vector3 baseHeading;
         float beginTravelled;
         float apexPitch;
+        float recoveryLift;
+        float recoveryTargetHeight;
         float steeringAngle;
-        bool begun;
+        float alternateRouteAt;
+        DolphinJumpStage alternateRouteFloor;
+        bool begun, alternateRoute;
 
         public DolphinJumpPlanner(DolphinJumpSettings settings, float bodyLength, float dolphinPhase)
         {
@@ -46,11 +51,19 @@ namespace OtterLocomotion
         /// <summary>The dolphin-wave phase captured for the jump.</summary>
         public float DolphinPhase => dolphinPhase;
 
-        /// <summary>Begins a jump from the path's current position and frame. False means the requested apex is infeasible.</summary>
+        /// <summary>
+        /// Begins a jump from a level, unbending Present. False leaves the path unchanged when that seam or the
+        /// requested apex/recovery geometry is infeasible.
+        /// </summary>
         public bool Begin(SwimPath path)
         {
             if (path == null) throw new ArgumentNullException(nameof(path));
             if (bodyLength <= 1e-4f || float.IsNaN(bodyLength) || float.IsInfinity(bodyLength)) return false;
+            PathPoint start = path.Present;
+            if (Mathf.Abs(start.Ahead.y) > 1e-4f
+                || start.turn.sqrMagnitude > 1e-8f
+                || start.turnChange.sqrMagnitude > 1e-6f)
+                return false;
 
             settings = sourceSettings.Sanitized();
             float launch = settings.launchLengthBL * bodyLength;
@@ -62,18 +75,32 @@ namespace OtterLocomotion
             AirborneEnd = launch + airborne;
             float reentryLength = settings.reentryDepthBL * bodyLength / Mathf.Max(0.1f, Mathf.Sin(entryAngle));
             ReentryEnd = AirborneEnd + reentryLength;
-            RecoveryEnd = ReentryEnd + settings.recoveryLengthBL * bodyLength;
 
             if (!SolveApexPitch(out apexPitch)) return false;
-            if (!NormalCurvatureFits(apexPitch)) return false;
+            recoveryTargetHeight = start.position.y;
+            float heightAtRecovery = recoveryTargetHeight + settings.apexHeightBL * bodyLength
+                + AirborneDescent(entryAngle, AirborneEnd - ApexS)
+                - settings.reentryDepthBL * bodyLength;
+            float recoveryLength = settings.recoveryLengthBL * bodyLength;
+            bool recoverySolved = false;
+            for (int attempt = 0; attempt < 12 && !recoverySolved; attempt++)
+            {
+                RecoveryEnd = ReentryEnd + recoveryLength;
+                recoverySolved = TrySolveRecovery(
+                    -entryAngle, recoveryLength, recoveryTargetHeight - heightAtRecovery, out recoveryLift);
+                if (!recoverySolved) recoveryLength *= 1.25f;
+            }
+            if (!recoverySolved) return false;
+            if (!NormalCurvatureFits()) return false;
 
             beginTravelled = path.Travelled;
-            ApexHeight = path.Present.position.y + settings.apexHeightBL * bodyLength;
-            baseHeading = Horizontal(path.Present.Ahead, path.Present.frame * Vector3.up);
+            ApexHeight = start.position.y + settings.apexHeightBL * bodyLength;
+            baseHeading = Horizontal(start.Ahead, start.frame * Vector3.up);
             SteeringHeading = baseHeading;
             steeringAngle = 0f;
             CollisionConnectorEnd = 0f;
             ApexAbandoned = false;
+            alternateRoute = false;
             begun = true;
             BuildNormalFuture(path);
             return path.Future.Count > 0;
@@ -83,42 +110,71 @@ namespace OtterLocomotion
         public void Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
         {
             RequireBegun(path);
+            if (alternateRoute) return;
             Vector3 requested = Horizontal(requestedHeading, SteeringHeading);
             float requestedAngle = Mathf.Clamp(
                 Vector3.SignedAngle(baseHeading, requested, Vector3.up),
                 -settings.steerAngleDeg,
                 settings.steerAngleDeg);
             float by = settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime);
-            steeringAngle = Mathf.MoveTowardsAngle(steeringAngle, requestedAngle, by);
-            steeringAngle = Mathf.Clamp(steeringAngle, -settings.steerAngleDeg, settings.steerAngleDeg);
+            float accepted = Mathf.MoveTowardsAngle(steeringAngle, requestedAngle, by);
+            accepted = Mathf.Clamp(accepted, -settings.steerAngleDeg, settings.steerAngleDeg);
+            if (Mathf.Abs(Mathf.DeltaAngle(steeringAngle, accepted)) < 1e-6f) return;
+            steeringAngle = accepted;
             SteeringHeading = Quaternion.AngleAxis(steeringAngle, Vector3.up) * baseHeading;
             if (!ApexAbandoned) BuildNormalFuture(path);
         }
 
         /// <summary>
-        /// Replaces stale collision future from the caller-recorded actual Present with a curvature-limited connector
-        /// to a supplied safe entry, followed by reentry and recovery.
+        /// Limits one requested path advance to the next exact apex or stage knot. The caller advances the returned
+        /// distance and may call again in the same fixed step with any remainder.
         /// </summary>
-        public void RejoinAfterCollision(SwimPath path, PathPoint safeEntry)
+        public float ClampAdvance(SwimPath path, float requestedDistance)
         {
             RequireBegun(path);
-            BuildSafeEntryFuture(path, safeEntry, true);
+            if (requestedDistance <= 0f) return 0f;
+            float at = path.Travelled - beginTravelled;
+            float stop = at + requestedDistance;
+            float[] knots = ApexAbandoned
+                ? new[] { LaunchEnd, AirborneEnd, ReentryEnd, RecoveryEnd }
+                : new[] { LaunchEnd, ApexS, AirborneEnd, ReentryEnd, RecoveryEnd };
+            for (int i = 0; i < knots.Length; i++)
+                if (knots[i] > at + 1e-6f && knots[i] < stop - 1e-6f)
+                    stop = knots[i];
+            return stop - at;
         }
 
-        /// <summary>Abandons an unvisited apex and replaces the remaining future with an earlier safe entry.</summary>
-        public void ShortenForSafeEntry(SwimPath path, PathPoint safeEntry)
+        /// <summary>
+        /// Replaces stale collision future from the caller-recorded actual Present with a curvature-limited connector
+        /// to a supplied safe entry, followed by reentry and recovery. False leaves path and planner state unchanged.
+        /// </summary>
+        public bool TryRejoinAfterCollision(SwimPath path, PathPoint safeEntry)
         {
             RequireBegun(path);
-            BuildSafeEntryFuture(path, safeEntry, false);
+            return TryBuildSafeEntryFuture(path, safeEntry, true);
+        }
+
+        /// <summary>
+        /// Tries to abandon an unvisited apex and replace the remaining future with an earlier safe entry. False
+        /// leaves path and planner state unchanged.
+        /// </summary>
+        public bool TryShortenForSafeEntry(SwimPath path, PathPoint safeEntry)
+        {
+            RequireBegun(path);
+            return TryBuildSafeEntryFuture(path, safeEntry, false);
         }
 
         /// <summary>The path-owned stage at a cumulative distance from Begin.</summary>
         public DolphinJumpStage StageAt(float travelled)
         {
-            if (travelled < LaunchEnd) return DolphinJumpStage.Launch;
-            if (travelled < AirborneEnd) return DolphinJumpStage.Airborne;
-            if (travelled < ReentryEnd) return DolphinJumpStage.Reentry;
-            return DolphinJumpStage.Recovery;
+            DolphinJumpStage stage;
+            if (travelled < LaunchEnd) stage = DolphinJumpStage.Launch;
+            else if (travelled < AirborneEnd) stage = DolphinJumpStage.Airborne;
+            else if (travelled < ReentryEnd) stage = DolphinJumpStage.Reentry;
+            else stage = DolphinJumpStage.Recovery;
+            if (alternateRoute && travelled >= alternateRouteAt && stage < alternateRouteFloor)
+                return alternateRouteFloor;
+            return stage;
         }
 
         void BuildNormalFuture(SwimPath path)
@@ -137,6 +193,11 @@ namespace OtterLocomotion
             float yawLength = Mathf.Max(
                 0.5f * bodyLength,
                 3.75f * Mathf.Abs(yawChange) * settings.minRadiusBL * bodyLength);
+            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
+            for (int attempt = 0;
+                attempt < 16 && !CombinedCurvatureFits(at, left, yawFrom, yawChange, lookAhead, yawLength, curvatureLimit);
+                attempt++)
+                yawLength *= 1.5f;
             var targets = Targets(path, left,
                 LaunchEnd - at, ApexS - at, AirborneEnd - at, ReentryEnd - at, RecoveryEnd - at);
             var points = new List<PathPoint>(targets.Count);
@@ -155,6 +216,7 @@ namespace OtterLocomotion
                     out Vector3 tangent, out Vector3 bend);
                 Quaternion frame = PathPoint.Facing(tangent, false, previousFrame);
                 if (Mathf.Abs(absolute - ApexS) < 1e-5f) position.y = ApexHeight;
+                if (Mathf.Abs(absolute - RecoveryEnd) < 1e-5f) position.y = recoveryTargetHeight;
                 points.Add(new PathPoint
                 {
                     s = s,
@@ -171,20 +233,32 @@ namespace OtterLocomotion
             path.ReplaceFuture(points);
         }
 
-        void BuildSafeEntryFuture(SwimPath path, PathPoint safeEntry, bool collision)
+        bool TryBuildSafeEntryFuture(SwimPath path, PathPoint safeEntry, bool collision)
         {
             float at = path.Travelled - beginTravelled;
+            DolphinJumpStage stageFloor = StageAt(at);
             float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
             float minimum = collision ? settings.rejoinLengthBL * bodyLength : 0f;
             PathPoint connectorStart = path.Present;
             if (collision && path.Past.Count > 0)
                 connectorStart.turn = SeamTurn(path.Past[path.Past.Count - 1], connectorStart);
-            ConnectorCurve connector = ConnectorCurve.Create(connectorStart, safeEntry, curvatureLimit, minimum);
+            if (!ConnectorCurve.TryCreate(connectorStart, safeEntry, curvatureLimit, minimum, out ConnectorCurve connector))
+                return false;
             float connectorLength = connector.Length;
             float entryPitch = Mathf.Asin(Mathf.Clamp(safeEntry.Ahead.y, -1f, 1f));
             float reentryLength = settings.reentryDepthBL * bodyLength
                 / Mathf.Max(0.1f, Mathf.Abs(Mathf.Sin(entryPitch)));
             float recoveryLength = settings.recoveryLengthBL * bodyLength;
+            float heightAtRecovery = safeEntry.position.y + Mathf.Sin(entryPitch) * reentryLength;
+            float safeRecoveryLift = 0f;
+            bool recoverySolved = false;
+            for (int attempt = 0; attempt < 12 && !recoverySolved; attempt++)
+            {
+                recoverySolved = TrySolveRecovery(
+                    entryPitch, recoveryLength, recoveryTargetHeight - heightAtRecovery, out safeRecoveryLift);
+                if (!recoverySolved) recoveryLength *= 1.25f;
+            }
+            if (!recoverySolved) return false;
             float total = connectorLength + reentryLength + recoveryLength;
 
             AirborneEnd = at + connectorLength;
@@ -194,6 +268,9 @@ namespace OtterLocomotion
             RecoveryEnd = ReentryEnd + recoveryLength;
             CollisionConnectorEnd = collision ? AirborneEnd : 0f;
             ApexAbandoned = at < ApexS;
+            alternateRouteAt = at;
+            alternateRouteFloor = stageFloor;
+            alternateRoute = true;
 
             var targets = Targets(path, total, connectorLength, connectorLength + reentryLength, total);
             var points = new List<PathPoint>(targets.Count);
@@ -226,11 +303,14 @@ namespace OtterLocomotion
                 {
                     float from = Mathf.Max(previous, connectorLength) - connectorLength;
                     float to = s - connectorLength;
-                    position += IntegrateRecovery(from, to, entryHeading, entryPitch, reentryLength, recoveryLength);
-                    RecoveryWay(to, entryHeading, entryPitch, reentryLength, recoveryLength, out tangent, out bend);
+                    position += IntegrateRecovery(
+                        from, to, entryHeading, entryPitch, safeRecoveryLift, reentryLength, recoveryLength);
+                    RecoveryWay(
+                        to, entryHeading, entryPitch, safeRecoveryLift, reentryLength, recoveryLength, out tangent, out bend);
                     frame = PathPoint.Facing(tangent, false, previousFrame);
                     weight = safeEntry.weight;
                 }
+                if (Mathf.Abs(s - total) < 1e-5f) position.y = recoveryTargetHeight;
                 points.Add(new PathPoint
                 {
                     s = s,
@@ -245,6 +325,7 @@ namespace OtterLocomotion
                 previousFrame = frame;
             }
             path.ReplaceFuture(points);
+            return true;
         }
 
         Vector3 IntegrateNormal(float absoluteFrom, float absoluteTo, float futureFrom, float futureTo,
@@ -284,24 +365,29 @@ namespace OtterLocomotion
             return (Vector3.Cross(tb, bb) - Vector3.Cross(ta, ba)) / (2f * h);
         }
 
-        Vector3 IntegrateRecovery(float from, float to, Vector3 heading, float entryPitch, float reentryLength, float recoveryLength)
+        Vector3 IntegrateRecovery(float from, float to, Vector3 heading, float entryPitch, float lift,
+            float reentryLength, float recoveryLength)
         {
             float middle = 0.5f * (from + to);
-            RecoveryWay(from, heading, entryPitch, reentryLength, recoveryLength, out Vector3 a, out _);
-            RecoveryWay(middle, heading, entryPitch, reentryLength, recoveryLength, out Vector3 m, out _);
-            RecoveryWay(to, heading, entryPitch, reentryLength, recoveryLength, out Vector3 b, out _);
+            RecoveryWay(from, heading, entryPitch, lift, reentryLength, recoveryLength, out Vector3 a, out _);
+            RecoveryWay(middle, heading, entryPitch, lift, reentryLength, recoveryLength, out Vector3 m, out _);
+            RecoveryWay(to, heading, entryPitch, lift, reentryLength, recoveryLength, out Vector3 b, out _);
             return (to - from) / 6f * (a + 4f * m + b);
         }
 
-        static void RecoveryWay(float s, Vector3 heading, float entryPitch, float reentryLength, float recoveryLength,
-            out Vector3 tangent, out Vector3 bend)
+        static void RecoveryWay(float s, Vector3 heading, float entryPitch, float lift,
+            float reentryLength, float recoveryLength, out Vector3 tangent, out Vector3 bend)
         {
             float pitch = entryPitch, rate = 0f;
             if (s > reentryLength)
             {
                 float u = Mathf.Clamp01((s - reentryLength) / recoveryLength);
-                pitch = entryPitch * (1f - Screw.Ease(u));
-                if (u < 1f) rate = -entryPitch / recoveryLength * EaseSlope(u);
+                float one = 1f - u;
+                float bump = 16f * u * u * one * one;
+                pitch = entryPitch * (1f - Screw.Ease(u)) + lift * bump;
+                if (u < 1f)
+                    rate = (-entryPitch * EaseSlope(u) + lift * 32f * u * one * (1f - 2f * u))
+                        / recoveryLength;
             }
             float sin = Mathf.Sin(pitch), cos = Mathf.Cos(pitch);
             tangent = cos * heading + sin * Vector3.up;
@@ -335,8 +421,11 @@ namespace OtterLocomotion
             }
             float recovery = RecoveryEnd - ReentryEnd;
             float v = Mathf.Clamp01((s - ReentryEnd) / recovery);
-            pitch = -entry * (1f - Screw.Ease(v));
-            rate = v < 1f ? entry / recovery * EaseSlope(v) : 0f;
+            float recoveryOne = 1f - v;
+            pitch = -entry * (1f - Screw.Ease(v)) + recoveryLift * (16f * v * v * recoveryOne * recoveryOne);
+            rate = v < 1f
+                ? (entry * EaseSlope(v) + recoveryLift * 32f * v * recoveryOne * (1f - 2f * v)) / recovery
+                : 0f;
         }
 
         bool SolveApexPitch(out float result)
@@ -362,16 +451,91 @@ namespace OtterLocomotion
             return true;
         }
 
-        bool NormalCurvatureFits(float pitch)
+        bool NormalCurvatureFits()
         {
-            float limitBL = 1f / settings.minRadiusBL;
-            float apexBL = ApexS / bodyLength;
-            float airborneAfterApexBL = (AirborneEnd - ApexS) / bodyLength;
-            float recoveryBL = (RecoveryEnd - ReentryEnd) / bodyLength;
-            float entry = settings.reentryAngleDeg * Mathf.Deg2Rad;
-            return 3.0793f * pitch / apexBL <= limitBL + 1e-4f
-                && 1.875f * entry / airborneAfterApexBL <= limitBL + 1e-4f
-                && 1.875f * entry / recoveryBL <= limitBL + 1e-4f;
+            float limit = 1f / (settings.minRadiusBL * bodyLength);
+            for (int i = 0; i <= 2048; i++)
+            {
+                PitchAt(RecoveryEnd * i / 2048f, out _, out float rate);
+                if (Mathf.Abs(rate) > limit * 0.98f) return false;
+            }
+            return true;
+        }
+
+        bool CombinedCurvatureFits(float at, float left, float yawFrom, float yawChange,
+            float lookAhead, float yawLength, float curvatureLimit)
+        {
+            for (int i = 0; i <= 1024; i++)
+            {
+                float future = left * i / 1024f;
+                NormalWay(at + future, future, yawFrom, yawChange, lookAhead, yawLength, out _, out Vector3 bend);
+                if (bend.magnitude > curvatureLimit * 0.99f) return false;
+            }
+            return true;
+        }
+
+        bool TrySolveRecovery(float entryPitch, float length, float targetRise, out float lift)
+        {
+            const float PitchLimit = 85f * Mathf.Deg2Rad;
+            float low = float.NegativeInfinity, high = float.PositiveInfinity;
+            for (int i = 1; i < ApexIntegrationSteps; i++)
+            {
+                float u = i / (float)ApexIntegrationSteps, one = 1f - u;
+                float bump = 16f * u * u * one * one;
+                if (bump < 1e-7f) continue;
+                float baseline = entryPitch * (1f - Screw.Ease(u));
+                low = Mathf.Max(low, (-PitchLimit - baseline) / bump);
+                high = Mathf.Min(high, (PitchLimit - baseline) / bump);
+            }
+            float lowRise = RecoveryRise(entryPitch, low, length);
+            float highRise = RecoveryRise(entryPitch, high, length);
+            if (targetRise < lowRise - 1e-5f || targetRise > highRise + 1e-5f)
+            {
+                lift = 0f;
+                return false;
+            }
+            for (int i = 0; i < 40; i++)
+            {
+                float middle = 0.5f * (low + high);
+                if (RecoveryRise(entryPitch, middle, length) < targetRise) low = middle;
+                else high = middle;
+            }
+            lift = 0.5f * (low + high);
+            float curvatureLimit = 1f / (settings.minRadiusBL * bodyLength);
+            for (int i = 0; i <= 1024; i++)
+            {
+                float u = i / 1024f, one = 1f - u;
+                float rate = (-entryPitch * EaseSlope(u)
+                    + lift * 32f * u * one * (1f - 2f * u)) / length;
+                if (Mathf.Abs(rate) > curvatureLimit * 0.98f) return false;
+            }
+            return true;
+        }
+
+        static float AirborneDescent(float entryAngle, float length)
+        {
+            float sum = 0f;
+            float h = 1f / ApexIntegrationSteps;
+            for (int i = 0; i <= ApexIntegrationSteps; i++)
+            {
+                float value = Mathf.Sin(-entryAngle * Screw.Ease(i * h));
+                sum += (i == 0 || i == ApexIntegrationSteps) ? value : (i & 1) == 0 ? 2f * value : 4f * value;
+            }
+            return length * h / 3f * sum;
+        }
+
+        static float RecoveryRise(float entryPitch, float lift, float length)
+        {
+            float sum = 0f;
+            float h = 1f / ApexIntegrationSteps;
+            for (int i = 0; i <= ApexIntegrationSteps; i++)
+            {
+                float u = i * h, one = 1f - u;
+                float pitch = entryPitch * (1f - Screw.Ease(u)) + lift * (16f * u * u * one * one);
+                float value = Mathf.Sin(pitch);
+                sum += (i == 0 || i == ApexIntegrationSteps) ? value : (i & 1) == 0 ? 2f * value : 4f * value;
+            }
+            return length * h / 3f * sum;
         }
 
         static float ApexRiseBL(float amplitude, float apexBL)
@@ -393,15 +557,39 @@ namespace OtterLocomotion
         static List<float> Targets(SwimPath path, float length, params float[] specials)
         {
             var targets = new List<float>(Mathf.CeilToInt(length / SwimPath.Spacing) + specials.Length + 1);
-            for (float s = path.NextSampleDistance; s < length - 1e-6f; s += SwimPath.Spacing)
-                targets.Add(s);
+            var knots = new List<float>(specials.Length + 1);
             for (int i = 0; i < specials.Length; i++)
-                if (specials[i] > 1e-6f && specials[i] <= length + 1e-5f) targets.Add(Mathf.Min(length, specials[i]));
-            targets.Add(length);
+                AddKnot(knots, specials[i], length);
+            AddKnot(knots, length, length);
+            for (float s = path.NextSampleDistance; s < length - 1e-6f; s += SwimPath.Spacing)
+            {
+                bool nearKnot = false;
+                for (int i = 0; i < knots.Count; i++)
+                    if (Mathf.Abs(s - knots[i]) < KnotMergeDistance)
+                    {
+                        nearKnot = true;
+                        break;
+                    }
+                if (!nearKnot) targets.Add(s);
+            }
+            targets.AddRange(knots);
             targets.Sort();
             for (int i = targets.Count - 1; i > 0; i--)
-                if (Mathf.Abs(targets[i] - targets[i - 1]) < 1e-6f) targets.RemoveAt(i);
+                if (Mathf.Abs(targets[i] - targets[i - 1]) < KnotMergeDistance) targets.RemoveAt(i - 1);
             return targets;
+        }
+
+        static void AddKnot(List<float> knots, float value, float length)
+        {
+            if (value <= 1e-6f || value > length + 1e-5f) return;
+            value = Mathf.Min(length, value);
+            for (int i = 0; i < knots.Count; i++)
+            {
+                if (Mathf.Abs(knots[i] - value) >= KnotMergeDistance) continue;
+                knots[i] = value;
+                return;
+            }
+            knots.Add(value);
         }
 
         static Vector3 Horizontal(Vector3 value, Vector3 fallback)
@@ -447,29 +635,33 @@ namespace OtterLocomotion
 
             public float Length => arc[arc.Length - 1];
 
-            public static ConnectorCurve Create(PathPoint from, PathPoint to, float curvatureLimit, float minimumLength)
+            public static bool TryCreate(PathPoint from, PathPoint to, float curvatureLimit, float minimumLength,
+                out ConnectorCurve result)
             {
                 float chord = Vector3.Distance(from.position, to.position);
-                if (chord < 1e-4f) throw new ArgumentException("Safe entry must be ahead of Present.", nameof(to));
+                if (chord < 1e-4f)
+                {
+                    result = null;
+                    return false;
+                }
                 ConnectorCurve best = null;
                 float bestCurvature = float.PositiveInfinity;
-                for (int i = 0; i < 18; i++)
+                for (int i = 0; i < 12; i++)
                 {
-                    float handle = chord * (0.16f + 0.035f * i);
+                    float handle = chord * (0.16f + 0.05f * i);
                     ConnectorCurve candidate = new ConnectorCurve(Controls(from, to, handle));
                     float curvature = candidate.MaxCurvature();
                     if (candidate.Monotonic(to.position - from.position)
                         && candidate.Length + 1e-5f >= minimumLength
+                        && curvature <= curvatureLimit * 0.98f
                         && curvature < bestCurvature)
                     {
                         best = candidate;
                         bestCurvature = curvature;
                     }
-                    if (best != null && bestCurvature <= curvatureLimit * 0.98f) break;
                 }
-                if (best == null)
-                    best = new ConnectorCurve(Controls(from, to, chord * 0.2f));
-                return best;
+                result = best;
+                return result != null;
             }
 
             public void AtDistance(float distance, out Vector3 position, out Vector3 tangent, out Vector3 bend)
@@ -524,9 +716,9 @@ namespace OtterLocomotion
             float MaxCurvature()
             {
                 float result = 0f;
-                for (int i = 0; i <= 256; i++)
+                for (int i = 0; i <= 128; i++)
                 {
-                    float t = i / 256f;
+                    float t = i / 128f;
                     Vector3 first = First(t);
                     float speed = first.magnitude;
                     if (speed < 1e-6f) return float.PositiveInfinity;
