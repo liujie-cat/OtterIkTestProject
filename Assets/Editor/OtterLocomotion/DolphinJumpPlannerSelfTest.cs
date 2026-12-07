@@ -19,7 +19,7 @@ namespace OtterLocomotion.EditorTools
     ///   void RejoinAfterCollision(SwimPath path, PathPoint safeEntry)
     ///   void ShortenForSafeEntry(SwimPath path, PathPoint safeEntry)
     ///   DolphinJumpStage StageAt(float travelled)
-    ///   float ApexS/ApexHeight/LaunchEnd/AirborneEnd/ReentryEnd/RecoveryEnd
+    ///   float ApexS/ApexHeight/LaunchEnd/AirborneEnd/ReentryEnd/RecoveryEnd/CollisionConnectorEnd
     ///   Vector3 SteeringHeading
     ///   bool ApexAbandoned
     ///
@@ -62,6 +62,7 @@ namespace OtterLocomotion.EditorTools
                 RequireProperty<float>("AirborneEnd");
                 RequireProperty<float>("ReentryEnd");
                 RequireProperty<float>("RecoveryEnd");
+                RequireProperty<float>("CollisionConnectorEnd");
                 RequireProperty<Vector3>("SteeringHeading");
                 RequireProperty<bool>("ApexAbandoned");
 
@@ -101,8 +102,8 @@ namespace OtterLocomotion.EditorTools
                 return settings;
             }
 
-            public object NewPlanner(object settings, float phase = 0.37f) =>
-                constructor.Invoke(new[] { settings, (object)BodyLength, phase });
+            public object NewPlanner(object settings, float bodyLength = BodyLength, float phase = 0.37f) =>
+                constructor.Invoke(new[] { settings, (object)bodyLength, phase });
 
             public bool Begin(object planner, SwimPath path) => (bool)Invoke(begin, planner, path);
             public void Steer(object planner, SwimPath path, Vector3 heading, float dt) => Invoke(steer, planner, path, heading, dt);
@@ -175,13 +176,14 @@ namespace OtterLocomotion.EditorTools
         public static void Run()
         {
             var lines = new List<string>();
-            int failed = 0;
+            int passed = 0, failed = 0, blocked = 0;
 
             void Check(string name, Func<string> test)
             {
                 try
                 {
                     string detail = test();
+                    passed++;
                     lines.Add($"PASS  {name}: {detail}");
                 }
                 catch (Exception e)
@@ -189,6 +191,12 @@ namespace OtterLocomotion.EditorTools
                     failed++;
                     lines.Add($"FAIL  {name}: {e.GetType().Name}: {e.Message}");
                 }
+            }
+
+            void Block(string name)
+            {
+                blocked++;
+                lines.Add($"BLOCKED  {name}: production planner API unavailable");
             }
 
             Api api = null;
@@ -200,7 +208,7 @@ namespace OtterLocomotion.EditorTools
 
             if (api != null)
             {
-                Check("exact apex is measured in body lengths", () => ExactApex(api));
+                Check("exact apex and normalized geometry scale in body lengths", () => ExactApex(api));
                 Check("one apex and strict stage order", () => ApexAndStages(api));
                 Check("stage endpoints and tangents are continuous", () => Continuity(api));
                 Check("steering clamps and preserves travelled samples", () => Steering(api));
@@ -210,38 +218,86 @@ namespace OtterLocomotion.EditorTools
             }
             else
             {
-                lines.Add("BLOCKED  exact apex is measured in body lengths");
-                lines.Add("BLOCKED  one apex and strict stage order");
-                lines.Add("BLOCKED  stage endpoints and tangents are continuous");
-                lines.Add("BLOCKED  steering clamps and preserves travelled samples");
-                lines.Add("BLOCKED  same inputs produce identical samples");
-                lines.Add("BLOCKED  collision rejoins from actual chest with bounded future curvature");
-                lines.Add("BLOCKED  unsafe future shortens to a safe entry");
+                Block("exact apex and normalized geometry scale in body lengths");
+                Block("one apex and strict stage order");
+                Block("stage endpoints and tangents are continuous");
+                Block("steering clamps and preserves travelled samples");
+                Block("same inputs produce identical samples");
+                Block("collision rejoins from actual chest with bounded future curvature");
+                Block("unsafe future shortens to a safe entry");
             }
 
-            lines.Insert(0, $"# dolphin jump planner self-test {DateTime.Now:yyyy-MM-dd HH:mm:ss}: {lines.Count - failed}/{lines.Count} non-failing, {failed} failed");
+            lines.Insert(0, $"# dolphin jump planner self-test {DateTime.Now:yyyy-MM-dd HH:mm:ss}: {passed} passed, {failed} failed, {blocked} blocked");
             Directory.CreateDirectory("Logs");
             File.WriteAllLines(LogPath, lines);
-            Debug.Log($"[DolphinJumpPlannerSelfTest] {(failed == 0 ? "GREEN" : "RED")} — {failed} failed, see {LogPath}");
-            if (Application.isBatchMode) EditorApplication.Exit(failed == 0 ? 0 : 1);
+            Debug.Log($"[DolphinJumpPlannerSelfTest] {(failed == 0 && blocked == 0 ? "GREEN" : "RED")} — {passed} passed, {failed} failed, {blocked} blocked, see {LogPath}");
+            if (Application.isBatchMode) EditorApplication.Exit(failed == 0 && blocked == 0 ? 0 : 1);
         }
 
         static string ExactApex(Api api)
         {
-            SwimPath path = NewPath(new Vector3(0.25f, -0.4f, -0.3f));
-            object planner = Started(api, path);
-            float expected = path.Present.position.y + 1.25f * BodyLength;
-            float declared = api.Float(planner, "ApexHeight");
-            float apexS = api.Float(planner, "ApexS");
-            PathPoint apex = path.Sample(apexS);
-            float highest = path.Present.position.y;
-            foreach (PathPoint point in path.Future) highest = Mathf.Max(highest, point.position.y);
+            float[] bodyLengths = { 0.42f, BodyLength, 1.35f };
+            float[] referenceBoundaries = null;
+            Vector3[] referencePositions = null;
+            Vector3[] referenceTangents = null;
+            const int Probes = 24;
 
-            Require(Mathf.Abs(declared - expected) < 1e-4f, $"declared apex {declared:F6} m, expected {expected:F6} m");
-            Require(Mathf.Abs(apex.position.y - expected) < 1e-4f, $"sampled apex {apex.position.y:F6} m, expected {expected:F6} m");
-            Require(Mathf.Abs(apex.Ahead.y) < 1e-4f, $"apex tangent y is {apex.Ahead.y:E2}");
-            Require(Mathf.Abs(highest - expected) < 1e-4f, $"highest sample {highest:F6} m, expected {expected:F6} m");
-            return $"apex {highest:F6} m from start {path.Present.position.y:F3} m at {apexS:F3} m";
+            foreach (float bodyLength in bodyLengths)
+            {
+                Vector3 start = new Vector3(0.25f, -0.4f, -0.3f);
+                SwimPath path = NewPath(start);
+                object planner = Started(api, path, bodyLength);
+                float expected = start.y + 1.25f * bodyLength;
+                float declared = api.Float(planner, "ApexHeight");
+                float apexS = api.Float(planner, "ApexS");
+                PathPoint apex = path.Sample(apexS);
+                float highest = start.y;
+                foreach (PathPoint point in path.Future) highest = Mathf.Max(highest, point.position.y);
+
+                Require(Mathf.Abs(declared - expected) < 1e-4f, $"{bodyLength:F2} m body declared apex {declared:F6} m, expected {expected:F6} m");
+                Require(Mathf.Abs(apex.position.y - expected) < 1e-4f, $"{bodyLength:F2} m body sampled apex {apex.position.y:F6} m, expected {expected:F6} m");
+                Require(Mathf.Abs(apex.Ahead.y) < 1e-4f, $"{bodyLength:F2} m body apex tangent y is {apex.Ahead.y:E2}");
+                Require(Mathf.Abs(highest - expected) < 1e-4f, $"{bodyLength:F2} m body highest sample {highest:F6} m, expected {expected:F6} m");
+
+                float[] normalizedBoundaries =
+                {
+                    api.Float(planner, "ApexS") / bodyLength,
+                    api.Float(planner, "LaunchEnd") / bodyLength,
+                    api.Float(planner, "AirborneEnd") / bodyLength,
+                    api.Float(planner, "ReentryEnd") / bodyLength,
+                    api.Float(planner, "RecoveryEnd") / bodyLength,
+                };
+                var normalizedPositions = new Vector3[Probes + 1];
+                var tangents = new Vector3[Probes + 1];
+                float recoveryBL = normalizedBoundaries[4];
+                for (int i = 0; i <= Probes; i++)
+                {
+                    PathPoint point = path.Sample(recoveryBL * i / Probes * bodyLength);
+                    normalizedPositions[i] = (point.position - start) / bodyLength;
+                    tangents[i] = point.Ahead;
+                }
+
+                if (referenceBoundaries == null)
+                {
+                    referenceBoundaries = normalizedBoundaries;
+                    referencePositions = normalizedPositions;
+                    referenceTangents = tangents;
+                    continue;
+                }
+
+                for (int i = 0; i < referenceBoundaries.Length; i++)
+                    Require(Mathf.Abs(normalizedBoundaries[i] - referenceBoundaries[i]) < 1e-4f,
+                        $"{bodyLength:F2} m body boundary {i} is {normalizedBoundaries[i]:F6} BL, expected {referenceBoundaries[i]:F6} BL");
+                for (int i = 0; i <= Probes; i++)
+                {
+                    Require(Vector3.Distance(normalizedPositions[i], referencePositions[i]) < 2e-3f,
+                        $"{bodyLength:F2} m body normalized position {i} differs by {Vector3.Distance(normalizedPositions[i], referencePositions[i]):E2} BL");
+                    Require(Vector3.Angle(tangents[i], referenceTangents[i]) < 0.2f,
+                        $"{bodyLength:F2} m body tangent {i} differs by {Vector3.Angle(tangents[i], referenceTangents[i]):F3}°");
+                }
+            }
+
+            return $"exact 1.25 BL apex and matching normalized geometry for {string.Join(", ", bodyLengths)} m bodies";
         }
 
         static string ApexAndStages(Api api)
@@ -353,6 +409,7 @@ namespace OtterLocomotion.EditorTools
             path.MoveTo(actual); // The coordinator records factual contact motion before asking the pure planner to rejoin.
             PathPoint contactPresent = path.Present;
             var contactHistory = new List<PathPoint>(path.Past);
+            float contactTravelled = path.Travelled;
             PathPoint safeEntry = new PathPoint
             {
                 position = actualPosition + Vector3.ProjectOnPlane(actualAhead, Vector3.up).normalized * 2.2f + Vector3.down * 0.45f,
@@ -364,15 +421,29 @@ namespace OtterLocomotion.EditorTools
 
             Require(Same(path.Present, contactPresent), "planner snapped Present away from actual displaced chest");
             Require(Same(contactHistory, path.Past), "planner rewrote contact or earlier travelled history");
+            Require(path.Travelled == contactTravelled, "planner changed Travelled while generating the collision connector");
             Require(path.Future.Count > 1, "planner generated no collision-rejoin future");
             PathPoint first = path.Future[0];
             Require(Vector3.Distance(contactPresent.position, first.position) < 1.5f * first.s, "rejoin future does not start at actual chest");
-            Require(Vector3.Angle(contactPresent.Ahead, first.Ahead) < 2f, "rejoin tangent snaps at actual chest");
             float limit = 1f / (0.45f * BodyLength);
-            float sharpest = MaxCurvature(path.Future);
-            Require(sharpest <= limit * 1.02f, $"generated future curvature {sharpest:F4}/m exceeds {limit:F4}/m");
-            Require(path.FutureLength >= 1.8f * BodyLength, $"rejoin future is only {path.FutureLength:F3} m");
-            return $"starts at displaced chest {V(contactPresent.position)}, future curvature {sharpest:F3}/m <= {limit:F3}/m";
+            float tangentJump = Vector3.Angle(contactPresent.Ahead, first.Ahead);
+            Require(tangentJump < 2f, $"rejoin tangent snaps {tangentJump:F3}° at actual chest");
+            Vector3 incomingCurvature = CurvatureVector(path.Past[path.Past.Count - 1], contactPresent);
+            Vector3 outgoingCurvature = CurvatureVector(contactPresent, first);
+            float curvatureJump = Vector3.Distance(incomingCurvature, outgoingCurvature);
+            Require(curvatureJump < 0.05f * limit,
+                $"Present-to-first-future curvature jumps {curvatureJump:F4}/m (in {V(incomingCurvature)}, out {V(outgoingCurvature)})");
+
+            float connectorEnd = api.Float(planner, "CollisionConnectorEnd");
+            float connectorLength = connectorEnd - contactTravelled;
+            Require(connectorLength >= 1.8f * BodyLength - 1e-4f,
+                $"collision connector is {connectorLength:F4} m, shorter than {1.8f * BodyLength:F4} m");
+            Require(connectorEnd <= api.Float(planner, "RecoveryEnd"), "collision connector ends after Recovery");
+            float sharpestConnector = MaxGeometricCurvature(path, 0f, connectorLength);
+            float sharpestFuture = MaxGeometricCurvature(path, 0f, path.FutureLength);
+            Require(sharpestConnector <= limit * 1.02f, $"connector geometric curvature {sharpestConnector:F4}/m exceeds {limit:F4}/m");
+            Require(sharpestFuture <= limit * 1.02f, $"generated future geometric curvature {sharpestFuture:F4}/m exceeds {limit:F4}/m");
+            return $"actual chest seam Δκ {curvatureJump:F4}/m; {connectorLength:F3} m connector curvature {sharpestConnector:F3}/m <= {limit:F3}/m";
         }
 
         static string ShortenedEntry(Api api)
@@ -384,6 +455,8 @@ namespace OtterLocomotion.EditorTools
             float apexHeight = api.Float(planner, "ApexHeight");
             path.Advance(0.22f);
             PathPoint now = path.Present;
+            var past = new List<PathPoint>(path.Past);
+            float travelled = path.Travelled;
             Vector3 horizontal = Vector3.ProjectOnPlane(now.Ahead, Vector3.up).normalized;
             PathPoint safeEntry = new PathPoint
             {
@@ -394,6 +467,9 @@ namespace OtterLocomotion.EditorTools
 
             api.Shorten(planner, path, safeEntry);
 
+            Require(Same(path.Present, now), "safe-entry fallback moved Present");
+            Require(Same(path.Past, past), "safe-entry fallback rewrote Past");
+            Require(path.Travelled == travelled, "safe-entry fallback changed Travelled");
             Require(api.Bool(planner, "ApexAbandoned"), "fallback did not mark the unvisited apex abandoned");
             Require(api.Float(planner, "AirborneEnd") < originalApex, "fallback did not enter before the original apex");
             Require(api.Float(planner, "RecoveryEnd") < originalEnd, "fallback did not shorten the unsafe route");
@@ -401,13 +477,32 @@ namespace OtterLocomotion.EditorTools
             foreach (PathPoint point in path.Future) highest = Mathf.Max(highest, point.position.y);
             Require(highest < apexHeight - 1e-3f, "fallback still visits the abandoned apex");
             float entryAt = api.Float(planner, "AirborneEnd") - path.Travelled;
-            Require(entryAt > 0f && path.Sample(entryAt).Ahead.y < 0f, "safe entry tangent is not downward");
-            return $"early entry at {api.Float(planner, "AirborneEnd"):F3} m, recovery ends {api.Float(planner, "RecoveryEnd"):F3} m";
+            Require(entryAt > 0f, "safe entry is not in the future");
+            PathPoint reached = path.Sample(entryAt);
+            Require(Vector3.Distance(reached.position, safeEntry.position) < 1e-3f,
+                $"fallback misses supplied entry by {Vector3.Distance(reached.position, safeEntry.position):E2} m");
+            Require(FrameError(reached.frame, safeEntry.frame) < 0.25f,
+                $"fallback entry frame differs by {FrameError(reached.frame, safeEntry.frame):F3}°");
+            Require(reached.Ahead.y < -0.1f, $"safe entry tangent is not downward ({reached.Ahead.y:F3})");
+
+            float positionSpan, tangentJump;
+            MeasureContinuity(path, out positionSpan, out tangentJump,
+                api.Float(planner, "AirborneEnd") - travelled,
+                api.Float(planner, "ReentryEnd") - travelled);
+            Require(positionSpan < 0.00625f, $"fallback boundary position span is {positionSpan:E2} m");
+            Require(tangentJump < 1.5f, $"fallback boundary tangent changes {tangentJump:F3}°");
+            Require(Vector3.Distance(now.position, path.Future[0].position) < 1.5f * path.Future[0].s,
+                "fallback future does not start continuously at Present");
+            Require(Vector3.Angle(now.Ahead, path.Future[0].Ahead) < 1f, "fallback tangent jumps at Present");
+            float limit = 1f / (0.45f * BodyLength);
+            float sharpest = MaxGeometricCurvature(path, 0f, path.FutureLength);
+            Require(sharpest <= limit * 1.02f, $"fallback geometric curvature {sharpest:F4}/m exceeds {limit:F4}/m");
+            return $"reaches supplied early entry within {Vector3.Distance(reached.position, safeEntry.position):E2} m; curvature {sharpest:F3}/m";
         }
 
-        static object Started(Api api, SwimPath path)
+        static object Started(Api api, SwimPath path, float bodyLength = BodyLength)
         {
-            object planner = api.NewPlanner(api.NewSettings());
+            object planner = api.NewPlanner(api.NewSettings(), bodyLength);
             Require(api.Begin(planner, path), "Begin rejected a feasible jump");
             Require(path.Future.Count > 0, "Begin produced no future samples");
             return planner;
@@ -427,12 +522,56 @@ namespace OtterLocomotion.EditorTools
             return PathPoint.Facing(down, false, previous);
         }
 
-        static float MaxCurvature(IReadOnlyList<PathPoint> points)
+        static float MaxGeometricCurvature(SwimPath path, float from, float to)
         {
             float result = 0f;
-            foreach (PathPoint point in points) result = Mathf.Max(result, point.Curvature);
+            float step = SwimPath.Spacing;
+            PathPoint previous = path.Sample(from);
+            PathPoint current = path.Sample(Mathf.Min(from + step, to));
+            result = Mathf.Max(result, CurvatureVector(previous, current).magnitude);
+            for (float at = from + 2f * step; at <= to + 1e-5f; at += step)
+            {
+                PathPoint next = path.Sample(Mathf.Min(at, to));
+                result = Mathf.Max(result, ThreePointCurvature(previous.position, current.position, next.position));
+                result = Mathf.Max(result, CurvatureVector(current, next).magnitude);
+                previous = current;
+                current = next;
+            }
             return result;
         }
+
+        static Vector3 CurvatureVector(PathPoint a, PathPoint b)
+        {
+            float distance = Vector3.Distance(a.position, b.position);
+            if (distance < 1e-7f) return Vector3.zero;
+            float angle = Mathf.Atan2(Vector3.Cross(a.Ahead, b.Ahead).magnitude, Vector3.Dot(a.Ahead, b.Ahead));
+            Vector3 axis = Vector3.Cross(a.Ahead, b.Ahead);
+            return axis.sqrMagnitude > 1e-12f ? axis.normalized * (angle / distance) : Vector3.zero;
+        }
+
+        static float ThreePointCurvature(Vector3 a, Vector3 b, Vector3 c)
+        {
+            float ab = Vector3.Distance(a, b), bc = Vector3.Distance(b, c), ac = Vector3.Distance(a, c);
+            float denominator = ab * bc * ac;
+            return denominator > 1e-12f ? 2f * Vector3.Cross(b - a, c - a).magnitude / denominator : 0f;
+        }
+
+        static void MeasureContinuity(SwimPath path, out float worstDistance, out float worstAngle, params float[] boundaries)
+        {
+            const float h = 0.0025f;
+            worstDistance = 0f;
+            worstAngle = 0f;
+            foreach (float at in boundaries)
+            {
+                PathPoint before = path.Sample(at - h);
+                PathPoint after = path.Sample(at + h);
+                worstDistance = Mathf.Max(worstDistance, Vector3.Distance(before.position, after.position));
+                worstAngle = Mathf.Max(worstAngle, Vector3.Angle(before.Ahead, after.Ahead));
+            }
+        }
+
+        static float FrameError(Quaternion a, Quaternion b) =>
+            Mathf.Max(Vector3.Angle(a * Vector3.forward, b * Vector3.forward), Vector3.Angle(a * Vector3.down, b * Vector3.down));
 
         static bool Same(IReadOnlyList<PathPoint> a, IReadOnlyList<PathPoint> b)
         {
