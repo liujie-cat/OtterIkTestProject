@@ -107,6 +107,8 @@ namespace OtterLocomotion
         public IReadOnlyList<PathPoint> Future => future;
         /// <summary>How far ahead the future is planned (m).</summary>
         public float FutureLength => future.Count > 0 ? future[future.Count - 1].s : 0f;
+        /// <summary>The next distance on the path's centimetre sampling grid.</summary>
+        internal float NextSampleDistance => Spacing - onGrid;
         /// <summary>How far the present has come along the path since it started afresh (m): a point s along the path
         /// is Travelled + s from its start, which re-planning never changes behind the present.</summary>
         public float Travelled { get; private set; }
@@ -145,6 +147,21 @@ namespace OtterLocomotion
                 roll += Mathf.DeltaAngle(roll, Vector3.SignedAngle(level * Vector3.up, p.frame * Vector3.up, p.Ahead));
                 p.roll = roll;
                 future[i] = p;
+            }
+        }
+
+        /// <summary>Replaces only the untravelled part of the path with ordered points measured from the present.</summary>
+        internal void ReplaceFuture(IReadOnlyList<PathPoint> points)
+        {
+            future.Clear();
+            float after = 0f;
+            for (int i = 0; i < points.Count; i++)
+            {
+                PathPoint point = points[i];
+                if (point.s <= after)
+                    throw new System.ArgumentException("Future path points must have strictly increasing positive distances.", nameof(points));
+                future.Add(point);
+                after = point.s;
             }
         }
 

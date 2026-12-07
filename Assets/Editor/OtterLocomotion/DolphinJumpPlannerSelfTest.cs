@@ -518,7 +518,7 @@ namespace OtterLocomotion.EditorTools
         static Quaternion FacingDown(Vector3 ahead, float degrees, Quaternion previous)
         {
             Vector3 horizontal = Vector3.ProjectOnPlane(ahead, Vector3.up).normalized;
-            Vector3 down = Quaternion.AngleAxis(degrees, Vector3.Cross(horizontal, Vector3.up).normalized) * horizontal;
+            Vector3 down = Quaternion.AngleAxis(degrees, Vector3.Cross(Vector3.up, horizontal).normalized) * horizontal;
             return PathPoint.Facing(down, false, previous);
         }
 
