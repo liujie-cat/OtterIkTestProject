@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
-    /// <summary>Pure chest-path planning. Only publishing a validated route replaces SwimPath.Future.</summary>
+    /// <summary>Pure chest-path planning. Only committing a cleared candidate replaces SwimPath.Future.</summary>
     public sealed class DolphinJumpPlanner
     {
         const float Spacing = 0.5f * SwimPath.Spacing;
@@ -40,18 +40,23 @@ namespace OtterLocomotion
         public float ContactFrameBlendDistance => jump == null ? 0f : jump.settings.contactFrameBlendBL * bodyLength;
 
         /// <summary>
-        /// Snapshots the water plane and settings. The pure track callback receives total SwimPath metres
+        /// Proposes a launch without changing the current path or planner state. Snapshots the water plane and
+        /// settings. The pure track callback receives total SwimPath metres
         /// (not metres since takeoff), accepted horizontal heading, and the world position where Recovery
         /// starts. Use the travelled metres with the frozen wave phase/stride to evaluate ordinary-track
         /// position, frame and turn. The recovery origin is available to position a track that is local in XZ.
         /// The callback may be evaluated several times while solving the endpoint's arc length.
-        /// A missing/infeasible intersection returns false without replacing the path or the active jump.
+        /// Sweep the candidate before committing it. A missing/infeasible intersection returns false.
         /// </summary>
-        public bool Begin(SwimPath path, float waterSurfaceY, Func<float, Vector3, Vector3, PathPoint> ordinaryTrack)
+        public bool TryCreateBeginCandidate(SwimPath path, float waterSurfaceY,
+            Func<float, Vector3, Vector3, PathPoint> ordinaryTrack, out RouteCandidate candidate)
         {
             if (path == null) throw new ArgumentNullException(nameof(path));
             if (ordinaryTrack == null) throw new ArgumentNullException(nameof(ordinaryTrack));
+            candidate = null;
             if (!Finite(bodyLength) || bodyLength <= 1e-4f || !Finite(waterSurfaceY) || !Finite(dolphinPhase)) return false;
+            int revision = path.Revision;
+            Route basis = live;
             DolphinJumpSettings settings = sourceSettings.Sanitized();
             PathPoint start = path.Present;
             Vector3 heading = Horizontal(start.Ahead, Vector3.forward);
@@ -61,29 +66,29 @@ namespace OtterLocomotion
                 return false;
 
             var proposed = new Jump(path, settings, bodyLength, waterSurfaceY, heading, pitch, ordinaryTrack);
-            if (!TryNormal(proposed, path, 0f, false, out Route route)) return false;
-            path.ReplaceFuture(route.points);
-            jump = proposed;
-            live = route;
-            steeringAngle = 0f;
-            return true;
+            return TryNormal(proposed, path, 0f, false, out Route route)
+                && Preview(proposed, basis, revision, 0f, route, out candidate);
         }
 
-        /// <summary>Rate-limits the target and leaves the already-planned look-ahead prefix intact.</summary>
-        public bool Steer(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime)
+        /// <summary>
+        /// Proposes rate-limited steering from the live route, retaining its look-ahead prefix. Returns false
+        /// without changing state if steering is unchanged, invalid or infeasible. Sweep before committing.
+        /// </summary>
+        public bool TryCreateSteerCandidate(SwimPath path, Vector3 requestedHeading, float fixedDeltaTime,
+            out RouteCandidate candidate)
         {
             RequirePath(path);
-            if (live.collision || !Finite(fixedDeltaTime) || !Finite(requestedHeading)) return false;
-            float requested = Vector3.SignedAngle(jump.heading, Horizontal(requestedHeading, SteeringHeading), Vector3.up);
-            float limit = jump.settings.steerAngleDeg;
+            candidate = null;
+            Jump active = jump;
+            Route basis = live;
+            int revision = path.Revision;
+            if (basis.collision || !Finite(fixedDeltaTime) || !Finite(requestedHeading)) return false;
+            float requested = Vector3.SignedAngle(active.heading, Horizontal(requestedHeading, SteeringHeading), Vector3.up);
+            float limit = active.settings.steerAngleDeg;
             float accepted = Mathf.MoveTowards(steeringAngle, Mathf.Clamp(requested, -limit, limit),
-                jump.settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime));
-            if (accepted == steeringAngle) return true;
-            if (!TryNormal(jump, path, accepted, true, out Route route)) return false;
-            path.ReplaceFuture(route.points);
-            live = route;
-            steeringAngle = accepted;
-            return true;
+                active.settings.steerRateDeg * Mathf.Max(0f, fixedDeltaTime));
+            return accepted != steeringAngle && TryNormal(active, path, accepted, true, out Route route)
+                && Preview(active, basis, revision, accepted, route, out candidate);
         }
 
         public DolphinJumpStage StageAt(float travelled)
@@ -120,24 +125,31 @@ namespace OtterLocomotion
         }
 
         /// <summary>An immutable route to sweep from Start. Discarding it has no effect on live state.</summary>
-        public sealed class CollisionCandidate
+        public sealed class RouteCandidate
         {
-            internal readonly DolphinJumpPlanner owner;
-            internal readonly int revision;
-            internal readonly Route basis, proposed;
+            readonly DolphinJumpPlanner owner;
+            readonly Jump jump;
+            readonly int revision;
+            readonly Route basis, proposed;
+            readonly float steeringAngle;
 
-            internal CollisionCandidate(DolphinJumpPlanner owner, int revision, Route basis, Route proposed)
+            internal RouteCandidate(DolphinJumpPlanner owner, Jump jump, Route basis, int revision,
+                float steeringAngle, Route proposed)
             {
                 this.owner = owner;
+                this.jump = jump;
                 this.revision = revision;
                 this.basis = basis;
                 this.proposed = proposed;
+                this.steeringAngle = steeringAngle;
                 Samples = proposed.points.AsReadOnly();
             }
 
             public PathPoint Start => proposed.start;
             public IReadOnlyList<PathPoint> Samples { get; }
+            public Vector3 SteeringHeading => jump.Heading(steeringAngle);
             public float ApexS => proposed.apex;
+            public float ApexHeight => jump.pitch.ApexHeight;
             public bool ApexAbandoned => proposed.apexAbandoned;
             public float LaunchEnd => proposed.launch;
             public float AirborneEnd => proposed.airborne;
@@ -148,34 +160,51 @@ namespace OtterLocomotion
             public PathPoint RecoveryTarget => proposed.target;
             /// <summary>Sample at metres ahead of Start, clamped to the candidate extent.</summary>
             public PathPoint Sample(float distance) => SamplePoints(Start, Samples, distance);
+
+            internal bool TryCommitTo(DolphinJumpPlanner planner, SwimPath path)
+            {
+                if (owner != planner || jump.path != path || basis != planner.live || revision != path.Revision)
+                    return false;
+                path.ReplaceFuture(Samples);
+                planner.jump = jump;
+                planner.live = proposed;
+                planner.steeringAngle = steeringAngle;
+                return true;
+            }
         }
 
         /// <summary>
         /// Previews a return to the last committed route, even if recording contact cleared its live Future.
-        /// rejoinAt is measured from Begin on that route; choose it past the obstacle. remainingFrameBlend is
+        /// rejoinAt is measured from launch on that route; choose it past the obstacle. remainingFrameBlend is
         /// the unspent contact transport distance in metres (zero without outstanding correction).
         /// </summary>
         public bool TryCreateRejoinCandidate(SwimPath path, float rejoinAt, float remainingFrameBlend,
-            Quaternion contactFrame, out CollisionCandidate candidate) =>
+            Quaternion contactFrame, out RouteCandidate candidate) =>
             TryCreateRejoinCandidate(path, rejoinAt, null, remainingFrameBlend, contactFrame, out candidate);
 
         /// <summary>Adds a caller-chosen clearance waypoint before rejoining (for example before actual contact).</summary>
         public bool TryCreateRejoinCandidate(SwimPath path, float rejoinAt, PathPoint? clearanceWaypoint,
-            float remainingFrameBlend, Quaternion contactFrame, out CollisionCandidate candidate)
+            float remainingFrameBlend, Quaternion contactFrame, out RouteCandidate candidate)
         {
             RequirePath(path);
             candidate = null;
+            Jump jump = this.jump;
+            Route live = this.live;
+            int revision = path.Revision;
+            float angle = steeringAngle;
+            Vector3 heading = jump.Heading(angle);
+            float apexHeight = jump.pitch.ApexHeight;
             double at = jump.Distance(path);
             float stageAt = (float)at;
             bool viaApex = !live.apexAbandoned && stageAt < live.apex && rejoinAt > live.apex;
             if (!(rejoinAt > at) || !(rejoinAt < live.end) || rejoinAt <= live.from
-                || (viaApex && (!clearanceWaypoint.HasValue || clearanceWaypoint.Value.position.y != ApexHeight
+                || (viaApex && (!clearanceWaypoint.HasValue || clearanceWaypoint.Value.position.y != apexHeight
                     || Mathf.Abs(clearanceWaypoint.Value.Ahead.y) > 1e-6f)))
                 return false;
 
             var builder = new RouteBuilder(path.Present, at);
-            if (!AppendContactBlend(builder, remainingFrameBlend, contactFrame, out float blendEnd)) return false;
-            float? ceiling = live.apexAbandoned ? (float?)null : ApexHeight;
+            if (!AppendContactBlend(builder, jump.limit, remainingFrameBlend, contactFrame, out float blendEnd)) return false;
+            float? ceiling = live.apexAbandoned ? (float?)null : apexHeight;
             bool fromApex = !live.apexAbandoned && stageAt == live.apex && remainingFrameBlend == 0f;
             float waypointAt = 0f;
             if (clearanceWaypoint is PathPoint waypoint)
@@ -221,25 +250,29 @@ namespace OtterLocomotion
                 builder.InsertKnot(reentry);
                 origin = builder.AtDistance(reentry).position;
             }
-            PathPoint target = jump.TrackAt(live.end + shift, SteeringHeading, origin);
+            PathPoint target = jump.TrackAt(live.end + shift, heading, origin);
             if (SameTrackTarget(target, live.target))
                 builder.CopySuffix(live, rejoinAt, live.end);
             else
             {
                 if (rejoinAt < live.reentry) builder.CopySuffix(live, rejoinAt, live.reentry);
-                if (!AppendRecovery(jump, builder, SteeringHeading, origin, !live.apexAbandoned, out target)) return false;
+                if (!AppendRecovery(jump, builder, heading, origin, !live.apexAbandoned, out target)) return false;
             }
             Route route = builder.Build(launch, apex, airborne, reentry, target, origin,
                 true, live.apexAbandoned, connectorEnd, blendEnd);
-            return Preview(path, route, out candidate);
+            return Preview(jump, live, revision, angle, route, out candidate);
         }
 
         /// <summary>Previews an earlier descending water entry and phase-correct recovery, giving up an unvisited apex.</summary>
         public bool TryCreateSafeEntryCandidate(SwimPath path, PathPoint safeEntry, float remainingFrameBlend,
-            Quaternion contactFrame, out CollisionCandidate candidate)
+            Quaternion contactFrame, out RouteCandidate candidate)
         {
             RequirePath(path);
             candidate = null;
+            Jump jump = this.jump;
+            Route live = this.live;
+            int revision = path.Revision;
+            float angle = steeringAngle;
             double at = jump.Distance(path);
             float stageAt = (float)at;
             if (stageAt >= live.airborne || Mathf.Abs(safeEntry.position.y - jump.water) > 1e-5f
@@ -247,7 +280,7 @@ namespace OtterLocomotion
                 return false;
 
             var builder = new RouteBuilder(path.Present, at);
-            if (!AppendContactBlend(builder, remainingFrameBlend, contactFrame, out float blendEnd)
+            if (!AppendContactBlend(builder, jump.limit, remainingFrameBlend, contactFrame, out float blendEnd)
                 || !TryConnector(builder.End, safeEntry, jump.limit, 0.0, out Connector connector))
                 return false;
             builder.Append(connector, true);
@@ -265,43 +298,39 @@ namespace OtterLocomotion
             float reentry = (float)builder.At;
             Vector3 origin = builder.End.position;
             bool abandon = live.apexAbandoned || stageAt < live.apex;
-            if (!AppendRecovery(jump, builder, SteeringHeading, origin, !abandon, out PathPoint target)) return false;
+            if (!AppendRecovery(jump, builder, jump.Heading(angle), origin, !abandon, out PathPoint target)) return false;
             Route route = builder.Build(launch, live.apex, airborne, reentry, target, origin,
                 true, abandon, airborne, blendEnd);
-            return Preview(path, route, out candidate);
+            return Preview(jump, live, revision, angle, route, out candidate);
         }
 
-        /// <summary>Publishes exactly the swept samples. Advance, other path edits, or another commit expire a preview.</summary>
-        public bool TryCommitCollisionCandidate(SwimPath path, CollisionCandidate candidate)
-        {
-            if (candidate == null || candidate.owner != this || jump?.path != path
-                || candidate.basis != live || candidate.revision != path.Revision)
-                return false;
-            path.ReplaceFuture(candidate.Samples);
-            live = candidate.proposed;
-            return true;
-        }
+        /// <summary>
+        /// Call only after clearance passes. Publishes the exact candidate samples; advance, other path edits,
+        /// or another commit expire a candidate without altering the current route.
+        /// </summary>
+        public bool TryCommitCandidate(SwimPath path, RouteCandidate candidate) =>
+            candidate != null && candidate.TryCommitTo(this, path);
 
-        bool Preview(SwimPath path, Route route, out CollisionCandidate candidate)
+        bool Preview(Jump jump, Route basis, int revision, float steeringAngle, Route route, out RouteCandidate candidate)
         {
             candidate = null;
             if (!RouteFits(jump, route)) return false;
-            candidate = new CollisionCandidate(this, path.Revision, live, route);
+            candidate = new RouteCandidate(this, jump, basis, revision, steeringAngle, route);
             return true;
         }
 
-        bool AppendContactBlend(RouteBuilder builder, float remaining, Quaternion target, out float blendEnd)
+        static bool AppendContactBlend(RouteBuilder builder, float limit, float remaining, Quaternion target, out float blendEnd)
         {
             blendEnd = (float)builder.At;
             if (!Finite(remaining) || remaining < 0f) return false;
             if (remaining == 0f) return true;
             PathPoint start = builder.End;
-            if (!Unit(target) || !PointFits(start, jump.limit)) return false;
+            if (!Unit(target) || !PointFits(start, limit)) return false;
             Quaternion delta = target * Quaternion.Inverse(start.frame);
             delta.ToAngleAxis(out float angle, out Vector3 axis);
             if (angle > 180f) angle -= 360f;
             Vector3 carry = start.turn;
-            double length = Math.Max(remaining, 1.875 * Math.Abs(angle * Rad) / (0.85 * jump.limit));
+            double length = Math.Max(remaining, 1.875 * Math.Abs(angle * Rad) / (0.85 * limit));
             if (!SpanLengthFits(length)) return false;
             var blend = new IntegratedCurve(start, length, (double s, out Vector3 ahead, out Vector3 bend) =>
             {
@@ -386,7 +415,7 @@ namespace OtterLocomotion
             Vector3 origin = builder.End.position;
             if (!AppendRecovery(jump, builder, jump.Heading(accepted), origin, true, out PathPoint target)) return false;
             route = builder.Build(pitch.Launch, pitch.Apex, pitch.Airborne, pitch.Reentry, target, origin);
-            return RouteFits(jump, route);
+            return true;
 
             bool YawFits(Yaw proposed)
             {
@@ -552,10 +581,10 @@ namespace OtterLocomotion
         void RequirePath(SwimPath path)
         {
             if (jump == null || path != jump.path)
-                throw new InvalidOperationException("Begin must succeed for this path before replanning the jump.");
+                throw new InvalidOperationException("Commit a launch candidate for this path before replanning the jump.");
         }
 
-        sealed class Jump
+        internal sealed class Jump
         {
             public readonly SwimPath path;
             public readonly DolphinJumpSettings settings;
@@ -716,7 +745,7 @@ namespace OtterLocomotion
         }
 
         // Stage stations are solved in arc metres. Height depends only on pitch, never on yaw or resampling.
-        sealed class PitchProfile
+        internal sealed class PitchProfile
         {
             public readonly float ApexHeight, Launch, Apex, Airborne, Reentry;
             readonly double startPitch, pitchRate, riseShape, fallShape, entry, water, fromY;
@@ -999,6 +1028,7 @@ namespace OtterLocomotion
                 point.position = position;
                 point.curve = this;
                 point.curveS = s;
+                point.contactSpan = false;
                 return point;
             }
 

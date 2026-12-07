@@ -12,8 +12,8 @@ namespace OtterLocomotion
 
     /// <summary>
     /// A point along the swim path: where it is, which way the body faces there and which way its belly is (frame:
-    /// +Z ahead along the path, +Y the back), how fast that frame turns along the path, and how far the body lies
-    /// along the path there.
+    /// +Z ahead, +Y the back), how fast that frame turns along the path, and how far the body lies along the
+    /// path there. On recorded contact spans the transported frame need not face in the direction of motion.
     /// </summary>
     public struct PathPoint
     {
@@ -34,13 +34,14 @@ namespace OtterLocomotion
         internal ISwimPathCurve curve;
         internal double curveS;
         internal bool jumpKnot;
+        internal bool contactSpan; // The incoming position span follows measured motion, not frame tangents.
 
         public Vector3 Ahead => frame * Vector3.forward;
         /// <summary>The frame lying on its belly, its roll taken out: over the top of a loop, the way it came over,
         /// belly up in the world.</summary>
         public Quaternion Level => frame * Quaternion.Euler(0f, 0f, -roll);
         public Vector3 Belly => frame * Vector3.down;
-        /// <summary>How sharply the path bends here (1/m).</summary>
+        /// <summary>How sharply the frame bends here (1/m); on contact this excludes the actual position's bend.</summary>
         public float Curvature => Vector3.Cross(turn, Ahead).magnitude;
         /// <summary>How fast the body rolls about the way it goes (rad/m).</summary>
         public float Twist => Vector3.Dot(turn, Ahead);
@@ -59,6 +60,7 @@ namespace OtterLocomotion
                 {
                     same.curve = null;
                     same.jumpKnot = false;
+                    same.contactSpan = false;
                 }
                 return same;
             }
@@ -72,21 +74,23 @@ namespace OtterLocomotion
             };
         }
 
-        /// <summary>Between two points, t of the way from a to b: the position along a curve leaving and reaching
-        /// each the way it faces there, so the path stays smooth between its samples.</summary>
+        /// <summary>Between two points, t of the way from a to b. Normal positions follow their frame tangents;
+        /// recorded contact positions follow the measured segment independently of the interpolated frame.</summary>
         public static PathPoint Lerp(PathPoint a, PathPoint b, float t)
         {
             float h = b.s - a.s, t2 = t * t, t3 = t2 * t;
             return new PathPoint
             {
                 s = a.s + h * t,
-                position = (2f * t3 - 3f * t2 + 1f) * a.position + (t3 - 2f * t2 + t) * h * a.Ahead
-                    + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
+                position = b.contactSpan ? Vector3.Lerp(a.position, b.position, t)
+                    : (2f * t3 - 3f * t2 + 1f) * a.position + (t3 - 2f * t2 + t) * h * a.Ahead
+                        + (3f * t2 - 2f * t3) * b.position + (t3 - t2) * h * b.Ahead,
                 frame = Quaternion.Slerp(a.frame, b.frame, t),
                 turn = Vector3.Lerp(a.turn, b.turn, t),
                 turnChange = Vector3.Lerp(a.turnChange, b.turnChange, t),
                 weight = Mathf.Lerp(a.weight, b.weight, t),
                 roll = Mathf.LerpAngle(a.roll, b.roll, t),
+                contactSpan = b.contactSpan,
             };
         }
 
@@ -126,8 +130,8 @@ namespace OtterLocomotion
     /// The way the body's chest goes through the water: where it has been, held as it was (the past), where it is (the
     /// present), and where it is about to go, planned afresh as the controls change (the future). The past keeps a
     /// point every Spacing, as far back as pastLength, so what is behind the chest follows the way the chest really
-    /// came; each step on the present moves along the future, and what it passes is locked into the past, so
-    /// re-planning never moves what is behind. Distances along it (s) count from the present.
+    /// came; normal steps lock traversed future into the past, while contact locks in measured chest motion.
+    /// Re-planning never moves what is behind. Distances along it (s) count from the present.
     /// </summary>
     public sealed class SwimPath
     {
@@ -142,7 +146,7 @@ namespace OtterLocomotion
 
         public SwimPath(float pastLength) => PastLength = Mathf.Max(Spacing, pastLength);
 
-        /// <summary>How far back the past is kept (m).</summary>
+        /// <summary>How far back normal advance keeps the past (m).</summary>
         public float PastLength { get; }
         public PathPoint Present => present;
         /// <summary>Oldest first, each behind the present (s &lt; 0).</summary>
@@ -225,7 +229,7 @@ namespace OtterLocomotion
             PathPoint next = Ahead(distance);
             int passed = 0;
             bool explicitCurve = future.Count > 0 && future[0].curve != null;
-            if (onGrid == 0.0 || explicitCurve || keepStart || present.jumpKnot) past.Add(present);
+            if (onGrid == 0.0 || explicitCurve || keepStart || present.jumpKnot || present.contactSpan) past.Add(present);
             if (explicitCurve)
             {
                 // Keep the traversed span knots, including their analytic geometry, rather than fitting a
@@ -253,7 +257,8 @@ namespace OtterLocomotion
         }
 
         /// <summary>Moves the present on to a point, the path running there from where it was, locking what it passes;
-        /// the future goes. The point turns as fast as its frame has turned from the present's over the way there.</summary>
+        /// the future goes. The point turns as fast as its frame has turned from the present's over the way there.
+        /// Use RecordContactMotion when the frame does not necessarily follow the measured displacement.</summary>
         public void MoveTo(PathPoint next)
         {
             Revision++;
@@ -262,6 +267,7 @@ namespace OtterLocomotion
             future.Clear();
             next.curve = null;
             next.jumpKnot = false;
+            next.contactSpan = false;
             if (distance <= 1e-6f)
             {
                 present.curve = null;
@@ -277,6 +283,67 @@ namespace OtterLocomotion
             next.s = distance;
             future.Add(next);
             Advance(distance, keepStart);
+        }
+
+        /// <summary>
+        /// Invalidates Future and records successive measured chest positions after Present, in travel order.
+        /// Each point supplies its already-transported display frame, turn and other display data; s is ignored.
+        /// Between measurements, positions follow the measured chords while display data interpolates separately.
+        /// Keeps off-grid measurements as knots, advances by the sum of the chord lengths, and only rebases the
+        /// earlier Past (normal retention resumes on Advance). Repeated positions spend no distance or frame change.
+        /// An empty list records contact without motion and still invalidates Future.
+        /// </summary>
+        public void RecordContactMotion(IReadOnlyList<PathPoint> measured)
+        {
+            if (measured == null) throw new System.ArgumentNullException(nameof(measured));
+            var anchors = new List<(double distance, PathPoint point)>(measured.Count + 1) { (0.0, present) };
+            PathPoint last = present;
+            double distance = 0.0;
+            foreach (PathPoint measuredPoint in measured)
+            {
+                PathPoint point = measuredPoint;
+                float step = Vector3.Distance(last.position, point.position);
+                if (float.IsNaN(step) || float.IsInfinity(step))
+                    throw new System.ArgumentException("Contact motion must have finite distances.", nameof(measured));
+                if (step == 0f) continue;
+                distance += step;
+                point.curve = null;
+                point.curveS = 0.0;
+                point.jumpKnot = false;
+                point.contactSpan = true;
+                anchors.Add((distance, point));
+                last = point;
+            }
+
+            Revision++;
+            future.Clear();
+            if (distance == 0.0) return;
+
+            for (int i = 0; i < past.Count; i++)
+            {
+                PathPoint point = past[i];
+                point.s = (float)(point.s - distance);
+                past[i] = point;
+            }
+            double grid = Spacing - onGrid;
+            for (int i = 1; i < anchors.Count; i++)
+            {
+                var (from, a) = anchors[i - 1];
+                var (to, b) = anchors[i];
+                a.s = (float)(from - distance);
+                b.s = (float)(to - distance);
+                past.Add(a);
+                for (; grid < to; grid += Spacing)
+                {
+                    float s = (float)(grid - distance);
+                    // A rounded grid station can coincide with a measurement; keep the measured one.
+                    if (s > a.s && s < b.s) past.Add(PathPoint.Between(a, b, s));
+                }
+            }
+            present = last;
+            present.s = 0f;
+            onGrid = (onGrid + distance) % Spacing;
+            ExactTravelled += distance;
         }
 
         /// <summary>How far the body lies along the path from the present on (0..1), until planned or moved on afresh.</summary>

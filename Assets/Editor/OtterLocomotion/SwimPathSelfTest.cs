@@ -345,6 +345,98 @@ namespace OtterLocomotion.EditorTools
                     $"off the circle by at most {off:E1} m, spacing off by at most {gap:E1} m, {past.Count} points kept");
             }
 
+            // A chest can be pushed backwards while its display frame continues facing forward.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                path.Plan(Screw.Solve(path.Present, Quaternion.identity, Length, Entry, Vector3.zero, 1), Length);
+                const float Distance = 0.1f;
+                PathPoint measured = At(Vector3.back * Distance, Quaternion.identity);
+                path.RecordContactMotion(new[] { measured });
+
+                float forward = 0f, overshoot = 0f, reversal = 0f, previous = 0f;
+                bool carried = true;
+                for (int i = 0; i <= 200; i++)
+                {
+                    PathPoint p = path.Sample(-Distance + Distance * i / 200f);
+                    forward = Mathf.Max(forward, p.position.z);
+                    overshoot = Mathf.Max(overshoot, measured.position.z - p.position.z);
+                    reversal = Mathf.Max(reversal, p.position.z - previous);
+                    previous = p.position.z;
+                    carried &= FrameError(p.frame, Quaternion.identity) < 1e-6f;
+                }
+                Check("backward contact does not invent forward motion or overshoot",
+                    forward < 1e-6f && overshoot < 1e-6f && reversal < 1e-6f && carried
+                    && path.Present.position.Equals(measured.position) && path.Travelled == Distance && path.Future.Count == 0,
+                    $"forward excursion {forward * 1000f:F3} mm, overshoot {overshoot * 1000f:F3} mm, frame unchanged {carried}");
+            }
+
+            // A sharp series of measured moves must retain even off-grid vertices and the whole prior history.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                path.Plan(Screw.Solve(path.Present, Quaternion.identity, Length, Entry, Vector3.zero, 1), Length);
+                path.Advance(0.037f);
+                PathPoint start = path.Present;
+                var prior = new List<PathPoint>(path.Past);
+                float travelled = path.Travelled;
+                PathPoint side = At(start.position + Vector3.right * 0.033f, Quaternion.Euler(0f, 0.5f, 0f));
+                PathPoint back = At(side.position + Vector3.back * 0.027f, Quaternion.Euler(0f, 1f, 0f));
+                PathPoint end = At(back.position + Vector3.right * 0.019f, Quaternion.Euler(0f, 1.3f, 0f));
+                float total = Vector3.Distance(start.position, side.position) + Vector3.Distance(side.position, back.position)
+                    + Vector3.Distance(back.position, end.position);
+                path.RecordContactMotion(new[] { side, back, end });
+
+                bool priorUnchanged = path.Past.Count > prior.Count;
+                for (int i = 0; priorUnchanged && i < prior.Count; i++)
+                {
+                    PathPoint old = prior[i], rebased = path.Past[i];
+                    priorUnchanged = old.position.Equals(rebased.position) && old.frame.Equals(rebased.frame)
+                        && old.turn.Equals(rebased.turn) && old.turnChange.Equals(rebased.turnChange)
+                        && old.weight == rebased.weight && old.roll == rebased.roll
+                        && Mathf.Abs(rebased.s - (old.s - total)) < 1e-6f;
+                }
+                bool ordered = path.Past.Count > prior.Count + 3;
+                for (int i = 0; i < path.Past.Count; i++)
+                    ordered &= path.Past[i].s < 0f && (i == 0 || path.Past[i - 1].s < path.Past[i].s);
+                bool Has(PathPoint measured)
+                {
+                    foreach (PathPoint p in path.Past)
+                        if (p.position.Equals(measured.position) && p.frame.Equals(measured.frame)) return true;
+                    return false;
+                }
+                bool vertices = Has(start) && Has(side) && Has(back) && path.Present.position.Equals(end.position)
+                    && path.Present.frame.Equals(end.frame);
+                float middle = -Vector3.Distance(back.position, end.position) - 0.5f * Vector3.Distance(side.position, back.position);
+                PathPoint interpolated = path.Sample(middle);
+                float deviation = Vector3.Distance(interpolated.position, 0.5f * (side.position + back.position));
+                bool display = FrameError(interpolated.frame, Quaternion.Slerp(side.frame, back.frame, 0.5f)) < 1e-6f;
+                bool travelledExactly = Mathf.Abs(path.Travelled - travelled - total) < 1e-6f && path.Future.Count == 0;
+                float actual = path.Travelled - travelled;
+                path.Plan(Screw.Solve(path.Present, end.frame, Length, Entry, Vector3.zero, 1), Length);
+                const float AfterContact = 0.003f;
+                path.Advance(AfterContact);
+                PathPoint savedEnd = path.Sample(-AfterContact);
+                bool keptEnd = savedEnd.position.Equals(end.position) && savedEnd.frame.Equals(end.frame);
+                Check("sharp contact retains all measured vertices and the earlier Past",
+                    priorUnchanged && ordered && vertices && display && deviation < 1e-6f && travelledExactly && keptEnd,
+                    $"earlier history unchanged {priorUnchanged}, all measured vertices {vertices}, ordered {ordered}, "
+                    + $"between-point deviation {deviation * 1000f:F3} mm, travelled {actual:F3} m (expected {total:F3}), "
+                    + $"last measurement survived normal advance {keptEnd}");
+            }
+
+            // Contact with no displacement cancels stale motion but cannot spend a frame correction in zero metres.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                path.Plan(Screw.Solve(path.Present, Quaternion.identity, Length, Entry, Vector3.zero, 1), Length);
+                int count = path.Past.Count;
+                path.RecordContactMotion(new[] { At(Vector3.zero, Quaternion.Euler(0f, 5f, 0f)) });
+                Check("stationary contact invalidates Future without changing Present or Travelled",
+                    path.Travelled == 0f && path.Past.Count == count && path.Future.Count == 0
+                    && path.Present.frame.Equals(Quaternion.identity), $"travelled {path.Travelled:F3} m, frame {Turned(path.Present.frame, Quaternion.identity):F3}°");
+            }
+
             // a rigid body's heading can turn much faster than its spine can bend when it is moving slowly. The way
             // recorded for the spine bends no faster than the distance travelled permits, while the rest of the turn
             // carries the whole path rigidly so the body still reaches the heading.

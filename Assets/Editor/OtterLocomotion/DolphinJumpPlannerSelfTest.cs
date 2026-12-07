@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -11,7 +12,7 @@ namespace OtterLocomotion.EditorTools
     /// Executable contract for the pure dolphin-jump planner. Writes Logs/DolphinJumpPlanner_SelfTest.txt.
     ///
     /// Stage distances are metres from Begin; the ordinary track uses cumulative SwimPath metres.
-    /// Collision preview and commit may replace only Future; the caller records factual contact beforehand.
+    /// Route previews are read-only and commit replaces only Future; the caller records factual contact beforehand.
     /// </summary>
     static class DolphinJumpPlannerSelfTest
     {
@@ -57,10 +58,14 @@ namespace OtterLocomotion.EditorTools
                 });
             }
             public bool Begin(object planner, SwimPath path, float surfaceY, Func<float, Vector3, Vector3, PathPoint> track) =>
-                ((DolphinJumpPlanner)planner).Begin(path, surfaceY, track);
+                BeginFixture((DolphinJumpPlanner)planner, path, surfaceY, track);
             public void Steer(object planner, SwimPath path, Vector3 heading, float dt) => TrySteer(planner, path, heading, dt);
-            public bool TrySteer(object planner, SwimPath path, Vector3 heading, float dt) =>
-                ((DolphinJumpPlanner)planner).Steer(path, heading, dt);
+            public bool TrySteer(object planner, SwimPath path, Vector3 heading, float dt)
+            {
+                var jump = (DolphinJumpPlanner)planner;
+                return jump.TryCreateSteerCandidate(path, heading, dt, out var candidate)
+                    && jump.TryCommitCandidate(path, candidate);
+            }
             public float ClampAdvance(object planner, SwimPath path, float requested) =>
                 ((DolphinJumpPlanner)planner).ClampAdvance(path, requested);
             public float[] SplitAdvance(object planner, SwimPath path, float budget) =>
@@ -69,7 +74,7 @@ namespace OtterLocomotion.EditorTools
             {
                 var jump = (DolphinJumpPlanner)planner;
                 return jump.TryCreateSafeEntryCandidate(path, safeEntry, 0f, default, out var candidate)
-                    && jump.TryCommitCollisionCandidate(path, candidate);
+                    && jump.TryCommitCandidate(path, candidate);
             }
             public string Stage(object planner, float travelled) => ((DolphinJumpPlanner)planner).StageAt(travelled).ToString();
             public float Float(object planner, string name) => (float)typeof(DolphinJumpPlanner).GetProperty(name).GetValue(planner);
@@ -121,6 +126,8 @@ namespace OtterLocomotion.EditorTools
             Check("infeasible late steering retains the valid future", () => InfeasibleSteering(api));
             Check("combined pitch and yaw obey geometric curvature cap", () => CombinedCurvature(api));
             Check("unchanged steering leaves Future untouched", () => UnchangedSteering(api));
+            Check("launch is sweepable before it replaces the ordinary path", LaunchPreview);
+            Check("blocked and stale steering retain the last clear route", () => SteeringPreview(api));
             Check("same inputs produce identical samples", () => Determinism(api));
             Check("collision entry connects from actual chest with bounded curvature", () => CollisionRejoin(api));
             Check("collision recovery carries the entry turn", () => CollisionEntryTurn(api));
@@ -693,11 +700,12 @@ namespace OtterLocomotion.EditorTools
         static string UnchangedSteering(Api api)
         {
             SwimPath path = NewPath(Vector3.zero);
-            object planner = Started(api, path);
+            var planner = (DolphinJumpPlanner)Started(api, path);
             var before = new List<PathPoint>(path.Future);
             IEnumerator<PathPoint> enumerator = ((IEnumerable<PathPoint>)path.Future).GetEnumerator();
             Require(enumerator.MoveNext(), "future is empty before unchanged steering");
-            api.Steer(planner, path, api.Vector(planner, "SteeringHeading"), FixedDeltaTime);
+            Require(!planner.TryCreateSteerCandidate(path, planner.SteeringHeading, FixedDeltaTime, out var candidate)
+                && candidate == null, "unchanged steering returned a replacement candidate");
             bool invalidated = false;
             try
             {
@@ -714,6 +722,95 @@ namespace OtterLocomotion.EditorTools
             Require(!invalidated, "unchanged steering rebuilt and invalidated Future");
             Require(Same(before, path.Future), "unchanged steering altered Future samples");
             return "Future collection and samples remained untouched";
+        }
+
+        static string LaunchPreview()
+        {
+            SwimPath path = NewPath(Vector3.zero);
+            path.Plan(Screw.Solve(path.Present, path.Present.frame, 0.7f, 0.1f, Vector3.zero, 1), 0.7f);
+            path.Advance(0.13f);
+            var ordinary = new List<PathPoint>(path.Future);
+            var past = new List<PathPoint>(path.Past);
+            PathPoint start = path.Present;
+            float travelled = path.Travelled;
+            var planner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
+            PathPoint Track(float s, Vector3 heading, Vector3 origin) => WaveTarget(s, heading, origin, 0f);
+
+            DolphinJumpPlanner.RouteCandidate Preview()
+            {
+                Require(planner.TryCreateBeginCandidate(path, 0f, Track, out var candidate), "feasible launch proposal was rejected");
+                return candidate;
+            }
+            var blocked = Preview();
+            Require(SameBits(ordinary, path.Future) && SameBits(past, path.Past) && SameBits(start, path.Present)
+                && path.Travelled == travelled && planner.ApexHeight == 0f && planner.RecoveryEnd == 0f
+                && planner.ContactFrameBlendDistance == 0f, "launch replaced the ordinary route/state before clearance");
+            Require(SameBits(start, blocked.Start) && blocked.Samples.Any(p => p.position.y > 0.5f),
+                "launch did not expose the start and samples needed to find the low ceiling");
+
+            // With the ceiling absent, a freshly swept candidate can publish its exact samples.
+            var clear = Preview();
+            var otherPlanner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
+            SwimPath otherPath = NewPath(start.position);
+            otherPath.Plan(Screw.Solve(otherPath.Present, otherPath.Present.frame, 0.7f, 0.1f, Vector3.zero, 1), 0.7f);
+            otherPath.Advance(0.13f); // Same revision, but a different path.
+            Require(!planner.TryCommitCandidate(otherPath, clear) && !otherPlanner.TryCommitCandidate(path, clear),
+                "a launch candidate could be committed by the wrong planner or on the wrong path");
+            Require(planner.TryCommitCandidate(path, clear) && SameBits(clear.Samples, path.Future)
+                && planner.ApexS == clear.ApexS && planner.ApexHeight == clear.ApexHeight
+                && planner.RecoveryEnd == clear.RecoveryEnd,
+                "clear launch did not publish the exact swept route and stage knots");
+            Require(!planner.TryCommitCandidate(path, blocked) && SameBits(clear.Samples, path.Future)
+                && SameBits(start, path.Present) && SameBits(past, path.Past) && path.Travelled == travelled,
+                "committing launch or rejecting its stale sibling rewrote path history or geometry");
+            return "ceiling veto left ordinary travel intact; clear candidate published exactly once";
+        }
+
+        static string SteeringPreview(Api api)
+        {
+            SwimPath path = NewPath(Vector3.zero);
+            var planner = (DolphinJumpPlanner)Started(api, path);
+            path.Advance(0.22f);
+            var clear = new List<PathPoint>(path.Future);
+            var past = new List<PathPoint>(path.Past);
+            PathPoint start = path.Present, target = planner.RecoveryTarget;
+            Vector3 heading = planner.SteeringHeading;
+            float end = planner.RecoveryEnd, apex = planner.ApexS, travelled = path.Travelled;
+
+            DolphinJumpPlanner.RouteCandidate Preview(Vector3 requested)
+            {
+                Require(planner.TryCreateSteerCandidate(path, requested, 0.3f, out var candidate), "feasible steering proposal was rejected");
+                return candidate;
+            }
+            var blocked = Preview(Vector3.right);
+            Require(SameBits(clear, path.Future) && SameBits(heading, planner.SteeringHeading)
+                && SameBits(target, planner.RecoveryTarget) && planner.RecoveryEnd == end && planner.ApexS == apex,
+                "steering replaced the clear route/state before clearance");
+            Require(!clear.Exists(p => p.position.x > 0.05f) && blocked.Samples.Any(p => p.position.x > 0.05f),
+                "fixture did not distinguish the obstructed steer from the clear live route");
+            Require(SameBits(start, blocked.Start) && SameBits(past, path.Past)
+                && SameBits(start, path.Present) && path.Travelled == travelled,
+                "steering preview moved the start or changed travelled history");
+
+            var stale = Preview(Vector3.left);
+            path.Advance(0.019f);
+            var advanced = new List<PathPoint>(path.Future);
+            start = path.Present;
+            past = new List<PathPoint>(path.Past);
+            travelled = path.Travelled;
+            Require(!planner.TryCommitCandidate(path, stale) && SameBits(advanced, path.Future)
+                && SameBits(start, path.Present) && SameBits(past, path.Past) && path.Travelled == travelled
+                && SameBits(heading, planner.SteeringHeading) && SameBits(target, planner.RecoveryTarget)
+                && planner.RecoveryEnd == end && planner.ApexS == apex,
+                "stale steering committed after Advance or changed the still-clear route/state");
+
+            var approved = Preview(Vector3.left);
+            Require(planner.TryCommitCandidate(path, approved) && SameBits(approved.Samples, path.Future)
+                && planner.SteeringHeading.x < 0f && SameBits(past, path.Past) && SameBits(start, path.Present)
+                && SameBits(planner.SteeringHeading, approved.SteeringHeading)
+                && SameBits(planner.RecoveryTarget, approved.RecoveryTarget),
+                "clear steering did not install the swept samples, accepted heading and recovery target");
+            return "rightward proposal vetoed; stale leftward proposal rejected; fresh leftward route committed";
         }
 
         static string Determinism(Api api)
@@ -752,7 +849,9 @@ namespace OtterLocomotion.EditorTools
                 weight = beforeContact.weight,
                 roll = beforeContact.roll,
             };
-            path.MoveTo(actual); // The coordinator records factual contact motion before asking the pure planner to rejoin.
+            (actual.frame * Quaternion.Inverse(beforeContact.frame)).ToAngleAxis(out float angle, out Vector3 axis);
+            actual.turn = axis * (angle * Mathf.Deg2Rad / Vector3.Distance(beforeContact.position, actual.position));
+            RecordContact(path, actual);
             PathPoint contactPresent = path.Present;
             var contactHistory = new List<PathPoint>(path.Past);
             float contactTravelled = path.Travelled;
@@ -821,7 +920,7 @@ namespace OtterLocomotion.EditorTools
                 frame = before.frame,
                 weight = before.weight,
             };
-            path.MoveTo(actual);
+            RecordContact(path, actual);
             Vector3 horizontal = Horizontal(actual.Ahead);
             PathPoint safeEntry = new PathPoint
             {
@@ -863,7 +962,7 @@ namespace OtterLocomotion.EditorTools
                 frame = before.frame,
                 weight = before.weight,
             };
-            path.MoveTo(actual);
+            RecordContact(path, actual);
             PathPoint safeEntry = new PathPoint
             {
                 position = OnSurface(actual.position + Horizontal(actual.Ahead) * 0.05f),
@@ -898,7 +997,7 @@ namespace OtterLocomotion.EditorTools
                 frame = PathPoint.Facing((before.Ahead + new Vector3(0.03f, -0.02f, 0f)).normalized, false, before.frame),
                 weight = before.weight,
             };
-            path.MoveTo(actual);
+            RecordContact(path, actual);
             float at = path.Travelled;
             string stageBefore = api.Stage(planner, at);
             Vector3 horizontal = Vector3.ProjectOnPlane(actual.Ahead, Vector3.up).normalized;
@@ -932,7 +1031,7 @@ namespace OtterLocomotion.EditorTools
                 frame = PathPoint.Facing((path.Present.Ahead + new Vector3(0.02f, -0.01f, 0f)).normalized, false, path.Present.frame),
                 weight = path.Present.weight,
             };
-            path.MoveTo(actual);
+            RecordContact(path, actual);
             Vector3 horizontal = Vector3.ProjectOnPlane(actual.Ahead, Vector3.up).normalized;
             PathPoint safeEntry = new PathPoint
             {
@@ -979,7 +1078,7 @@ namespace OtterLocomotion.EditorTools
                 frame = beforeContact.frame,
                 weight = beforeContact.weight,
             };
-            path.MoveTo(actual);
+            RecordContact(path, actual);
             horizontal = Horizontal(actual.Ahead);
             PathPoint safeEntry = new PathPoint
             {
@@ -1293,14 +1392,21 @@ namespace OtterLocomotion.EditorTools
             const float Surface = -0.04f;
             SwimPath path = NewPath(new Vector3(0f, Surface - 0.10f, 0f));
             var planner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
-            Require(planner.Begin(path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)), "rejoin fixture did not begin");
+            Require(BeginFixture(planner, path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)), "rejoin fixture did not begin");
             float anchor = planner.ApexS - 0.38f;
             PathPoint originalJoin = path.Sample(anchor);
             PathPoint originalLater = path.Sample(anchor + 0.12f);
             path.Advance(0.38f);
+            Require(planner.TryCreateSteerCandidate(path, Vector3.right, 0.3f, out var unswept),
+                "feasible steer needed for contact invalidation was rejected");
             PathPoint contact = path.Present;
+            contact.turn = contact.turnChange = Vector3.zero;
+            PathPoint backwards = contact;
+            backwards.position -= 0.016f * contact.Ahead;
             contact.position += 0.025f * Vector3.right + 0.01f * contact.Ahead;
-            path.MoveTo(contact); // This invalidates SwimPath.Future, but the planner knows the last approved route.
+            RecordContact(path, backwards, contact);
+            Require(!planner.TryCommitCandidate(path, unswept) && path.Future.Count == 0,
+                "recording actual contact did not expire the earlier steering candidate");
             var past = new List<PathPoint>(path.Past);
             var future = new List<PathPoint>(path.Future);
             float oldEnd = planner.RecoveryEnd;
@@ -1327,11 +1433,11 @@ namespace OtterLocomotion.EditorTools
             Require(SameBits(past, path.Past) && SameBits(future, path.Future) && planner.RecoveryEnd == oldEnd,
                 "candidate creation changed the live route before clearance");
             Require(candidate.Samples.Count > 20, "no sweepable samples");
-            Require(planner.TryCommitCollisionCandidate(path, candidate), "validated connector could not be committed");
+            Require(planner.TryCommitCandidate(path, candidate), "validated connector could not be committed");
             Require(SameBits(past, path.Past) && SameBits(candidate.Samples, path.Future),
                 "commit changed history or geometry tested by the sweep");
             CheckWaterAndTrack(api, planner, path, Surface, 0f);
-            return $"transported contact frame, rejoined {connector:F3} m ahead, then committed the exact swept samples";
+            return $"recorded backwards contact, expired the steer, rejoined {connector:F3} m ahead and committed the swept samples";
         }
 
         static string SafeEntryPreview(Api api)
@@ -1339,7 +1445,7 @@ namespace OtterLocomotion.EditorTools
             const float Surface = 0.09f;
             SwimPath path = NewPath(new Vector3(0f, Surface - 0.04f, 0f));
             var planner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
-            Require(planner.Begin(path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)), "safe-entry fixture did not begin");
+            Require(BeginFixture(planner, path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)), "safe-entry fixture did not begin");
             path.Advance(0.83f);
             var past = new List<PathPoint>(path.Past);
             var future = new List<PathPoint>(path.Future);
@@ -1352,8 +1458,8 @@ namespace OtterLocomotion.EditorTools
             Require(SameBits(past, path.Past) && SameBits(future, path.Future) && planner.RecoveryEnd == oldEnd,
                 "uncommitted safe-entry candidate mutated live state");
             Require(planner.TryCreateSafeEntryCandidate(path, entry, 0f, default, out var stale), "sibling candidate rejected fixture");
-            Require(planner.TryCommitCollisionCandidate(path, candidate), "feasible shortened entry could not be committed");
-            Require(!planner.TryCommitCollisionCandidate(path, stale), "sibling collision candidate was committable after the route changed");
+            Require(planner.TryCommitCandidate(path, candidate), "feasible shortened entry could not be committed");
+            Require(!planner.TryCommitCandidate(path, stale), "sibling collision candidate was committable after the route changed");
             Require(SameBits(candidate.Samples, path.Future),
                 "failed stale commit changed the route");
             CheckWaterAndTrack(api, planner, path, Surface, 0f);
@@ -1365,21 +1471,22 @@ namespace OtterLocomotion.EditorTools
             const float Surface = 0.13f;
             SwimPath path = NewPath(new Vector3(0f, Surface - 0.10f, 0f));
             var planner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
-            Require(planner.Begin(path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)), "crossing rejoin fixture did not begin");
+            Require(BeginFixture(planner, path, Surface, (s, heading, origin) => WaveTarget(s, heading, origin, Surface)), "crossing rejoin fixture did not begin");
             float apex = planner.ApexS;
             float joinAt = planner.AirborneEnd + 0.24f;
             PathPoint oldJoin = path.Sample(joinAt);
             path.Advance(apex + 0.045f);
             PathPoint contact = path.Present;
             contact.position += 0.02f * Vector3.right + 0.007f * contact.Ahead;
-            path.MoveTo(contact);
+            contact.turn = contact.turnChange = Vector3.zero;
+            RecordContact(path, contact);
             Require(planner.TryCreateRejoinCandidate(path, joinAt, 0f, default, out var candidate),
                 "a smooth rejoin straddling the original water crossing was rejected");
             PathPoint joined = candidate.Sample(candidate.CollisionConnectorEnd - path.Travelled);
             Require(Vector3.Distance(joined.position, oldJoin.position) < 1e-5f
                 && Vector3.Distance(joined.turn, oldJoin.turn) < 1e-4f, "connector did not meet the original reentry path");
             Require(candidate.ApexS == apex && !candidate.ApexAbandoned, "already-travelled apex changed");
-            Require(planner.TryCommitCollisionCandidate(path, candidate), "crossing connector could not commit");
+            Require(planner.TryCommitCandidate(path, candidate), "crossing connector could not commit");
             Require(planner.StageAt(path.Travelled) == DolphinJumpStage.Airborne, "reroute advanced the current stage prematurely");
             CheckWaterAndTrack(api, planner, path, Surface, 0f);
             return "connected to the original underwater suffix and recomputed the descending crossing on the connector";
@@ -1389,7 +1496,7 @@ namespace OtterLocomotion.EditorTools
         {
             SwimPath path = NewPath(Vector3.zero);
             var planner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
-            Require(planner.Begin(path, 0f, (s, heading, origin) => WaveTarget(s, heading, origin, 0f)), "bypass fixture did not begin");
+            Require(BeginFixture(planner, path, 0f, (s, heading, origin) => WaveTarget(s, heading, origin, 0f)), "bypass fixture did not begin");
             PathPoint waypoint = path.Sample(0.8f);
             waypoint.position += 0.08f * Vector3.right;
             path.Advance(0.20f);
@@ -1402,7 +1509,7 @@ namespace OtterLocomotion.EditorTools
             Require(found && SameBits(live, path.Future), "preview missed its waypoint or published before sweep");
             path.Advance(0.01f);
             var advanced = new List<PathPoint>(path.Future);
-            Require(!planner.TryCommitCollisionCandidate(path, candidate) && SameBits(advanced, path.Future),
+            Require(!planner.TryCommitCandidate(path, candidate) && SameBits(advanced, path.Future),
                 "candidate could be committed from a different Present");
             return "preview passed the lateral waypoint exactly and was stale after a 1 cm advance";
         }
@@ -1412,7 +1519,7 @@ namespace OtterLocomotion.EditorTools
             var planner = new DolphinJumpPlanner(new DolphinJumpSettings(), BodyLength, 0.37f);
             SwimPath path = NewPath(Vector3.zero);
             int steeredQueries = 0;
-            Require(planner.Begin(path, 0f, (s, heading, origin) =>
+            Require(BeginFixture(planner, path, 0f, (s, heading, origin) =>
             {
                 Vector3 position = origin + 3.5f * heading;
                 if (heading.x > 0.01f) steeredQueries++;
@@ -1425,7 +1532,7 @@ namespace OtterLocomotion.EditorTools
             var future = new List<PathPoint>(path.Future);
             float travelled = path.Travelled, end = planner.RecoveryEnd;
             Vector3 headingBefore = planner.SteeringHeading;
-            Require(!planner.Steer(path, Vector3.right, 0.3f) && steeredQueries > 0,
+            Require(!planner.TryCreateSteerCandidate(path, Vector3.right, 0.3f, out _) && steeredQueries > 0,
                 "steering published a recovery endpoint as high as the apex (or never evaluated it)");
             Require(SameBits(path.Present, present) && SameBits(path.Past, past) && SameBits(path.Future, future)
                 && path.Travelled == travelled && planner.RecoveryEnd == end && SameBits(planner.RecoveryTarget, target)
@@ -1452,6 +1559,26 @@ namespace OtterLocomotion.EditorTools
             Require(maxDifference < 0.035f && maxCurvature <= 1f / (0.45f * BodyLength) * 1.02f,
                 $"dense path samples disagree on turn by {maxDifference:F4}/m (position curvature {maxCurvature:F4}/m)");
             return $"dense positions, tangents and turn agreed (max turn error {maxDifference:F4}/m)";
+        }
+
+        // These geometry fixtures have no obstacles; production callers sweep before explicit commit.
+        static bool BeginFixture(DolphinJumpPlanner planner, SwimPath path, float surfaceY, Func<float, Vector3, Vector3, PathPoint> track) =>
+            planner.TryCreateBeginCandidate(path, surfaceY, track, out var candidate) && planner.TryCommitCandidate(path, candidate);
+
+        static void RecordContact(SwimPath path, params PathPoint[] measured)
+        {
+            PathPoint start = path.Present;
+            int first = path.Past.Count;
+            path.RecordContactMotion(measured);
+            Require(path.Future.Count == 0 && path.Past.Count > first && SamePose(path.Past[first], start),
+                "contact did not clear stale Future or retain the exact pre-contact Present");
+            int next = 0;
+            for (int i = first + 1; i < path.Past.Count && next < measured.Length - 1; i++)
+                if (SamePose(path.Past[i], measured[next])) next++;
+            Require(next == measured.Length - 1 && SamePose(path.Present, measured[next]),
+                "contact did not retain all exact measured positions and display frames in order");
+
+            bool SamePose(PathPoint a, PathPoint b) => SameBits(a.position, b.position) && SameBits(a.frame, b.frame);
         }
 
         static object Started(Api api, SwimPath path, float bodyLength = BodyLength)

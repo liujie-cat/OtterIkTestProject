@@ -84,17 +84,20 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 
 纯规划 API：
 
-- `Begin(path, waterSurfaceY, ordinaryTrack)` 快照水平水面和设置。`ordinaryTrack` 是纯回调，接收
+- `TryCreateBeginCandidate(path, waterSurfaceY, ordinaryTrack, out candidate)` 快照水平水面和设置，但尚不激活跃水。
+  `ordinaryTrack` 是纯回调，接收
   **`SwimPath` 起点起算的累计米数**、本次接受的水平航向和 `Recovery` 起点位置。用冻结的起跳相位和波长
   计算该距离的普通轨道 `PathPoint`（世界位置、标架、`turn`）；若水平轨道是局部生成的，可以用恢复起点作锚。
   规划器可能反复求值以匹配恢复曲线的实际弧长，不会把返回点旋转、移高或吸附到曲线端点。
   `AirborneEnd` 是下行穿越水面的位置，`ReentryEnd` 是水面以下 `reentryDepthBL * bodyLength` 的位置。
 - 阶段和 `ApexS` 从本次起跳起算；实时前进使用 `SplitAdvance` 给出的 `Future` 精确节点距离，
-  包括不足 1 µm 的剩余距离。转向保留已批准的 look-ahead 段；不合格的计划不改动当前路径或阶段。
+  包括不足 1 µm 的剩余距离。`TryCreateSteerCandidate` 保留已批准的 look-ahead 段；无变化或不可行时不生成候选。
 - 接触后调用 `TryCreateRejoinCandidate`（可以给绕障 waypoint）或 `TryCreateSafeEntryCandidate`，
-  传入尚未消耗的标架修正距离和目标标架。协调者用候选的 `Start`、`Samples` / `Sample(s)` 扫掠和检查净空，
-  然后才调用 `TryCommitCollisionCandidate`。放弃预览不改变路径；推进路径、修改路径或提交另一候选后，
-  旧候选不能提交。重并入优先保留原路线，只有终点的累计距离使普通轨道目标发生变化时才重求恢复并入。
+  传入尚未消耗的标架修正距离和目标标架。重并入优先保留原路线，只有终点的累计距离使普通轨道目标发生变化
+  时才重求恢复并入。
+- 起跳、转向和避障都返回只读的 `RouteCandidate`。协调者用 `Start`、`Samples` / `Sample(s)` 扫掠和检查净空，
+  通过后才调用 `TryCommitCandidate`。放弃预览不改变当前路线或规划器状态；推进路径、修改路径或提交另一候选后，
+  旧候选不能提交。
 
 普通转弯/翻身仍由 `ManeuverPlanner` 负责；跃水期间它暂停拥有未来段，不能与
 `DolphinJumpPlanner` 同步调用 `SwimPath.Plan`。跃水结束后从当前 `PathPoint`（包括当前曲率）把所有权交还，
@@ -196,13 +199,14 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 
 任何实际接触都先使旧未来失效。该物理步结束时，胸口碰撞前后的位移是必须记录的**实际已走运动**，但它的首尾
 弦绝不直接成为一个无上限的新切线。实现须优先使用本步可取得的 contact-motion 位置（求解前位置、连续碰撞/接触
-位置和求解后实际胸口位置）按实际行进次序重采样；若只有首尾位置，则构造从碰撞前 `Present` 位置与标架到实际
-胸口位置的单调 connector。这里“单调”指沿本步实际位移的进度不倒退、不产生环或越过实际终点，而不是把两点
-简化为直线。
+位置和求解后实际胸口位置）按实际行进次序重采样。`SwimPath.RecordContactMotion` 从碰撞前 `Present` 开始，
+记录实测位移并精确保留实测点：只在相邻实测位置之间插值，不从显示标架推断位置，所以实际后退时不会凭空向前
+或越过实测终点。只有首尾位置时也独立插值位置和显示标架。
 
 该实测/重建段以先前 `Present.frame` 开始，沿各小段平行传输标架，并限制每个样点的显示标架变化；朝接触后运动
 方向所需的剩余标架修正至少分布在 `contactFrameBlendBL * bodyLength` 的累计路径上，未能在本步实测段内完成的
-部分继续由后续 connector 承担。这样胸、臀和尾依次读到有界的标架变化，不会因为一帧的接触弦而折转或 snap。
+部分继续由后续 connector 承担。协调者把已限制的显示标架交给 `RecordContactMotion`；它不会用位移弦替换标架。
+这样胸、臀和尾依次读到有界的标架变化，不会因为一帧的接触弦而折转或 snap。
 这些重采样点作为本物理步唯一新增的 travelled history 依序追加并推进 `Travelled`；碰撞前已经存在的 `Past`
 逐点不可变，不得移动、旋转、删除或重采样。
 
