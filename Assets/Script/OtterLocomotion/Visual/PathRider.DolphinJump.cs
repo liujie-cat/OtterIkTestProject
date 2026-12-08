@@ -5,12 +5,32 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
+    [System.Flags]
+    internal enum JumpRejectCondition
+    {
+        None = 0,
+        AlreadyActive = 1 << 0,
+        Controls = 1 << 1,
+        BrainOrWater = 1 << 2,
+        RecordingOrPath = 1 << 3,
+        PostureManeuver = 1 << 4,
+        Standing = 1 << 5,
+        Gait = 1 << 6,
+        Dive = 1 << 7,
+        Braking = 1 << 8,
+        Clearance = 1 << 9,
+        PlannerCandidate = 1 << 10,
+        Timeout = 1 << 11,
+    }
+
     public partial class PathRider
     {
         private const float RecoveryBaselineAccel = 1.5f; // Desired maximum heave feed-forward from the baseline blend (m/s²).
+        private const float JumpRequestTimeout = 2f;
         private OtterControls jumpControls;
         private DolphinJumpRuntime jump;
         private bool jumpRequested;
+        private float jumpRequestedAt;
         private Coroutine jumpSteps;
         private SphereCollider jumpCollider;
         private bool blendingJumpHeave, followingJumpWave;
@@ -18,6 +38,7 @@ namespace OtterLocomotion
         private float jumpForceBlend, recoveryRate, recoverySeamLength, recoveryBaselineLength;
         private DolphinJumpWave recoveryWave;
         private Vector3 lastRecoveryChest, recoverySeam;
+        internal JumpRejectCondition LastJumpReject { get; private set; }
 
         /// <summary>PathRider owns rigidbody translation through all four stages, including recovery.</summary>
         public bool JumpActive => jump != null && jump.Active;
@@ -67,18 +88,39 @@ namespace OtterLocomotion
 
         private void OnControl(ControlEvent e)
         {
-            if (e.kind == ControlEventKind.Jump && !JumpActive) jumpRequested = true;
+            if (e.kind == ControlEventKind.Jump && !JumpActive && !jumpRequested)
+            {
+                jumpRequested = true;
+                jumpRequestedAt = e.time;
+            }
         }
 
         private void StartRequestedJump()
         {
             if (!jumpRequested) return;
-            jumpRequested = false;
-            if (JumpActive || jumpControls == null || !jumpControls.isActiveAndEnabled || brain == null || water == null
-                || !recording || path == null || OnPostureManeuver || Standing > 1e-3f
-                || jumpControls.Gears.Gait != Gait.Dolphin || jumpControls.Gears.Underwater || jumpControls.Gears.Braking
-                || (dive != null && (dive.Under || dive.DivingOrSurfacing || dive.Weight > 1e-3f)))
+            LastJumpReject = JumpRejectCondition.None;
+            if (Time.time - jumpRequestedAt >= JumpRequestTimeout) LastJumpReject |= JumpRejectCondition.Timeout;
+            if (JumpActive) LastJumpReject |= JumpRejectCondition.AlreadyActive;
+            if (jumpControls == null || !jumpControls.isActiveAndEnabled) LastJumpReject |= JumpRejectCondition.Controls;
+            if (brain == null || water == null) LastJumpReject |= JumpRejectCondition.BrainOrWater;
+            if (!recording || path == null) LastJumpReject |= JumpRejectCondition.RecordingOrPath;
+            if (OnPostureManeuver) LastJumpReject |= JumpRejectCondition.PostureManeuver;
+            if (Standing > 1e-3f) LastJumpReject |= JumpRejectCondition.Standing;
+            if (jumpControls != null)
+            {
+                if (jumpControls.Gears.Gait != Gait.Dolphin) LastJumpReject |= JumpRejectCondition.Gait;
+                if (jumpControls.Gears.Underwater
+                    || (dive != null && (dive.Under || dive.DivingOrSurfacing || dive.Weight > 1e-3f)))
+                    LastJumpReject |= JumpRejectCondition.Dive;
+                if (jumpControls.Gears.Braking) LastJumpReject |= JumpRejectCondition.Braking;
+            }
+            if (LastJumpReject == JumpRejectCondition.PostureManeuver) return;
+            if (LastJumpReject != JumpRejectCondition.None)
+            {
+                jumpRequested = false;
                 return;
+            }
+            jumpRequested = false;
 
             DolphinJumpSettings settings = (jumpControls.dolphinJump ?? new DolphinJumpSettings()).Sanitized(out bool adjusted);
             if (adjusted) Debug.LogWarning("[PathRider] Invalid dolphin jump settings were clamped for this jump.", this);
@@ -88,6 +130,7 @@ namespace OtterLocomotion
             Vector3 chest = body.position + body.rotation * chestFromBody;
             if (chest.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.SurfaceY)
             {
+                LastJumpReject |= JumpRejectCondition.Clearance;
                 Debug.LogWarning("[PathRider] Dolphin jump apex does not clear the water at this launch point.", this);
                 return;
             }
@@ -111,7 +154,11 @@ namespace OtterLocomotion
             float reachScale = 1f + 0.18f * Mathf.Clamp01(pace / Cruise - 1f);
             var runtime = new DolphinJumpRuntime(body, path, water, settings, length, chestFromBody,
                 headReach, tailReach, pace, reachScale, wave, pose);
-            if (!runtime.TryBegin()) return;
+            if (!runtime.TryBegin())
+            {
+                LastJumpReject |= JumpRejectCondition.PlannerCandidate;
+                return;
+            }
 
             jump = runtime;
             jumpForceBlend = settings.forceBlendBL * length;

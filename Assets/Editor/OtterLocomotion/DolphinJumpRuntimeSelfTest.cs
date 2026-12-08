@@ -250,6 +250,7 @@ namespace OtterLocomotion.EditorTools
                 Check("the body envelope rejects a launch the chest ray would miss", Envelope);
                 Check("physically steered jumps retain the exact apex and yaw limits", Steering);
                 Check("active jump cannot retrigger or queue another jump", NoRetrigger);
+                Check("pending seam jumps cancel on invalid state and timeout", PendingCancellation);
                 Check("handoff preserves position, velocity, phase and travelled spine history", Handoff);
                 Check("launch is anchored on actual chest without modifying prior history", LaunchSeam);
                 Check("exact physical apex also has horizontal velocity", ApexTangent);
@@ -406,6 +407,69 @@ namespace OtterLocomotion.EditorTools
             Call(f.rider, "StartRequestedJump");
             Require(!f.Active && f.Requests == 1, "a press was replayed when recovery finished");
             return "extra presses in all four stages were consumed, never replayed";
+        }
+
+        static string PendingCancellation()
+        {
+            void Pending(Fixture f)
+            {
+                Set(f.rider, "maneuvering", true);
+                f.Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
+                f.Input(GestureKind.GoRelease);
+                f.Input(GestureKind.GoPress);
+                Require(f.Requests == 1, "posture seam did not publish one Jump");
+                Call(f.rider, "StartRequestedJump");
+                Require((bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
+                    "the sole posture rejection was not retained");
+            }
+
+            void RequireConsumed(Fixture f, string state)
+            {
+                Require(!(bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
+                    $"{state} left a pending request");
+                Set(f.rider, "maneuvering", false);
+                Call(f.rider, "StartRequestedJump");
+                Require(!f.Active, $"{state} replayed a pending request");
+            }
+
+            using (var f = new Fixture())
+            {
+                Pending(f);
+                f.Input(GestureKind.BackPress);
+                Call(f.rider, "StartRequestedJump");
+                RequireConsumed(f, "back");
+            }
+            using (var f = new Fixture())
+            {
+                Pending(f);
+                f.Input(GestureKind.DivePress);
+                Call(f.rider, "StartRequestedJump");
+                RequireConsumed(f, "dive");
+            }
+            using (var f = new Fixture())
+            {
+                Pending(f);
+                Set(f.rider, "jumpRequestedAt", Time.time - 3f);
+                Call(f.rider, "StartRequestedJump");
+                RequireConsumed(f, "timeout");
+            }
+            using (var f = new Fixture())
+            {
+                f.Begin();
+                f.DriveTo(DolphinJumpStage.Airborne);
+                Set(f.rider, "jumpRequested", true);
+                Set(f.rider, "jumpRequestedAt", Time.time);
+                Call(f.rider, "StartRequestedJump");
+                Require(!(bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
+                    "airborne jump retained a pending request");
+                f.DriveTo(DolphinJumpStage.Recovery);
+                Set(f.rider, "jumpRequested", true);
+                Set(f.rider, "jumpRequestedAt", Time.time);
+                Call(f.rider, "StartRequestedJump");
+                Require(!(bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
+                    "recovery retained a pending request");
+            }
+            return "back, dive, timeout, airborne and recovery each consumed the request without replay";
         }
 
         static string Steering()

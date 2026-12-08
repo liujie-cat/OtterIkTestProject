@@ -30,6 +30,14 @@ namespace OtterLocomotion
             Vector2 ScreenPosition { get; }
         }
 
+        /// <summary>Optional edge reports for scripted input that reproduces a physical keyboard re-press.</summary>
+        public interface IKeyDownInput
+        {
+            bool GoDown { get; }
+            bool BackDown { get; }
+            bool DiveDown { get; }
+        }
+
         [Tooltip("Picks the otter up, shifts up, held cruising sprints, and in the dolphin wave jumps.")]
         public KeyCode goKey = KeyCode.W;
         [Tooltip("Shifts down, parked lets the otter go; held, brakes to a stop and lets it go.")]
@@ -164,6 +172,12 @@ namespace OtterLocomotion
                 GoHeld = InputOverride.Go;
                 BackHeld = InputOverride.Back;
                 DiveHeld = InputOverride.Dive;
+                if (InputOverride is IKeyDownInput edges)
+                {
+                    goDown = edges.GoDown;
+                    backDown = edges.BackDown;
+                    diveDown = edges.DiveDown;
+                }
                 screen = InputOverride.ScreenPosition;
             }
             else

@@ -211,8 +211,7 @@ namespace OtterLocomotion
                             Selected = true;
                             events.Add(new ControlEvent { kind = ControlEventKind.Select, time = time });
                         }
-                        else if (JumpEligible && !b.divingOrSurfacing && !b.maneuvering && !b.postureManeuver)
-                            jumpPress = true;
+                        else if (JumpEligible && !b.divingOrSurfacing) jumpPress = true;
                         else if (Gear < Gear.Cruise) Shift(Underwater ? Gear.Cruise : Gear + 1, "go", time, events);
                         break;
                     case GestureKind.GoHoldBegin:

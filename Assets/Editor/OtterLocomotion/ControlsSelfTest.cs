@@ -25,7 +25,7 @@ namespace OtterLocomotion.EditorTools
             readonly ControlGestures input = new ControlGestures();
             readonly List<Gesture> gestures = new List<Gesture>();
             public float time, speedBL;
-            public bool airborne, underwater, divingOrSurfacing, maneuvering, jumping;
+            public bool airborne, underwater, divingOrSurfacing, maneuvering, postureManeuver, jumping;
             /// <summary>The keyboard reports each key going down, as OtterControls reads it; off, only the polled state comes through.</summary>
             public bool keyEvents = true;
             bool wasGo, wasBack, wasDive;
@@ -45,6 +45,7 @@ namespace OtterLocomotion.EditorTools
             {
                 position = Vector3.zero, head = head, forward = forward, speedBL = speedBL, airborne = airborne,
                 underwater = underwater, divingOrSurfacing = divingOrSurfacing, maneuvering = maneuvering, jumping = jumping,
+                postureManeuver = postureManeuver,
             };
 
             public Sim Run(float seconds, bool go = false, bool back = false, bool onOtter = false, bool dive = false)
@@ -301,9 +302,10 @@ namespace OtterLocomotion.EditorTools
             Check("W pressed airborne is consumed even if its hold begins after landing", s.Jumps == 0 && !s.gears.Accelerating, s);
 
             s = InWave().LetGo();
-            s.maneuvering = true;
+            s.postureManeuver = true;
             s.Go();
-            Check("Dolphin W cannot queue a jump during a posture maneuver", s.Jumps == 0, s);
+            Check("GearMachine publishes a currently eligible Dolphin W despite a posture seam",
+                s.Jumps == 1, s);
 
             s = InWave().LetGo().Under(false, moving: true).Go();
             Check("Dolphin W cannot queue a jump during dive or surfacing transition", s.Jumps == 0, s);
