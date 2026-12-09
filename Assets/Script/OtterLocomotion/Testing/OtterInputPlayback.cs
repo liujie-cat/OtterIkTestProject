@@ -15,10 +15,10 @@ namespace OtterLocomotion.Testing
     /// </summary>
     [DefaultExecutionOrder(-100)]
     [DisallowMultipleComponent]
-    public class OtterInputPlayback : MonoBehaviour, OtterControls.IInput
+    public class OtterInputPlayback : MonoBehaviour, OtterControls.IInput, OtterControls.IJumpInput
     {
         /// <summary>Go and Steer pick the otter up first with a press of the go key if it is not picked up yet.</summary>
-        public enum Action { Idle, Go, GoHold, Steer, Back, BackHold, Dive, DiveHold }
+        public enum Action { Idle, Go, GoHold, Steer, Back, BackHold, Dive, DiveHold, Jump }
 
         [Serializable]
         public struct Segment
@@ -43,7 +43,7 @@ namespace OtterLocomotion.Testing
                 this.sweepDegPerSec = sweepDegPerSec;
             }
 
-            public bool Points => action == Action.Go || action == Action.GoHold || action == Action.Steer;
+            public bool Points => action == Action.Go || action == Action.GoHold || action == Action.Steer || action == Action.Jump;
         }
 
         public OtterControls controls;
@@ -63,6 +63,7 @@ namespace OtterLocomotion.Testing
         public bool Go { get; private set; }
         public bool Back { get; private set; }
         public bool Dive { get; private set; }
+        public bool JumpDown { get; private set; }
         public Vector2 ScreenPosition { get; private set; }
         public bool Finished { get; private set; }
         public int SegmentIndex { get; private set; } = -1;
@@ -74,7 +75,7 @@ namespace OtterLocomotion.Testing
         private float startTime;
         private int previousCaptureFramerate;
         private Vector3 pointed;
-        private bool pickUp, holdOn;
+        private bool pickUp, holdOn, jumpSent;
 
         /// <summary>
         /// Every gear and gesture of the controls once: picking it up and steering it, the go key up to slow and to
@@ -91,9 +92,8 @@ namespace OtterLocomotion.Testing
             new Segment("slow: go, cruise", 3.0f, Action.Go, 0f),
             new Segment("cruise: straight on the belly", 2.5f, Action.Idle),
             new Segment("cruise: steer left 90", 3.0f, Action.Steer, -90f),
-            new Segment("cruise: hold go, sprint", 3.5f, Action.GoHold, -90f),
-            new Segment("sprint: let go in the wave", 0.3f, Action.Idle),
-            new Segment("sprint: go, jump", 1.2f, Action.Go, -90f),
+            new Segment("cruise: hold go, sprint", 3.32f, Action.GoHold, -90f),
+            new Segment("sprint: hold W and tap E, jump", 1.20f, Action.Jump, -90f),
             new Segment("sprint: glide out of the wave", 3.0f, Action.Idle),
             new Segment("cruise: back, slow", 3.0f, Action.Back),
             new Segment("slow: hold back, brake and let go of it", 2.0f, Action.BackHold),
@@ -186,15 +186,14 @@ namespace OtterLocomotion.Testing
             new Segment("sprint: let go, glide", 2.5f, Action.Idle),
         };
 
-        /// <summary>One Dolphin re-press, followed by pointer-only steering and an ordinary cruise after recovery.</summary>
+        /// <summary>W held into Dolphin plus one E press, followed by pointer-only steering and an ordinary cruise after recovery.</summary>
         public static List<Segment> JumpScript() => new List<Segment>
         {
             new Segment("parked: idle", 1.0f, Action.Idle),
             new Segment("parked: pick it up, go, slow", 1.5f, Action.Go),
             new Segment("slow: go, cruise", 2.0f, Action.Go),
             new Segment("cruise: hold W into Dolphin", 3.5f, Action.GoHold),
-            new Segment("Dolphin: release W", 0.18f, Action.Idle),
-            new Segment("Dolphin: press W once to jump", 0.90f, Action.Go),
+            new Segment("Dolphin: keep W held and tap E, jump", 0.68f, Action.Jump),
             new Segment("jump: guide right", 0.70f, Action.Steer, 14f, 3f),
             new Segment("jump: guide left", 0.85f, Action.Steer, -14f, 3f),
             new Segment("jump: ease back toward straight for reentry", 4.4f, Action.Steer, -8f, 3f),
@@ -385,7 +384,7 @@ namespace OtterLocomotion.Testing
             }
             if (index >= segments.Count)
             {
-                Go = Back = Dive = false;
+                Go = Back = Dive = JumpDown = false;
                 Finished = true;
                 return;
             }
@@ -394,21 +393,29 @@ namespace OtterLocomotion.Testing
                 SegmentIndex = index;
                 SegmentStartTime = Time.time;
                 var action = segments[index].action;
+                jumpSent = false;
                 pickUp = (action == Action.Steer || action == Action.Go) && !controls.Gears.Selected;
-                // a hold going on from the segment before is not let go between them: a fresh go press in the wave jumps
+                // A hold going on from the segment before is not let go between matching hold segments.
                 holdOn = index > 0 && segments[index - 1].action == action && (action == Action.GoHold || action == Action.BackHold || action == Action.DiveHold);
             }
 
             var s = segments[index];
             float u = Time.time - SegmentStartTime;
             bool InTap(float from) => u >= from && u < from + tap;
+            JumpDown = false;
             Go = s.action switch
             {
                 Action.Go => InTap(lead) || pickUp && InTap(lead + tap + gap),
                 Action.GoHold => holdOn || u >= lead,
+                Action.Jump => true,
                 Action.Steer => pickUp && InTap(lead),
                 _ => false,
             };
+            if (s.action == Action.Jump && u >= lead && !jumpSent)
+            {
+                JumpDown = true;
+                jumpSent = true;
+            }
             Back = s.action switch
             {
                 Action.Back => InTap(lead),

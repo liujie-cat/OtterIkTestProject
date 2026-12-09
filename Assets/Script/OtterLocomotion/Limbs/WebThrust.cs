@@ -353,7 +353,7 @@ namespace OtterLocomotion
             // the frames' pushes since the last physics step, each counted once: averaged over the frames and held for
             // the step, one frame's push between steps would count 1.2 times and two frames' 0.6 times at 60 frames a
             // second, and a kick in step with that would push harder or softer every time
-            body.AddForce(impulse, ForceMode.Impulse);
+            body.AddForce(track != null && track.SwimCurveOwnsMotion ? Vector3.up * impulse.y : impulse, ForceMode.Impulse);
             impulse = Vector3.zero;
         }
 

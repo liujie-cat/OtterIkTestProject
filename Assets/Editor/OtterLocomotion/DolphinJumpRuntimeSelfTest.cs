@@ -136,21 +136,37 @@ namespace OtterLocomotion.EditorTools
             {
                 time += 0.11f;
                 var gestures = Array.ConvertAll(input, kind => new Gesture { kind = kind, time = time });
+                StepInput(new List<Gesture>(gestures), false);
+            }
+
+            public void PressJump()
+            {
+                time += 0.11f;
+                StepInput(new List<Gesture>(), true);
+            }
+
+            void StepInput(List<Gesture> gestures, bool jumpPressed)
+            {
+                foreach (var gesture in gestures)
+                {
+                    if (gesture.kind == GestureKind.GoPress) Set(controls, "<GoHeld>k__BackingField", true);
+                    if (gesture.kind == GestureKind.GoRelease) Set(controls, "<GoHeld>k__BackingField", false);
+                }
                 var events = new List<ControlEvent>();
-                controls.Gears.Step(controls.gears, new List<Gesture>(gestures), time, Vector3.forward * 10f, true, GearBody(), events);
+                controls.Gears.Step(controls.gears, gestures, time, Vector3.forward * 10f, true, GearBody(), events, jumpPressed);
                 var handler = (Action<ControlEvent>)typeof(OtterControls).GetField("Control", Instance).GetValue(controls);
                 foreach (var e in events) handler?.Invoke(e);
             }
 
             public void Request(float? launchPaceBL = null)
             {
+                int before = Requests;
                 Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
                 Require(controls.Gears.Gait == Gait.Dolphin, "fixture did not enter Dolphin");
                 Call(rider, "StartRequestedJump");
                 Require(!Active, "holding the sprint press started a jump");
-                Input(GestureKind.GoRelease);
-                Input(GestureKind.GoPress);
-                Require(Requests == 1, "release/repress did not emit exactly one Jump");
+                PressJump();
+                Require(Requests == before + 1, "W held plus one E press did not emit exactly one Jump");
                 if (launchPaceBL is float pace) body.velocity = Vector3.forward * (pace * length);
                 Call(rider, "StartRequestedJump");
             }
@@ -170,8 +186,7 @@ namespace OtterLocomotion.EditorTools
 
             public void RepeatPress()
             {
-                Input(GestureKind.GoRelease);
-                Input(GestureKind.GoPress);
+                PressJump();
                 Call(rider, "StartRequestedJump");
             }
 
@@ -196,6 +211,17 @@ namespace OtterLocomotion.EditorTools
                 Request(launchPaceBL);
                 Require(Active && Stage == DolphinJumpStage.Launch && path.Future.Count > 0,
                     "the emitted Jump was never consumed into a committed Launch");
+            }
+
+            public void BeginWithAim(Vector3 direction)
+            {
+                Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
+                Call(rider, "StartRequestedJump");
+                PressJump();
+                Set(controls.Gears, "<Heading>k__BackingField", direction.normalized);
+                Call(rider, "StartRequestedJump");
+                Require(Active && Stage == DolphinJumpStage.Launch && path.Future.Count > 0,
+                    "the aimed launch was never consumed into a committed Launch");
             }
 
             public void Step()
@@ -249,6 +275,15 @@ namespace OtterLocomotion.EditorTools
                 Check("the curve owns real movement despite gravity, drag and queued thrust", ForceOwnership);
                 Check("the body envelope rejects a launch the chest ray would miss", Envelope);
                 Check("physically steered jumps retain the exact apex and yaw limits", Steering);
+                Check("air steering responds before the ordinary body-heading delay", ImmediateAirSteering);
+                Check("an unchanged pre-launch pointer does not become a recovery turn", UnchangedLaunchAim);
+                Check("Space held before wet entry selects underwater recovery", DiveHeldBeforeWetEntry);
+                Check("Space during surfacing replaces only the future and joins DivePath", DiveDuringSurfacing);
+                Check("light Space tap during surfacing branches to cruising dive", DiveTapDuringSurfacing);
+                Check("post-entry whip triggers 3D bulge coil, inside-shoulder bank, and surface turn", RibbonWhipCoilAndBank);
+                Check("PathRider.Lay preserves ribbon bank across chest and hips without inversion", RibbonSpineRollNotInverted);
+                Check("an airborne Space tap released before entry is consumed", AirborneDiveTapConsumed);
+                Check("recovery bounds chest hip tail frame and semantic-roll deltas", RecoveryBodySampleDeltas);
                 Check("active jump cannot retrigger or queue another jump", NoRetrigger);
                 Check("pending seam jumps cancel on invalid state and timeout", PendingCancellation);
                 Check("handoff preserves position, velocity, phase and travelled spine history", Handoff);
@@ -287,6 +322,7 @@ namespace OtterLocomotion.EditorTools
                 Check("rear-only non-convex overlaps can separate without chest contact", RearMeshEscape);
                 Check("takeoff pace changes reach while preserving the physical apex", PaceSetsReach);
                 Check("a blocked pace extension retries the clear base launch", ObstructedPaceExtension);
+                Check("releasing W cancels a takeoff that was waiting for a compatible wave phase", CancelWaveRetry);
             }
             finally { Physics.simulationMode = saved; }
             lines.Insert(0, $"# dolphin jump runtime: {lines.Count - failed}/{lines.Count} pass");
@@ -304,7 +340,7 @@ namespace OtterLocomotion.EditorTools
             Require(f.body.position == before && f.path.Travelled == 0f, "event moved the body before a physics step");
             f.Step();
             Require(f.body.position.z > before.z && f.Progress > 0f, "Launch did not drive the rigidbody");
-            return "only the re-press committed a launch, with translation deferred to physics";
+            return "only the held-W E press committed a launch, with translation deferred to physics";
         }
 
         static string AirborneLockout()
@@ -387,9 +423,33 @@ namespace OtterLocomotion.EditorTools
             Require(!f.Active && f.path.Future.Count == 0 && f.body.useGravity,
                 "blocked candidate was committed or changed physics ownership");
             UnityEngine.Object.DestroyImmediate(obstacle);
-            f.RepeatPress();
+            Call(f.rider, "StartRequestedJump");
+            Require(!f.Active, "removing an obstacle replayed its rejected takeoff");
+            f.Request();
             Require(f.Active, "the same launch remained rejected with the obstacle removed");
             return "rejected an obstacle beside the chest centerline before commit";
+        }
+
+        static string CancelWaveRetry()
+        {
+            using var f = new Fixture();
+            PathPoint original = f.path.Present, overCurved = original;
+            overCurved.turn = Vector3.right * (2f / (f.tuning.minRadiusBL * f.length));
+            Set(f.path, "present", overCurved);
+            f.Request();
+            Require(!f.Active && (bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
+                "an incompatible takeoff frame did not retain the edge");
+
+            // Observe the raw key release before the debounced GoRelease gesture.
+            Set(f.controls, "<GoHeld>k__BackingField", false);
+            Require(f.controls.Gears.JumpEligible, "the gear gate was already closed before the key release");
+            Set(f.path, "present", original);
+            Call(f.rider, "StartRequestedJump");
+            Require(!f.Active && !(bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
+                "releasing W let the pending jump survive");
+            f.Request();
+            Require(f.Active, "a fresh E press could not launch after cancelling the previous one");
+            return "one rejected stroke waited; releasing W consumed it; a fresh E launched";
         }
 
         static string NoRetrigger()
@@ -415,8 +475,7 @@ namespace OtterLocomotion.EditorTools
             {
                 Set(f.rider, "maneuvering", true);
                 f.Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
-                f.Input(GestureKind.GoRelease);
-                f.Input(GestureKind.GoPress);
+                f.PressJump();
                 Require(f.Requests == 1, "posture seam did not publish one Jump");
                 Call(f.rider, "StartRequestedJump");
                 Require((bool)typeof(PathRider).GetField("jumpRequested", Instance).GetValue(f.rider),
@@ -496,9 +555,318 @@ namespace OtterLocomotion.EditorTools
                 Require(maxOnSide > 5f && !f.Active && f.ApexVisited && Mathf.Abs(apex - f.rider.JumpApexHeight) <= 0.001f,
                     $"steering side {side}: accepted {maxOnSide:F2}°, actual apex {apex:F6} m, active={f.Active}");
             }
-            Require(widest <= 22.02f && largestChange <= 30f * 0.017f + 0.02f,
+            Require(widest <= 22.02f && largestChange <= 60f * 0.017f + 0.02f,
                 $"steer angle {widest:F2}° or fixed-step delta {largestChange:F3}° exceeded the settings");
             return $"left/right and post-apex reversal; max {widest:F2}° and {largestChange:F3}°/step";
+        }
+
+        static string ImmediateAirSteering()
+        {
+            using var f = new Fixture(dt: 0.02f);
+            f.controls.gears.headLead = 0.5f;
+            f.Begin();
+            f.Guide(Vector3.right);
+            f.Step();
+            float accepted = Vector3.SignedAngle(Vector3.forward, f.Steering, Vector3.up);
+            Require(accepted > 0.1f,
+                $"air steering waited for BodyHeading instead of using live aim ({accepted:F3}°)");
+            Require(accepted <= f.tuning.steerRateDeg * f.dt + 0.02f,
+                $"live aim bypassed the steering rate limit ({accepted:F3}°)");
+            return $"live aim changed the accepted curve by {accepted:F3}° before the 0.5 s body delay";
+        }
+
+        static string UnchangedLaunchAim()
+        {
+            using var f = new Fixture();
+            f.BeginWithAim(Vector3.right);
+            f.Step();
+            float flight = Vector3.SignedAngle(Vector3.forward, f.Steering, Vector3.up);
+            float recovery = Vector3.SignedAngle(Vector3.forward,
+                Vector3.ProjectOnPlane(f.Planner.RecoveryTarget.Ahead, Vector3.up).normalized, Vector3.up);
+            Require(Mathf.Abs(flight) < 0.1f && Mathf.Abs(recovery) < 0.1f,
+                $"unchanged launch aim became flight/recovery steering {flight:F2}°/{recovery:F2}°");
+            float endpointDepth = f.water.Depth(f.Planner.RecoveryTarget.position);
+            float endpointPitch = Mathf.Asin(Mathf.Clamp(f.Planner.RecoveryTarget.Ahead.y, -1f, 1f)) * Mathf.Rad2Deg;
+            Require(endpointDepth >= 0f && endpointDepth <= 0.01f * f.length && Mathf.Abs(endpointPitch) < 1f,
+                $"no-input curve ends {endpointDepth / f.length:F2} BL below the surface at {endpointPitch:F1}° instead of surfacing level");
+            f.DriveTo(DolphinJumpStage.Recovery);
+            int ticks = 0;
+            while (f.Active && ticks++ < 240) f.Step();
+            float depth = f.water.Depth(f.body.position);
+            Require(!f.Active && ticks < 160 && depth <= 0.01f * f.length,
+                $"no-input recovery stayed active/deep after {ticks} ticks (active={f.Active}, depth={depth / f.length:F2} BL)");
+            return $"the takeoff aim stayed neutral and the curve surfaced level in {ticks} recovery ticks";
+        }
+
+        static string DiveHeldBeforeWetEntry()
+        {
+            using var f = new Fixture();
+            Set(f.rider, "dive", f.controls.DivePath);
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Airborne);
+            f.Input(GestureKind.DivePress, GestureKind.DiveHoldBegin);
+            f.DriveTo(DolphinJumpStage.Recovery);
+            float endpointDepth = f.water.Depth(f.Planner.RecoveryTarget.position);
+            Require(f.controls.Gears.Diving && f.controls.Gears.Descending,
+                "Space held before wet entry was consumed instead of selecting remain-underwater recovery");
+            Require(endpointDepth > 0.15f * f.length && !f.controls.DivePath.Under,
+                $"held-entry recovery joined DivePath before its Screw endpoint (endpoint depth {endpointDepth / f.length:F2} BL)");
+            f.Input(GestureKind.DiveRelease);
+            Require(f.Active && f.controls.Gears.Diving && !f.controls.Gears.Descending,
+                "releasing Space before handoff kept the held descent latched");
+            for (int i = 0; i < 500 && f.Active; i++) f.Step();
+            Require(!f.Active && f.controls.DivePath.Under && !f.controls.Gears.Descending,
+                "held-entry recovery did not join DivePath at its exact endpoint");
+            PathPoint endpoint = f.path.Present;
+            float height = f.body.position.y - Surface - f.rider.middle;
+            float expectedPitch = Mathf.Asin(Mathf.Clamp(endpoint.Ahead.y, -1f, 1f));
+            float joinedPitch = Mathf.Atan2(f.controls.DivePath.Height(0.02f) - f.controls.DivePath.Height(0f), 0.02f);
+            Require(Mathf.Abs(f.controls.DivePath.Height(0f) - height) < 0.02f
+                && Mathf.Abs(joinedPitch - expectedPitch) < 0.01f,
+                "held-entry endpoint did not preserve DivePath position and pitch");
+            return $"underwater endpoint {endpointDepth / f.length:F2} BL joined continuously after the Screw";
+        }
+
+        static string DiveDuringSurfacing()
+        {
+            using var f = new Fixture();
+            Set(f.rider, "dive", f.controls.DivePath);
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Recovery);
+            for (int i = 0; i < 8 && f.Active; i++) f.Step();
+            var past = f.path.Past.ToArray();
+            PathPoint present = f.path.Present;
+            float progress = f.Progress;
+            float oldEnd = f.Planner.RecoveryEnd;
+            f.Input(GestureKind.DivePress, GestureKind.DiveHoldBegin);
+            f.Step();
+            Require(f.controls.Gears.Diving,
+                "Space pressed during surfacing did not select the rising-to-diving recovery");
+            Require(f.path.Past.SequenceEqual(past) && f.path.Present.Equals(present) && f.Progress == progress,
+                "surfacing-to-dive retarget changed Past, Present, or consumed a crossed stage knot");
+            Require(f.Planner.RecoveryEnd != oldEnd
+                && f.water.Depth(f.Planner.RecoveryTarget.position) > 0.25f * f.length
+                && f.Planner.RecoveryTarget.position.y < present.position.y - 0.1f,
+                "surfacing-to-dive retarget did not replace the future suffix with a descending endpoint");
+            Require(!f.controls.DivePath.Under,
+                "surfacing-to-dive retarget joined DivePath before the replacement Screw endpoint");
+            for (int i = 0; i < 500 && f.Active; i++) f.Step();
+            PathPoint endpoint = f.path.Present;
+            float expectedPitch = Mathf.Asin(Mathf.Clamp(endpoint.Ahead.y, -1f, 1f));
+            float joinedPitch = Mathf.Atan2(f.controls.DivePath.Height(0.02f) - f.controls.DivePath.Height(0f), 0.02f);
+            Require(!f.Active && f.controls.DivePath.Under
+                && Mathf.Abs(f.controls.DivePath.Height(0f) - (f.body.position.y - Surface - f.rider.middle)) < 0.02f
+                && Mathf.Abs(joinedPitch - expectedPitch) < 0.01f,
+                "rising-to-diving Screw did not hand off continuously to DivePath");
+            return "Past stayed exact and the replaced suffix joined DivePath continuously";
+        }
+
+        static string DiveTapDuringSurfacing()
+        {
+            using var f = new Fixture();
+            Set(f.rider, "dive", f.controls.DivePath);
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Recovery);
+            for (int i = 0; i < 8 && f.Active; i++) f.Step();
+            var past = f.path.Past.ToArray();
+            PathPoint present = f.path.Present;
+            float progress = f.Progress;
+            float oldEnd = f.Planner.RecoveryEnd;
+            f.Input(GestureKind.DivePress, GestureKind.DiveRelease);
+            f.Step();
+            bool diveRec = (bool)f.Jump.GetType().GetProperty("DiveRecovery", Instance).GetValue(f.Jump);
+            Require(diveRec && f.controls.Gears.Diving && !f.controls.Gears.Descending,
+                $"light Space tap during surfacing did not select level cruise dive (diveRec={diveRec}, diving={f.controls.Gears.Diving}, desc={f.controls.Gears.Descending})");
+            Require(f.path.Past.SequenceEqual(past) && f.path.Present.Equals(present) && f.Progress == progress,
+                "light Space tap changed Past, Present, or consumed a crossed stage knot");
+            Require(f.Planner.RecoveryEnd != oldEnd
+                && f.water.Depth(f.Planner.RecoveryTarget.position) > 0.25f * f.length
+                && f.Planner.RecoveryTarget.position.y < present.position.y - 0.1f,
+                "light Space tap did not replace the future suffix with an underwater cruise endpoint");
+            for (int i = 0; i < 500 && f.Active; i++) f.Step();
+            PathPoint endpoint = f.path.Present;
+            float expectedPitch = Mathf.Asin(Mathf.Clamp(endpoint.Ahead.y, -1f, 1f));
+            float joinedPitch = Mathf.Atan2(f.controls.DivePath.Height(0.02f) - f.controls.DivePath.Height(0f), 0.02f);
+            Require(!f.Active && f.controls.DivePath.Under
+                && Mathf.Abs(f.controls.DivePath.Height(0f) - (f.body.position.y - Surface - f.rider.middle)) < 0.02f
+                && Mathf.Abs(joinedPitch - expectedPitch) < 0.01f,
+                "light Space tap dive did not hand off continuously to DivePath");
+            return $"tapped dive switched without hold (Descending=False) and joined DivePath at depth {f.water.Depth(endpoint.position) / f.length:F2} BL";
+        }
+
+        static string RibbonWhipCoilAndBank()
+        {
+            var basePosition = typeof(DolphinJumpPlanner).GetMethod("BasePosition", BindingFlags.Static | BindingFlags.NonPublic);
+            float leftBank = 0f, rightBank = 0f, smallestBulge = float.PositiveInfinity;
+            foreach (float targetYaw in new[] { -170f, 170f })
+            {
+                using var f = new Fixture(dt: 0.017f);
+                f.Begin();
+                f.DriveTo(DolphinJumpStage.Reentry);
+                Vector3 aim = Quaternion.AngleAxis(targetYaw, Vector3.up) * Vector3.forward;
+                float peakWorldRoll = 0f, bulge = 0f, dip = 0f;
+                for (int i = 0; i < 400 && f.Active; i++)
+                {
+                    f.Guide(aim);
+                    f.Step();
+                    PathPoint p = f.path.Present;
+                    Vector3 baseline = (Vector3)basePosition.Invoke(null, new object[] { p });
+                    bulge = Mathf.Max(bulge, Vector3.Distance(baseline, p.position) / f.length);
+                    dip = Mathf.Max(dip, (baseline.y - p.position.y) / f.length);
+                    Vector3 sky = Vector3.ProjectOnPlane(Vector3.up, p.Ahead);
+                    if (sky.sqrMagnitude > 1e-4f)
+                    {
+                        float wr = Vector3.SignedAngle(sky, p.frame * Vector3.up, p.Ahead);
+                        if (Mathf.Abs(wr) > Mathf.Abs(peakWorldRoll)) peakWorldRoll = wr;
+                    }
+                }
+                Require(!f.Active, $"whip {targetYaw:F0}° did not complete recovery");
+                Require(bulge > 0.07f && dip > 0.04f,
+                    $"whip {targetYaw:F0}° did not swim below its base route (bulge {bulge:F3}, dip {dip:F3} BL)");
+                Require(Mathf.Abs(peakWorldRoll) >= 20f && Mathf.Abs(peakWorldRoll) <= 36f,
+                    $"whip {targetYaw:F0}° bank {peakWorldRoll:F1}° outside 20..36°");
+                // In Unity, turning right (+yaw) dips right shoulder down => negative Z worldRoll;
+                // turning left (-yaw) dips left shoulder down => positive Z worldRoll.
+                Require(targetYaw > 0f ? peakWorldRoll < -18f : peakWorldRoll > 18f,
+                    $"whip {targetYaw:F0}° banked the wrong shoulder (peak worldRoll {peakWorldRoll:F1}°)");
+                float endDepth = f.water.Depth(f.body.position);
+                float endErr = Vector3.Angle(Vector3.ProjectOnPlane(f.path.Present.Ahead, Vector3.up).normalized, aim);
+                Require(endDepth >= 0f && endDepth <= 0.01f * f.length && endErr < 3f,
+                    $"whip {targetYaw:F0}° ended at depth {endDepth / f.length:F3} BL, heading error {endErr:F2}°");
+                if (targetYaw < 0f) leftBank = peakWorldRoll;
+                else rightBank = peakWorldRoll;
+                smallestBulge = Mathf.Min(smallestBulge, bulge);
+            }
+            return $"±170° whips swam {smallestBulge:F2} BL off the base line; world roll {leftBank:F1}°/{rightBank:F1}°";
+        }
+
+        static string RibbonSpineRollNotInverted()
+        {
+            using var f = new Fixture(dt: 0.017f);
+            var parent = f.body.transform;
+            Transform Node(string name, Transform p, float back)
+            {
+                var t = new GameObject(name).transform;
+                t.SetParent(p, false);
+                t.localPosition = new Vector3(0f, 0f, -back * f.length);
+                t.localRotation = Quaternion.identity;
+                return t;
+            }
+            var hip = Node(OtterRig.Hip, parent, 0.36f);
+            var torso = Node("Torso shadow", parent, 0.18f);
+            var chest = Node(OtterRig.Chest, parent, 0f);
+            var decoupler = parent.gameObject.AddComponent<SpineDecouplerWithShadows>();
+            decoupler.spineJoints = Array.Empty<Transform>();
+            decoupler.shadowNodes.AddRange(new[] { hip, torso, chest });
+            var composer = parent.gameObject.AddComponent<SpineComposer>();
+            composer.decoupler = decoupler;
+            f.rider.composer = composer;
+            Call(composer, "Start");
+            Call(f.rider, "Start");
+            Set(f.rider, "water", f.water);
+            Set(f.rider, "laid", 1f);
+
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Reentry);
+            Vector3 aim = Quaternion.AngleAxis(170f, Vector3.up) * Vector3.forward;
+            float bestRibbonBank = 0f, chestShadowBank = 0f, hipShadowBank = 0f;
+            var basePoses = (Quaternion[])typeof(SpineComposer).GetField("basePose", Instance).GetValue(composer);
+            for (int tick = 0; tick < 120 && f.Active; tick++)
+            {
+                f.Guide(aim);
+                f.Step();
+                Call(f.rider, "Lay", true);
+                hip.localRotation = basePoses[0] * Quaternion.Euler(0f, 0f, f.rider.RollAt(0));
+                torso.localRotation = basePoses[1] * Quaternion.Euler(0f, 0f, f.rider.RollAt(1));
+                chest.localRotation = basePoses[2] * Quaternion.Euler(0f, 0f, f.rider.RollAt(2));
+                PathPoint p = f.path.Present;
+                Vector3 sky = Vector3.ProjectOnPlane(Vector3.up, p.Ahead);
+                float ribbonRightDown = sky.sqrMagnitude > 1e-4f
+                    ? -Vector3.SignedAngle(sky, p.frame * Vector3.up, p.Ahead) : 0f;
+                if (ribbonRightDown > bestRibbonBank)
+                {
+                    bestRibbonBank = ribbonRightDown;
+                    chestShadowBank = ShadowRightDown(chest);
+                    hipShadowBank = ShadowRightDown(hip);
+                }
+            }
+            Require(bestRibbonBank > 18f, $"right whip never reached >18° bank ({bestRibbonBank:F1}°)");
+            Require(Mathf.Abs(chestShadowBank - bestRibbonBank) < 4f && hipShadowBank > 15f,
+                $"PathRider.Lay cancelled or inverted ribbon bank: ribbon={bestRibbonBank:F1}°, chest={chestShadowBank:F1}°, hip={hipShadowBank:F1}°");
+            return $"ribbon bank {bestRibbonBank:F1}° -> chest shadow {chestShadowBank:F1}°, hip shadow {hipShadowBank:F1}°";
+
+            static float ShadowRightDown(Transform shadow)
+            {
+                Vector3 axis = shadow.forward;
+                Vector3 top = Vector3.ProjectOnPlane(shadow.up, axis);
+                Vector3 sky = Vector3.ProjectOnPlane(Vector3.up, axis);
+                return -Vector3.SignedAngle(sky, top, axis);
+            }
+        }
+
+        static string AirborneDiveTapConsumed()
+        {
+            using var f = new Fixture();
+            Set(f.rider, "dive", f.controls.DivePath);
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Airborne);
+            f.Input(GestureKind.DivePress, GestureKind.DiveRelease);
+            f.DriveTo(DolphinJumpStage.Recovery);
+            Require(!f.controls.Gears.Diving && !f.controls.Gears.Descending && !f.controls.DivePath.Under,
+                "airborne Space tap replayed after wet entry");
+            return "press and release were spent before the wet crossing";
+        }
+
+        static string RecoveryBodySampleDeltas()
+        {
+            using var f = new Fixture(dt: 0.017f);
+            f.Begin();
+            f.DriveTo(DolphinJumpStage.Recovery);
+            float[] stations = { 0f, -0.36f * f.length, -f.length };
+            PathPoint[] previous = stations.Select(f.path.Sample).ToArray();
+            float[] previousRibbon = previous.Select(RibbonRoll).ToArray();
+            float[] maxFrame = new float[stations.Length], maxRoll = new float[stations.Length];
+            float[] maxRibbon = new float[stations.Length];
+            float maxTwist = 0f;
+            for (int tick = 0; tick < 500 && f.Active; tick++)
+            {
+                float yaw = (tick & 1) == 0 ? 140f : -140f;
+                f.Guide(Quaternion.AngleAxis(yaw, Vector3.up) * Vector3.forward);
+                f.Step();
+                for (int i = 0; i < stations.Length; i++)
+                {
+                    PathPoint sample = f.path.Sample(stations[i]);
+                    maxFrame[i] = Mathf.Max(maxFrame[i], Quaternion.Angle(previous[i].frame, sample.frame));
+                    maxRoll[i] = Mathf.Max(maxRoll[i], Mathf.Abs(Mathf.DeltaAngle(previous[i].roll, sample.roll)));
+                    float ribbonRoll = RibbonRoll(sample);
+                    maxRibbon[i] = Mathf.Max(maxRibbon[i], Mathf.Abs(Mathf.DeltaAngle(previousRibbon[i], ribbonRoll)));
+                    previousRibbon[i] = ribbonRoll;
+                    previous[i] = sample;
+                }
+                maxTwist = Mathf.Max(maxTwist, maxRibbon.Select((_, i) =>
+                    Mathf.Abs(Mathf.DeltaAngle(previousRibbon[0], previousRibbon[i]))).Max());
+            }
+            string frames = string.Join("/", maxFrame.Select(v => v.ToString("F2")));
+            string rolls = string.Join("/", maxRoll.Select(v => v.ToString("F2")));
+            string ribbonDeltas = string.Join("/", maxRibbon.Select(v => v.ToString("F2")));
+            Require(!f.Active && f.Progress - f.Planner.AirborneEnd <= 8.01f * f.length,
+                "continuous mouse reversals kept postponing the wet handoff");
+            Require(maxFrame.All(v => v < 6f),
+                $"chest/hip/tail frame deltas were unbounded: {frames}°");
+            Require(maxRoll.All(v => v < 0.1f),
+                $"geometry bank changed chest/hip/tail semantic roll: {rolls}°");
+            // Signed world-roll is ill-conditioned near a vertical tangent; the invariant checks are the
+            // quaternion frame delta and the roll span across the body-length ribbon.
+            Require(maxTwist < 35f,
+                $"recovery ribbon twisted across the body: roll Δ {ribbonDeltas}°, body span {maxTwist:F2}°");
+            return $"max frame Δ {frames}°, ribbon-roll Δ {ribbonDeltas}°/span {maxTwist:F2}°, semantic-roll Δ {rolls}°";
+
+            static float RibbonRoll(PathPoint point)
+            {
+                Vector3 level = Vector3.ProjectOnPlane(Vector3.up, point.Ahead);
+                return level.sqrMagnitude < 1e-6f ? point.roll
+                    : Vector3.SignedAngle(level, point.frame * Vector3.up, point.Ahead);
+            }
         }
 
         static string Handoff()
@@ -1487,8 +1855,7 @@ namespace OtterLocomotion.EditorTools
             {
                 using var f = new Fixture();
                 f.Input(GestureKind.GoPress, GestureKind.GoHoldBegin);
-                f.Input(GestureKind.GoRelease);
-                f.Input(GestureKind.GoPress);
+                f.PressJump();
                 f.body.velocity = Vector3.forward * (paceBL * f.length);
                 Call(f.rider, "StartRequestedJump");
                 Require(f.Requests == 1 && f.Active, $"could not launch at {paceBL:F2} BL/s");

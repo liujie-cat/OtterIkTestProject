@@ -195,20 +195,22 @@ namespace OtterLocomotion.EditorTools
             playback = new GameObject("Dolphin jump playback").AddComponent<OtterInputPlayback>();
             playback.controls = controls;
             playback.captureFramerate = Mathf.RoundToInt(1f / Time.fixedDeltaTime);
-            playback.segments = OtterInputPlayback.JumpScript().Take(5).ToList();
+            // Keep the production setup through the held-W Dolphin wave; specialized scenarios provide the E press
+            // and decide whether W remains held through the handoff.
+            playback.segments = OtterInputPlayback.JumpScript().Take(4).ToList();
             // The baseline scenario measures ordinary dolphin hold, not the drift to the
             // hull's natural flotation height when the player lets the dolphin gait expire.
             if (testReversals)
             {
-                playback.segments.Add(new OtterInputPlayback.Segment("repress W for reversal jump", 0.30f, OtterInputPlayback.Action.Go));
+                playback.segments.Add(new OtterInputPlayback.Segment("hold W and tap E for reversal jump", 0.30f, OtterInputPlayback.Action.Jump));
                 playback.segments.Add(new OtterInputPlayback.Segment("jump: stage-driven raw reversals and final -160", 25f,
                     OtterInputPlayback.Action.Idle));
             }
             else if (enableBuoyancyLate)
-                playback.segments.Add(new OtterInputPlayback.Segment("repress W and continue Dolphin through handoff", 9.3f, OtterInputPlayback.Action.GoHold));
+                playback.segments.Add(new OtterInputPlayback.Segment("hold W, tap E, and hold through handoff", 9.3f, OtterInputPlayback.Action.Jump));
             else
             {
-                playback.segments.Add(new OtterInputPlayback.Segment("repress W for jump", 0.3f, OtterInputPlayback.Action.Go));
+                playback.segments.Add(new OtterInputPlayback.Segment("hold W and tap E for jump", 0.3f, OtterInputPlayback.Action.Jump));
                 playback.segments.Add(new OtterInputPlayback.Segment("airborne and recovery", 9f, OtterInputPlayback.Action.Idle));
             }
             telemetry = null;

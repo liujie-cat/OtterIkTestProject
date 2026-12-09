@@ -768,6 +768,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   goKey: 119
+  jumpKey: 101
   backKey: 115
   diveKey: 32
   inputCamera: {fileID: 0}
@@ -816,7 +817,7 @@ MonoBehaviour:
     recoveryLengthBL: 2.2
     minRadiusBL: 0.45
     steerAngleDeg: 22
-    steerRateDeg: 30
+    steerRateDeg: 60
     steerLookAheadBL: 0.4
     clearanceBL: 0.2
     collisionLookAheadBL: 2

@@ -24,9 +24,8 @@ namespace OtterLocomotion
         public Color cruiseColor = new Color(1f, 0.92f, 0.016f, 1f);
         [Tooltip("海豚冲刺: sprinting, kicking up to the dolphin wave and in it.")]
         public Color sprintColor = new Color(1f, 0.45f, 0.1f, 1f);
-        [Tooltip("海豚跳: flashed for jumpFlash seconds at a jump.")]
+        [Tooltip("海豚跳就绪: held while the dolphin gait can jump.")]
         public Color jumpColor = new Color(1f, 0.3f, 0.9f, 1f);
-        public float jumpFlash = 0.6f;
         [Tooltip("How long (s) the ring takes to change colour.")]
         public float colorTime = 0.15f;
         [Tooltip("Each kick, jump, shift, pick-up and let-go swells the ring's line to this many times its width, easing back over pulseTime (s).")]
@@ -41,7 +40,7 @@ namespace OtterLocomotion
         private LineRenderer ring, shaft, tip;
         private Material material;
         private Color shown;
-        private float pulsedAt = float.NegativeInfinity, jumpedAt = float.NegativeInfinity;
+        private float pulsedAt = float.NegativeInfinity;
 
         /// <summary>Everything drawn, for cameras that show only chosen renderers.</summary>
         public Renderer[] Renderers => new Renderer[] { ring, shaft, tip };
@@ -68,13 +67,12 @@ namespace OtterLocomotion
         private void OnControl(ControlEvent e)
         {
             pulsedAt = Time.time;
-            if (e.kind == ControlEventKind.Jump) jumpedAt = Time.time;
         }
 
         private Color StateColor(GearMachine gears)
         {
-            if (Time.time - jumpedAt < jumpFlash) return jumpColor;
             if (!gears.Selected) return unselectedColor;
+            if (gears.JumpEligible) return jumpColor;
             return gears.Gear switch
             {
                 Gear.Park => selectedColor,

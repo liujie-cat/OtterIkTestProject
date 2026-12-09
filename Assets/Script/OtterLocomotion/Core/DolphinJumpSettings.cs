@@ -33,7 +33,7 @@ namespace OtterLocomotion
         [HideInInspector, Tooltip("Maximum horizontal steering from the launch heading (degrees).")]
         public float steerAngleDeg = 22f;
         [HideInInspector, Tooltip("Maximum accepted steering change per second (degrees).")]
-        public float steerRateDeg = 30f;
+        public float steerRateDeg = 60f;
         [HideInInspector, Tooltip("Future distance left unchanged before steering begins (body lengths).")]
         public float steerLookAheadBL = 0.4f;
         [HideInInspector, Tooltip("Required obstacle clearance (body lengths).")]

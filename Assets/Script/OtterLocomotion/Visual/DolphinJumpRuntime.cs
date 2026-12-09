@@ -63,9 +63,11 @@ namespace OtterLocomotion
         readonly Water water;
         readonly DolphinJumpClearance clearance;
         readonly DolphinJumpSettings settings;
+        readonly DiveSettings diveSettings;
         readonly DolphinJumpPlanner planner;
         readonly Vector3 chestOffset;
         readonly float length, tailReach, surface, nominalPace, poseSpan, reachScale, exitLookAhead;
+        readonly Vector3 launchHeading, launchInputHeading;
         readonly List<Vector3> contactPositions = new List<Vector3>(4);
         readonly List<PathPoint> measured = new List<PathPoint>(4);
 
@@ -80,21 +82,25 @@ namespace OtterLocomotion
         float pending, remainingFrameBlend, pace, forwardRate, followedDistance, stepTime, stepDuration, releasedProgress;
         float exitPose, exitFrom;
         int blockedRetry, alignmentRetries;
-        bool driving, hasContact, leavingContact, releaseInPlace, aligning, repairAlignment, offWaveRecovery;
+        bool driving, hasContact, leavingContact, releaseInPlace, aligning, repairAlignment, offWaveRecovery, diveRecovery;
 
         public DolphinJumpRuntime(Rigidbody body, SwimPath path, Water water, DolphinJumpSettings settings,
-            float length, Vector3 chestOffset, float headReach, float tailReach, float pace, float reachScale, DolphinJumpWave wave,
-            IReadOnlyList<(float station, Vector3 position)> pose)
+            DiveSettings diveSettings, float length, Vector3 chestOffset, float headReach, float tailReach, float pace, float reachScale,
+            Vector3 inputHeading, DolphinJumpWave wave, IReadOnlyList<(float station, Vector3 position)> pose)
         {
             this.body = body;
             this.path = path;
             this.water = water;
             this.settings = settings;
+            this.diveSettings = diveSettings ?? new DiveSettings();
             this.length = length;
             this.chestOffset = chestOffset;
             this.tailReach = tailReach;
             this.reachScale = reachScale;
             this.pace = forwardRate = nominalPace = pace;
+            launchHeading = Level(path.Present.Ahead);
+            launchInputHeading = Level(inputHeading);
+            if (launchInputHeading == Vector3.zero) launchInputHeading = launchHeading;
             // Reserve the same corridor for every candidate and handoff. Stopping at a
             // wet recovery pose doesn't turn the obstacle prediction horizon into a wider shoreline requirement.
             exitLookAhead = Mathf.Max(0.25f * length, 1.5f * pace * Time.fixedDeltaTime);
@@ -109,6 +115,7 @@ namespace OtterLocomotion
         public bool Active { get; private set; }
         public bool WaterAvailable => water != null;
         public bool NeedsRecoverySeam { get; private set; }
+        public bool DiveRecovery => diveRecovery;
         public DolphinJumpStage Stage { get; private set; } = DolphinJumpStage.Launch;
         public bool Airborne => planner.IsWaterExit || path.Future.Count == 0
             ? WaterAvailable && water.Depth(Chest) < 0f : Stage == DolphinJumpStage.Airborne;
@@ -149,14 +156,20 @@ namespace OtterLocomotion
         public float ShownAt(float time, float dt) => body.interpolation != RigidbodyInterpolation.Interpolate ? 0f
             : -followedDistance * Mathf.Clamp01((stepTime + dt - time) / dt);
 
-        public bool TryBegin()
+        public bool TryBegin(out bool waitForWave)
         {
+            waitForWave = false;
             if (body.isKinematic || !WaterAvailable) return false;
             PathPoint start = path.Present;
             start.position = Chest;
             start.curve = null;
+            bool foundRoute = false;
             if (!(reachScale > 1f && TryReach(reachScale)) && !TryReach(1f))
+            {
+                // A candidate that hits a real obstacle is not a wave-phase miss.
+                waitForWave = !foundRoute;
                 return false;
+            }
             gravity = body.useGravity;
             buoyancySupportedAtLaunch = BuoyancySupportsHeave;
             constraints = body.constraints;
@@ -169,25 +182,59 @@ namespace OtterLocomotion
 
             bool TryReach(float scale)
             {
-                if (!planner.TryCreateBeginCandidate(path, start, surface, Wave.RecoveryTarget, scale, out var candidate))
+                if (!planner.TryCreateRibbonBeginCandidate(path, start, surface, DiveDepthMeters(), diveRecovery, scale, out var candidate))
                     return false;
-                if (candidate.RecoveryTarget.position.y <= surface - TrackingTolerance) return CommitIfClear(candidate);
-
-                // A crest can be dry even well inside the pool. Preview a lowered copy of the
-                // same wave before committing the jump; never rely on finding a connector after it runs out.
-                float lowerBy = Wave.Baseline + Mathf.Abs(Wave.Amplitude) - surface + Mathf.Max(0.02f * length, TrackingTolerance);
-                if (!planner.TryCreateBeginCandidate(path, start, surface, WetTarget, scale, out var wet) || !CommitIfClear(wet))
-                    return false;
+                foundRoute = true;
                 offWaveRecovery = true;
-                return true;
-
-                PathPoint WetTarget(float at, Vector3 heading, Vector3 origin)
-                {
-                    PathPoint point = Wave.RecoveryTarget(at, heading, origin);
-                    point.position.y -= lowerBy;
-                    return point;
-                }
+                return CommitIfClear(candidate);
             }
+        }
+
+        float DiveDepthMeters()
+        {
+            float clearance = Mathf.Max(0f, diveSettings.floorClearance);
+            float deepest = water.FloorY + clearance;
+            float depth = Mathf.Max(settings.reentryDepthBL * length, Mathf.Max(0.25f * length, diveSettings.depth));
+            float targetY = Mathf.Max(deepest, surface - depth);
+            return Mathf.Max(0.05f * length, surface - targetY);
+        }
+
+        /// <summary>At or after water entry, replaces only the untravelled suffix with a diving recovery.</summary>
+        public bool TryBeginDiveRecovery()
+        {
+            if (diveRecovery) return true;
+            diveRecovery = true;
+            if (planner.TryCreateRecoveryBranchCandidate(path, out var candidate, forceDive: true) && CommitIfClear(candidate))
+            {
+                body.velocity = body.angularVelocity = Vector3.zero;
+                return true;
+            }
+            diveRecovery = false;
+            return false;
+        }
+
+        PathPoint RecoveryTarget(float travelled, Vector3 heading, Vector3 origin)
+        {
+            PathPoint point = Wave.RecoveryTarget(travelled, heading, origin);
+            if (!diveRecovery)
+            {
+                // Without a held dive, the curve itself owns the rapid rise and hands off level at the surface.
+                // Do not bury the endpoint and defer surfacing to the post-jump buoyancy blend.
+                Vector3 surfaceHeading = Level(heading);
+                point.position.y = surface - TrackingTolerance;
+                point.frame = Quaternion.LookRotation(surfaceHeading == Vector3.zero ? launchHeading : surfaceHeading, Vector3.up);
+                point.turn = point.turnChange = Vector3.zero;
+                return point;
+            }
+            float clearance = Mathf.Max(0f, diveSettings.floorClearance);
+            float deepest = water.FloorY + clearance;
+            float depth = Mathf.Max(settings.reentryDepthBL * length, Mathf.Max(0.25f * length, diveSettings.depth));
+            point.position.y = Mathf.Max(deepest, surface - depth);
+            float pitch = -Mathf.Clamp(diveSettings.descendDeg, 1f, 80f) * Mathf.Deg2Rad;
+            Vector3 level = Level(heading);
+            point.frame = Quaternion.LookRotation(level * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), Vector3.up);
+            point.turn = point.turnChange = Vector3.zero;
+            return point;
         }
 
         // The shipped rig has no PhysX hull. Give it a chest contact shape only while the route owns movement.
@@ -292,7 +339,7 @@ namespace OtterLocomotion
                         && CanRelease(path.Present);
                 }
             }
-            else if (planner.TryCreateSteerCandidate(path, heading, dt, out var steer))
+            else if (planner.TryCreateSteerCandidate(path, RequestedHeading(heading), dt, out var steer))
                 CommitIfClear(steer);
 
             float clear = path.FutureLength;
@@ -667,5 +714,13 @@ namespace OtterLocomotion
         }
 
         static Vector3 Level(Vector3 v) => Vector3.ProjectOnPlane(v, Vector3.up).normalized;
+
+        Vector3 RequestedHeading(Vector3 input)
+        {
+            Vector3 live = Level(input);
+            if (live == Vector3.zero) live = launchInputHeading;
+            float changed = Vector3.SignedAngle(launchInputHeading, live, Vector3.up);
+            return Quaternion.AngleAxis(changed, Vector3.up) * launchHeading;
+        }
     }
 }

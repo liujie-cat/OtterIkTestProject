@@ -49,10 +49,12 @@ public class WaterDrag : MonoBehaviour
     private void FixedUpdate()
     {
         if (rb == null || (rider != null && rider.JumpActive)) return;
+        bool onCurve = rider != null && rider.SwimCurveOwnsMotion;
 
         // Velocity drag
         Vector3 v = rb.velocity;
         if (horizontalOnly) v.y = 0f;
+        if (onCurve) v.x = v.z = 0f;
 
         float speed = v.magnitude;
         if (speed > 1e-4f)
@@ -69,6 +71,7 @@ public class WaterDrag : MonoBehaviour
             w.x = 0f;
             w.z = 0f;
         }
+        if (onCurve) w.y = 0f;
 
         float wMag = w.magnitude;
         if (wMag > 1e-4f)

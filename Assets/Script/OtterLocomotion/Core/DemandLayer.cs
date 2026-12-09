@@ -24,6 +24,8 @@ namespace OtterLocomotion
         public float supineKickSpeedBL = 1.6f;
         public float proneKickSpeedBL = 2.1f;
         public float dolphinKickSpeedBL = 2.7f;
+        [Tooltip("Time constant (s) for the physical kick model to change between gaits, matching the visible leg/fluke blend instead of changing thrust in one physics step.")]
+        public float kickTransitionTime = 0.3f;
         [Tooltip("Kicks for u* + gain * (u* - u): how much harder or lighter the speed error makes them.")]
         public float speedGain = 1.5f;
         [Tooltip("How fast a lasting speed error trims the kicks while holding a steady speed on a straight course (1/s). A kick's push grows faster than its strength, beat and size together, so the kicks alone settle off the target at part strength.")]
@@ -60,6 +62,8 @@ namespace OtterLocomotion
         private float speedTarget;
         /// <summary>Kick trim as a share of the full-stroke speed, and the full-stroke speed it was learned for.</summary>
         private float trim, trimKickSpeed;
+        private float effectiveKickSpeed;
+        private bool hasKickSpeed;
         private int turnSign;
 
         public LocomotionDemand Current => demand;
@@ -70,6 +74,8 @@ namespace OtterLocomotion
             speedTarget = Mathf.Max(0f, body.surge);
             trim = 0f;
             trimKickSpeed = 0f;
+            effectiveKickSpeed = 0f;
+            hasKickSpeed = false;
             turnSign = 0;
         }
 
@@ -77,7 +83,8 @@ namespace OtterLocomotion
         /// The settings' speeds are in body lengths per second (p.bodyLength).</param>
         /// <param name="kickSpeed">Gait's speed at full stroke strength (m/s).</param>
         /// <param name="fullStroke">Surge force (N) that asks the kicking limbs for full stroke strength.</param>
-        public LocomotionDemand Step(DemandSettings s, in LocomotionIntent intent, in BodyState body, in BodyParameters p, float speedRiseRate, float kickSpeed, float fullStroke, float dt)
+        public LocomotionDemand Step(DemandSettings s, in LocomotionIntent intent, in BodyState body, in BodyParameters p,
+            float speedRiseRate, float kickSpeed, float fullStroke, float dt, float? curveYawRate = null, float? curveBank = null)
         {
             // heading -> yaw rate target; near-reversals keep the direction already chosen instead of dithering
             float headingTarget = Mathf.Atan2(intent.heading.x, intent.heading.z) * Mathf.Rad2Deg;
@@ -87,7 +94,8 @@ namespace OtterLocomotion
             float u = Mathf.Max(0f, body.surge);
             float speed01 = Mathf.Clamp01(u / Mathf.Max(1e-3f, s.yawRateRefSpeedBL * p.bodyLength));
             float rLimit = Mathf.Lerp(s.pivotYawRateMax, s.cruiseYawRateMax, speed01);
-            float rTarget = Mathf.Clamp(s.headingGain * error, -rLimit, rLimit);
+            float rTarget = curveYawRate ?? Mathf.Clamp(s.headingGain * error, -rLimit, rLimit);
+            if (curveYawRate.HasValue) rLimit = Mathf.Max(rLimit, Mathf.Abs(rTarget));
 
             // speed target: requested, slewed; never push forward while deliberately slowing
             float requested = intent.requestedSpeed;
@@ -96,7 +104,11 @@ namespace OtterLocomotion
             speedTarget = Mathf.MoveTowards(speedTarget, requested, rate * dt);
             // easing down, the target never waits above the body: one already slower kicks for the new target at once
             if (slowing) speedTarget = Mathf.Max(requested, Mathf.Min(speedTarget, Mathf.Max(0f, body.surge)));
-            kickSpeed = Mathf.Max(1e-3f, kickSpeed);
+            if (!hasKickSpeed || s.kickTransitionTime <= 0f) effectiveKickSpeed = kickSpeed;
+            else effectiveKickSpeed = Mathf.Lerp(effectiveKickSpeed, kickSpeed,
+                1f - Mathf.Exp(-Mathf.Max(0f, dt) / Mathf.Max(1e-3f, s.kickTransitionTime)));
+            hasKickSpeed = true;
+            kickSpeed = Mathf.Max(1e-3f, effectiveKickSpeed);
             float lag = speedTarget - body.surge;
             // a trim learned for one posture's kicks means nothing for another's; and kicks already at full strength
             // can't be trimmed harder, the trim would only wind up and overshoot once they can
@@ -133,7 +145,7 @@ namespace OtterLocomotion
                 surgeForce = surgeForce,
                 swayForce = swayForce,
                 yawMoment = yawMoment,
-                bankTargetDeg = Mathf.Clamp(bank, -s.fullBankDeg, s.fullBankDeg),
+                bankTargetDeg = curveBank ?? Mathf.Clamp(bank, -s.fullBankDeg, s.fullBankDeg),
             };
             return demand;
         }

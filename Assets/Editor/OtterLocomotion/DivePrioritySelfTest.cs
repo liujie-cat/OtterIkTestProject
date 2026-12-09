@@ -52,6 +52,18 @@ namespace OtterLocomotion.EditorTools
                     $"free {free:F1} deg/s, tracked {tracked:F1} deg/s");
             }
 
+            MethodInfo bank = typeof(PostureFlipSync).GetMethod("TurnBank", BindingFlags.Public | BindingFlags.Static);
+            Check("海豚大转弯侧倾来自实际曲线", bank != null, bank == null ? "TurnBank is missing" : "curve-bank rule is available");
+            if (bank != null)
+            {
+                float right = (float)bank.Invoke(null, new object[] { 20f, 1.5f, 2f, true });
+                float left = (float)bank.Invoke(null, new object[] { 20f, -1.5f, 2f, true });
+                float ordinary = (float)bank.Invoke(null, new object[] { 20f, -1.5f, 2f, false });
+                Check("大转弯roll随曲率换边且不叠加raw bank",
+                    right < -15f && left > 15f && Mathf.Abs(right + left) < 1e-4f && Mathf.Abs(ordinary + 20f) < 1e-4f,
+                    $"curve right/left {right:F1}/{left:F1}°, ordinary {ordinary:F1}°");
+            }
+
             lines.Insert(0, $"# dive priority self-test {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}: {lines.Count - failed}/{lines.Count} pass");
             Directory.CreateDirectory("Logs");
             File.WriteAllLines(Path.Combine("Logs", "DivePriority_SelfTest.txt"), lines);

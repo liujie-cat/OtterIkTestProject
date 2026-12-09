@@ -143,7 +143,7 @@ namespace OtterLocomotion
         /// screw's end; a bulge begun now kept below surface and above floor (world heights, m).
         /// </summary>
         public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead,
-            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity)
+            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity, bool cruiseFlip = false)
         {
             this.surface = surface;
             this.floor = floor;
@@ -160,7 +160,7 @@ namespace OtterLocomotion
                 from.turnChange = screw.TurnChangeAt(since);
             }
             bool up = (target * Vector3.down).y > 0f;
-            if (posed && up != supine) BeginRoll(from, target, bodyLength, up);
+            if (posed && up != supine) BeginRoll(from, target, bodyLength, up, cruiseFlip);
             posed = true;
             supine = up;
             // the base way under a coil keeps lying as the body did when the coil began
@@ -231,7 +231,7 @@ namespace OtterLocomotion
         // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random (a bulge's
         // sweep, way round and where it is furthest out drawn after those), rolling half a turn the way drawn; or, a
         // coil already under way, half a turn more the way it rolls, round a lap more if less than half of one is left
-        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up)
+        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up, bool cruiseFlip)
         {
             if (coil.On)
             {
@@ -239,10 +239,21 @@ namespace OtterLocomotion
                 coil = coil.RolledOn(Mathf.Sign(coil.roll.total) * Mathf.PI);
                 return;
             }
+            baseSupine = !up;
+            if (cruiseFlip)
+            {
+                // Otter.html's Lap: one C³ loop below the base line, with a half roll on the same phase.
+                float yawRate = from.turn.y;
+                int side = yawRate < -1e-3f ? -1 : 1;
+                float radius = Mathf.Clamp(0.5f * (from.position.y - floor), 0.001f * bodyLength, 0.21f * bodyLength);
+                tieBreak = -side;
+                Size = 1f;
+                coil = Coil.Lap(radius, side, 2.8f * bodyLength, -side * Mathf.PI);
+                return;
+            }
             tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
             float wide = Mathf.Lerp(settings.coilDiameterBL.x, settings.coilDiameterBL.y, (float)chance.NextDouble());
-            baseSupine = !up;
             float length = Size * settings.coilLapBL * bodyLength;
             if (settings.coilShape != CoilShape.Bulge)
             {

@@ -79,7 +79,8 @@ namespace OtterLocomotion.EditorTools
             public string Stage(object planner, float travelled) => ((DolphinJumpPlanner)planner).StageAt(travelled).ToString();
             public float Float(object planner, string name) => (float)typeof(DolphinJumpPlanner).GetProperty(name).GetValue(planner);
             public bool Bool(object planner, string name) => (bool)typeof(DolphinJumpPlanner).GetProperty(name).GetValue(planner);
-            public Vector3 Vector(object planner, string name) => (Vector3)typeof(DolphinJumpPlanner).GetProperty(name).GetValue(planner);
+            public Vector3 Vector(object planner, string name) => (Vector3)typeof(DolphinJumpPlanner)
+                .GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(planner);
             public PathPoint Point(object planner, string name) => (PathPoint)typeof(DolphinJumpPlanner).GetProperty(name).GetValue(planner);
             public void SetFloat(object target, string name, float value) => typeof(DolphinJumpSettings).GetField(name).SetValue(target, value);
         }
@@ -122,9 +123,12 @@ namespace OtterLocomotion.EditorTools
             Check("one-degree reentry reaches recovery without endpoint snap", () => ShallowReentry(api));
             Check("one-degree reentry traverses the configured depth", () => ReentryDepth(api));
             Check("raw heading beyond the flight cone continues underwater", () => UnrestrictedPostEntryHeading(api));
-            Check("reentry reversal preserves the entry seam and descending prefix", () => ReentryReversalStability(api));
+            Check("reentry reversal refits the untravelled plunge and moves its lowest point", () => ReentryReversalStability(api));
             Check("underwater turn honors plunge depth and banks from signed curvature", () => PlungeAndRecoveryRoll(api));
-            Check("small recovery input noise cannot push the handoff away", () => RecoveryHorizonConverges(api));
+            Check("sub-degree recovery input noise keeps a finite handoff", () => RecoveryHorizonConverges(api));
+            Check("large Recovery refits stay inside one fixed-step CPU budget", () => RecoveryRefitBudget(api));
+            Check("rejected Recovery refits stay inside one fixed-step CPU budget", () => RejectedRecoveryRefitBudget(api));
+            Check("near-180 recovery retarget holds one deterministic geometric side", () => NearHalfTurnDeterminism(api));
             Check("steering clamps and preserves travelled samples", () => Steering(api));
             Check("active steering reversal carries current turn", () => SteeringReversal(api));
             Check("carried yaw remains inside the steering envelope", () => SteeringEnvelope(api));
@@ -618,22 +622,27 @@ namespace OtterLocomotion.EditorTools
             float crossing = api.Float(planner, "AirborneEnd");
             float depth = api.Float(planner, "ReentryEnd");
             path.Advance(crossing + 0.04f);
-            float protectedLength = depth - (crossing + 0.04f);
-            var protectedPrefix = path.Future.Where(p => p.s <= protectedLength + 1e-6f).ToArray();
-            PathPoint seam = path.Sample(protectedLength);
+            PathPoint oldDeepest = path.Sample(depth - (crossing + 0.04f));
             var history = path.Past.ToArray();
+            PathPoint present = path.Present;
 
             Vector3 left = Quaternion.AngleAxis(-160f, Vector3.up) * Vector3.forward;
             Require(api.TrySteer(planner, path, left, 1f), "reentry -160° reversal was rejected");
             Require(SameBits(history, path.Past), "reentry reversal changed travelled history");
-            for (int i = 0; i < protectedPrefix.Length; i++)
-                Require(SameBits(protectedPrefix[i], path.Future[i]),
-                    $"reentry reversal changed descending sample {i} at {protectedPrefix[i].s:F4} m");
-            Require(SameBits(seam, path.Sample(protectedLength)), "reentry reversal moved or reframed the deepest-point seam");
+            Require(SameBits(present, path.Present), "reentry reversal changed the factual Present");
+            float movedDepth = api.Float(planner, "ReentryEnd");
+            float progress = api.Float(planner, "RouteProgress");
+            Require(movedDepth > progress && movedDepth < api.Float(planner, "RecoveryEnd"),
+                $"dynamic lowest point {movedDepth:F3} was not inside the untravelled underwater route");
+            PathPoint newDeepest = path.Sample(movedDepth - progress);
+            Require(Vector3.Distance(oldDeepest.position, newDeepest.position) > 0.01f,
+                "large wet reversal left the old deepest-point position fixed");
+            Require(newDeepest.position.y <= oldDeepest.position.y + 0.01f,
+                $"refitted plunge became too shallow ({oldDeepest.position.y:F3} -> {newDeepest.position.y:F3})");
             float recovery = Vector3.SignedAngle(Vector3.forward, Horizontal(api.Point(planner, "RecoveryTarget").Ahead), Vector3.up);
             Require(Mathf.Abs(Mathf.DeltaAngle(recovery, -160f)) < 1f,
                 $"untravelled recovery did not adopt -160° ({recovery:F2}°)");
-            return $"{protectedPrefix.Length} descending samples and the depth seam remained bit-exact";
+            return $"Past stayed exact while the lowest point moved {Vector3.Distance(oldDeepest.position, newDeepest.position):F3} m";
         }
 
         static string PlungeAndRecoveryRoll(Api api)
@@ -660,13 +669,14 @@ namespace OtterLocomotion.EditorTools
             Require(traversed >= DepthBL * BodyLength - 1e-4f,
                 $"water crossing to deepest point traversed {traversed:F4} m, configured {DepthBL * BodyLength:F4} m");
 
-            float maxRoll = 0f, signedRoll = 0f, maxFrameStep = 0f;
+            float maxRoll = 0f, signedRoll = 0f, maxFrameStep = 0f, maxSemanticRoll = 0f;
             Quaternion previous = path.Sample(deepest).frame;
             for (float s = deepest + 0.002f; s <= path.FutureLength; s += 0.002f)
             {
                 PathPoint point = path.Sample(Mathf.Min(s, path.FutureLength));
                 float roll = Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.up, point.Ahead),
                     point.frame * Vector3.up, point.Ahead);
+                maxSemanticRoll = Mathf.Max(maxSemanticRoll, Mathf.Abs(point.roll));
                 if (Mathf.Abs(roll) > Mathf.Abs(signedRoll)) signedRoll = roll;
                 maxRoll = Mathf.Max(maxRoll, Mathf.Abs(roll));
                 maxFrameStep = Mathf.Max(maxFrameStep, FrameError(previous, point.frame));
@@ -674,8 +684,13 @@ namespace OtterLocomotion.EditorTools
             }
             Require(maxRoll > 2f && maxRoll <= 35f,
                 $"curvature-driven recovery roll was absent or unbounded ({signedRoll:F2}°)");
+            Require(maxSemanticRoll < 0.1f,
+                $"geometric recovery bank leaked into semantic PathPoint.roll ({maxSemanticRoll:F2}°)");
             Require(maxFrameStep < 2f, $"recovery frame snapped {maxFrameStep:F2}° between 2 mm samples");
-            return $"plunged {traversed:F3} m, recovery roll {signedRoll:F1}°, max frame step {maxFrameStep:F2}°";
+            for (float s = 0f; s <= crossing; s += 0.01f)
+                Require(Mathf.Abs(path.Sample(s).roll) < 0.1f,
+                    $"airborne semantic roll was non-neutral at {s:F3} m ({path.Sample(s).roll:F2}°)");
+            return $"plunged {traversed:F3} m, recovery frame bank {signedRoll:F1}°, semantic roll {maxSemanticRoll:F2}°";
         }
 
         static string RecoveryHorizonConverges(Api api)
@@ -687,29 +702,160 @@ namespace OtterLocomotion.EditorTools
             Require(api.Begin(planner, path), "recovery-horizon fixture was rejected");
             path.Advance(api.Float(planner, "ReentryEnd") + 0.04f);
             float initialEnd = api.Float(planner, "RecoveryEnd");
-            int committed = 0, retained = 0;
-            for (int i = 0; i < 80; i++)
+            Vector3 initialEndpoint = api.Point(planner, "RecoveryTarget").position;
+            int committed = 0;
+            float farthestEndpoint = 0f;
+            for (int i = 0; i < 120 && path.FutureLength > 0f; i++)
             {
-                float angle = 8f + ((i & 1) == 0 ? 0.03f : -0.03f);
+                // Pointer/camera noise around one intended heading must not rebuild the entire wet ribbon.
+                float angle = 8f + ((i & 1) == 0 ? 0.24f : -0.24f) + 0.13f * Mathf.Sin(i * 0.71f);
                 Vector3 requested = Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward;
                 if (api.TrySteer(planner, path, requested, FixedDeltaTime)) committed++;
-                else retained++;
+                farthestEndpoint = Mathf.Max(farthestEndpoint,
+                    Vector3.Distance(initialEndpoint, api.Point(planner, "RecoveryTarget").position));
                 path.Advance(Mathf.Min(0.015f, path.FutureLength));
             }
             float growth = api.Float(planner, "RecoveryEnd") - initialEnd;
-            Require(committed > 0 && retained > 20,
-                $"fixture committed/retained {committed}/{retained} noisy recovery updates");
+            Require(committed >= 1 && committed <= 3,
+                $"sub-degree heading noise caused {committed} recovery rebuilds instead of one coalesced retarget");
             Require(growth <= BodyLength,
-                $"80 small recovery updates pushed the handoff {growth:F3} m away while progress advanced");
+                $"120 material recovery updates pushed the absolute handoff {growth:F3} m away");
+            Require(farthestEndpoint <= 2f * BodyLength,
+                $"recovery endpoint wandered {farthestEndpoint:F3} m from its committed absolute target");
 
-            Vector3 settled = Quaternion.AngleAxis(8f, Vector3.up) * Vector3.forward;
-            api.TrySteer(planner, path, settled, FixedDeltaTime);
             int steps = 0;
             while (path.FutureLength > 0f && steps++ < 400)
+            {
+                float angle = 8f + ((steps & 1) == 0 ? 0.24f : -0.24f)
+                    + 0.13f * Mathf.Sin((steps + 120) * 0.71f);
+                api.TrySteer(planner, path,
+                    Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward, FixedDeltaTime);
                 path.Advance(Mathf.Min(0.025f, path.FutureLength));
+            }
             Require(path.FutureLength == 0f && steps < 400,
-                $"settled recovery did not reach a finite handoff after {steps} advances");
-            return $"{committed} material updates, {retained} sub-tolerance retentions grew the horizon {growth:F3} m; settled in {steps} advances";
+                $"continuously retargeted recovery did not reach its finite handoff after {steps} advances");
+            return $"{committed} coalesced update(s) grew the horizon {growth:F3} m and completed in {steps} advances";
+        }
+
+        static string RecoveryRefitBudget(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "steerRateDeg", 360f);
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = api.NewPlanner(settings);
+            Require(api.Begin(planner, path), "recovery performance fixture was rejected");
+            path.Advance(api.Float(planner, "ReentryEnd") + 0.03f);
+
+            var watch = new System.Diagnostics.Stopwatch();
+            double worstMs = 0.0, totalMs = 0.0;
+            int committed = 0;
+            for (int i = 0; i < 12; i++)
+            {
+                float angle = (i & 1) == 0 ? 160f - i : -160f + i;
+                watch.Restart();
+                bool changed = api.TrySteer(planner, path,
+                    Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward, 1f);
+                watch.Stop();
+                if (changed) committed++;
+                double elapsed = watch.Elapsed.TotalMilliseconds;
+                worstMs = Math.Max(worstMs, elapsed);
+                totalMs += elapsed;
+            }
+
+            Require(committed >= 8, $"only {committed}/12 large Recovery refits were feasible");
+            Require(worstMs <= 20.0 && totalMs <= 120.0,
+                $"Recovery refits exceeded the fixed-step work budget: worst {worstMs:F1} ms, total {totalMs:F1} ms");
+            return $"{committed}/12 refits, worst {worstMs:F2} ms, total {totalMs:F2} ms";
+        }
+
+        static string RejectedRecoveryRefitBudget(Api api)
+        {
+            object settings = api.NewSettings();
+            api.SetFloat(settings, "steerRateDeg", 360f);
+            SwimPath path = NewPath(Vector3.zero);
+            object planner = api.NewPlanner(settings);
+            float surface = path.Present.position.y;
+            Require(api.Begin(planner, path, surface, (s, heading, origin) =>
+            {
+                float turn = Vector3.Angle(Vector3.forward, Horizontal(heading));
+                Vector3 point = origin + (turn < 1f ? 2.5f * BodyLength : 0.02f * BodyLength) * heading;
+                point.y = surface;
+                return new PathPoint
+                {
+                    position = point,
+                    frame = Quaternion.LookRotation(heading, Vector3.up),
+                    weight = 1f,
+                };
+            }), "rejected-refit performance fixture was rejected");
+            path.Advance(api.Float(planner, "ReentryEnd") + 0.03f);
+            var future = new List<PathPoint>(path.Future);
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool changed = api.TrySteer(planner, path, Vector3.right, 1f);
+            watch.Stop();
+
+            Require(!changed, "deliberately unreachable recovery target unexpectedly committed");
+            Require(SameBits(future, path.Future), "rejected recovery refit changed the committed route");
+            Require(watch.Elapsed.TotalMilliseconds <= 20.0,
+                $"rejected Recovery refit exceeded the fixed-step work budget: {watch.Elapsed.TotalMilliseconds:F1} ms");
+            return $"rejected unreachable target in {watch.Elapsed.TotalMilliseconds:F2} ms without changing the route";
+        }
+
+        static string NearHalfTurnDeterminism(Api api)
+        {
+            (PathPoint[] route, float side, float semanticRoll) Run()
+            {
+                object settings = api.NewSettings();
+                api.SetFloat(settings, "steerRateDeg", 360f);
+                SwimPath path = NewPath(Vector3.zero);
+                object planner = api.NewPlanner(settings);
+                Require(api.Begin(planner, path), "near-half-turn fixture was rejected");
+                path.Advance(api.Float(planner, "ReentryEnd") + 0.03f);
+                Vector3 request = Quaternion.AngleAxis(179.8f, Vector3.up) * Vector3.forward;
+                Require(api.TrySteer(planner, path, request, 1f), "initial 179.8° recovery retarget was rejected");
+                Vector3 retainedSide = api.Vector(planner, "RecoverySide");
+                Require(retainedSide.sqrMagnitude > 0.9f, "near-180 recovery retained no Screw side");
+                float firstEnd = api.Float(planner, "RecoveryEnd");
+                float side = 0f, maxRoll = 0f;
+                for (int repeat = 0; repeat < 8; repeat++)
+                {
+                    float angle = 179.8f - 0.2f * (repeat & 1);
+                    api.TrySteer(planner, path, Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward, FixedDeltaTime);
+                    Vector3 fittedSide = api.Vector(planner, "RecoverySide");
+                    Require(Vector3.Dot(retainedSide, fittedSide) > 0f,
+                        $"near-180 Screw SignedAxis changed side at repeat {repeat}");
+                    bool screwTurnStarted = false, screwTurnEnded = false;
+                    foreach (PathPoint point in path.Future)
+                    {
+                        float yaw = Vector3.Dot(point.turn, Vector3.up);
+                        if (Mathf.Abs(yaw) > 0.02f)
+                        {
+                            if (!screwTurnEnded)
+                            {
+                                screwTurnStarted = true;
+                                if (side == 0f) side = Mathf.Sign(yaw);
+                                Require(Mathf.Sign(yaw) == side,
+                                    $"near-180 Screw changed turn side at repeat {repeat} ({yaw:F6}/m)");
+                            }
+                        }
+                        else if (screwTurnStarted) screwTurnEnded = true;
+                        maxRoll = Mathf.Max(maxRoll, Mathf.Abs(point.roll));
+                    }
+                    path.Advance(Mathf.Min(0.005f, path.FutureLength));
+                }
+                Require(side != 0f, "near-180 route exposed no signed geometric turn");
+                Require(api.Float(planner, "RecoveryEnd") - firstEnd <= BodyLength,
+                    "near-180 updates moved the bounded absolute recovery horizon by more than one body length");
+                return (path.Future.ToArray(), side, maxRoll);
+            }
+
+            var a = Run();
+            var b = Run();
+            Require(a.side == b.side && SameBits(a.route, b.route),
+                $"identical near-180 runs differed (turn sides {a.side}/{b.side}, samples {a.route.Length}/{b.route.Length})");
+            Require(Mathf.Max(a.semanticRoll, b.semanticRoll) < 0.1f,
+                $"near-180 recovery used semantic roll/Coil variance ({Mathf.Max(a.semanticRoll, b.semanticRoll):F2}°)");
+            return $"{a.route.Length} samples bit-identical on stable side {a.side:+0;-0}; semantic roll {a.semanticRoll:F2}°";
         }
 
         static string Steering(Api api)
@@ -729,7 +875,7 @@ namespace OtterLocomotion.EditorTools
             Vector3 heading = Vector3.ProjectOnPlane(api.Vector(planner, "SteeringHeading"), Vector3.up).normalized;
             float angle = Vector3.SignedAngle(Vector3.forward, heading, Vector3.up);
             Require(Mathf.Abs(angle) <= 22f + 1e-3f, $"heading escaped ±22° clamp: {angle:F3}°");
-            Require(Mathf.Abs(angle) <= 30f * FixedDeltaTime + 1e-3f, $"heading escaped 30°/s rate clamp: {angle:F3}° in {FixedDeltaTime:F2}s");
+            Require(Mathf.Abs(angle) <= 60f * FixedDeltaTime + 1e-3f, $"heading escaped 60°/s rate clamp: {angle:F3}° in {FixedDeltaTime:F2}s");
             return $"travelled samples exact; accepted heading {angle:F3}°";
         }
 
@@ -1656,12 +1802,22 @@ namespace OtterLocomotion.EditorTools
             Require(SameBits(candidate.Samples, path.Future),
                 "failed stale commit changed the route");
             CheckWaterAndTrack(api, planner, path, Surface);
-            Require(planner.TryCreateSteerCandidate(path, Vector3.right, 0.1f, out var turn)
-                && turn.ApexAbandoned && turn.LaunchEnd == candidate.LaunchEnd
-                && turn.AirborneEnd == candidate.AirborneEnd && turn.ReentryEnd == candidate.ReentryEnd
-                && planner.TryCommitCandidate(path, turn), "steering the shortened route revived its apex or changed its wet knots");
+            var shortened = new List<PathPoint>(path.Future);
+            if (planner.TryCreateSteerCandidate(path, Vector3.right, 0.1f, out var turn))
+            {
+                Require(turn.ApexAbandoned && turn.LaunchEnd == candidate.LaunchEnd
+                    && turn.AirborneEnd == candidate.AirborneEnd,
+                    "steering the shortened route revived its apex or changed a factual flight knot");
+                bool deepestPassed = candidate.ReentryEnd <= planner.RouteProgress + 1e-5f;
+                Require(deepestPassed ? turn.ReentryEnd == candidate.ReentryEnd
+                        : turn.ReentryEnd > planner.RouteProgress && turn.ReentryEnd < turn.RecoveryEnd,
+                    "steering did not preserve a passed minimum or refit an untravelled minimum");
+                Require(planner.TryCommitCandidate(path, turn), "dynamic shortened-route steer did not commit");
+            }
+            else Require(SameBits(shortened, path.Future) && planner.ApexAbandoned,
+                "rejected shortened-route steer changed the last clear route or revived its apex");
             CheckWaterAndTrack(api, planner, path, Surface);
-            return "steered the early entry on the wave without reviving the abandoned apex";
+            return "retargeted or retained the early-entry route without reviving the abandoned apex";
         }
 
         static string SteeringAfterRejoin(Api api)

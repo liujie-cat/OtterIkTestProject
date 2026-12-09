@@ -28,7 +28,7 @@ namespace OtterLocomotion.EditorTools
             public bool airborne, underwater, divingOrSurfacing, maneuvering, postureManeuver, jumping;
             /// <summary>The keyboard reports each key going down, as OtterControls reads it; off, only the polled state comes through.</summary>
             public bool keyEvents = true;
-            bool wasGo, wasBack, wasDive;
+            bool wasGo, wasBack, wasDive, wasJump;
             public Vector3 point = new Vector3(0f, 0f, 1f), head = Head, forward = Vector3.forward;
             /// <summary>Times it rolled between back and belly, and whether it stood up, since it started.</summary>
             public int Rolls;
@@ -48,7 +48,7 @@ namespace OtterLocomotion.EditorTools
                 postureManeuver = postureManeuver,
             };
 
-            public Sim Run(float seconds, bool go = false, bool back = false, bool onOtter = false, bool dive = false)
+            public Sim Run(float seconds, bool go = false, bool back = false, bool onOtter = false, bool dive = false, bool jump = false)
             {
                 for (float t = 0f; t < seconds - 1e-5f; t += Frame)
                 {
@@ -58,7 +58,9 @@ namespace OtterLocomotion.EditorTools
                     wasGo = go;
                     wasBack = back;
                     wasDive = dive;
-                    gears.Step(settings, gestures, time, at, onOtter, Body, events);
+                    bool jumpDown = jump && !wasJump;
+                    wasJump = jump;
+                    gears.Step(settings, gestures, time, at, onOtter, Body, events, jumpDown);
                     if (gears.Posture != lay) Rolls++;
                     lay = gears.Posture;
                     StoodUp |= gears.Upright;
@@ -77,12 +79,28 @@ namespace OtterLocomotion.EditorTools
                 return this;
             }
 
+            public Sim GesturesAt(float timestamp, params GestureKind[] kinds)
+            {
+                time = timestamp;
+                gestures.Clear();
+                foreach (GestureKind kind in kinds) gestures.Add(new Gesture { kind = kind, time = time });
+                gears.Step(settings, gestures, time, point, true, Body, events);
+                return this;
+            }
+
             public Sim LetGo() => Run(gs.releaseTime + Frame);
             public Sim Go() => Run(0.1f, go: true).LetGo();
             public Sim HoldGo(float seconds) => Run(seconds, go: true).LetGo();
             public Sim Back() => Run(0.1f, back: true).LetGo();
             public Sim Dive() => Run(0.1f, dive: true).LetGo();
             public Sim HoldDive(float seconds) => Run(seconds, dive: true);
+            public Sim Jump(bool holdGo = true) => Run(Frame, go: holdGo, jump: true).Run(Frame, go: holdGo);
+            public Sim Flip()
+            {
+                gestures.Clear();
+                gears.Step(settings, gestures, time, point, true, Body, events, flipPressed: true);
+                return Run(Frame);
+            }
 
             // the body's way through the depth, as DivePath would report it
             public Sim Under(bool under = true, bool moving = false)
@@ -123,6 +141,11 @@ namespace OtterLocomotion.EditorTools
             void Check(string name, bool ok, Sim s)
             {
                 lines.Add($"{(ok ? "PASS" : "FAIL")}  {name}: {s}");
+                if (!ok) failed++;
+            }
+            void CheckDemand(string name, bool ok, string result)
+            {
+                lines.Add($"{(ok ? "PASS" : "FAIL")}  {name}: {result}");
                 if (!ok) failed++;
             }
 
@@ -186,6 +209,23 @@ namespace OtterLocomotion.EditorTools
             s = new Sim(Gear.Cruise).Go().Wait(0.5f);
             Check("巡航再点 W：不升档，不蹬腿", s.gears.Gear == Gear.Cruise && s.events.Count == 0, s);
 
+            s.Flip();
+            bool sameCruise = s.Supine && s.gears.Gear == Gear.Cruise && s.gears.SpeedBL == s.settings.cruiseSpeedBL;
+            s.maneuvering = true;
+            s.Flip();
+            sameCruise &= s.Supine;
+            s.maneuvering = false;
+            s.Flip();
+            Check("水面巡航按 F 翻身不换档，翻身途中再按 F 不排队", sameCruise && !s.Supine
+                && s.gears.Gear == Gear.Cruise && s.events.Count == 0, s);
+
+            s = new Sim(Gear.Cruise).Dive().Under(moving: true).Flip();
+            bool stillProne = !s.Supine;
+            s.Under().Flip();
+            bool flippedAtDepth = s.Supine && s.gears.Diving;
+            s.Dive();
+            Check("只在定深潜游时接受 F，要求上浮时恢复俯身", stillProne && flippedAtDepth && !s.Supine && !s.gears.Diving, s);
+
             s = new Sim(Gear.Slow) { speedBL = 0.8f }.HoldGo(0.6f);
             Check("慢游按住 W：只升到巡航，不冲刺", s.gears.Gear == Gear.Cruise && !s.gears.Accelerating, s);
 
@@ -196,6 +236,41 @@ namespace OtterLocomotion.EditorTools
             Check("巡航按住 W：加速，先俯身蹬腿，到冲刺速度后转海豚", kicking && s.gears.Dolphin && s.gears.Gait == Gait.Dolphin, s);
             s.Run(0.5f, go: true);
             Check("a held W entering Dolphin does not request a jump", s.Jumps == 0, s);
+            s = InWave();
+            s.point = Head + Quaternion.Euler(0f, 170f, 0f) * Vector3.forward;
+            s.Run(0.2f, go: true);
+            Check("a surface whip holds the Dolphin gait and keeps E eligible",
+                s.gears.Gait == Gait.Dolphin && !s.gears.WideTurn && s.gears.JumpEligible, s);
+
+            var right = new DolphinSwimCurve();
+            var left = new DolphinSwimCurve();
+            right.Seed(Vector3.forward, 0f, 0f);
+            left.Seed(Vector3.forward, 0f, 0f);
+            Vector3 rightAim = Quaternion.Euler(0f, 170f, 0f) * Vector3.forward;
+            Vector3 rightSpan = Vector3.zero, leftSpan = Vector3.zero;
+            float dip = 0f, bank = 0f, bend = 0f;
+            for (int i = 0; i < 260; i++)
+            {
+                rightSpan += right.Step(rightAim, 0.02f, 1f);
+                leftSpan += left.Step(new Vector3(-rightAim.x, 0f, rightAim.z), 0.02f, 1f);
+                dip = Mathf.Min(dip, right.OffsetBL.y);
+                bank = Mathf.Max(bank, right.BankDeg);
+                bend = Mathf.Max(bend, right.CurvatureBL);
+            }
+            CheckDemand("Dolphin ribbon mirrors bends, banks inside, and settles the Coil",
+                Vector3.Distance(rightSpan, new Vector3(-leftSpan.x, leftSpan.y, leftSpan.z)) < 0.001f
+                    && dip < -0.13f && bank > 31f && bend <= 1.0001f / DolphinSwimCurve.RadiusBL
+                    && Vector3.Angle(right.Heading, rightAim) < 2f && right.OffsetBL == Vector3.zero,
+                $"Coil dip {dip:F3} BL, bank {bank:F1}°, maximum base curvature {bend:F3}/BL");
+            right.Seed(Vector3.forward, 0.1f, 0f);
+            bool stayedRight = true;
+            for (int i = 0; i < 20; i++)
+            {
+                right.Step(Quaternion.Euler(0f, i % 2 == 0 ? -179f : 179f, 0f) * Vector3.forward, 0.02f, 0f);
+                stayedRight &= right.CurvatureBL > 0f && right.OffsetBL == Vector3.zero;
+            }
+            CheckDemand("Dolphin keeps its chosen side across ±180° and suppresses Coil at the floor",
+                stayedRight, $"last curvature {right.CurvatureBL:F3}/BL");
 
             s = new Sim(Gear.Cruise) { speedBL = 1.2f }.Run(0.5f, go: true).Run(1.5f, go: true);
             Check("按住一直到不了冲刺速度：dolphinAfter 秒后也转海豚", s.gears.Dolphin, s);
@@ -203,31 +278,45 @@ namespace OtterLocomotion.EditorTools
             s = new Sim(Gear.Cruise) { speedBL = 1.2f }.HoldGo(0.6f).Wait(0.5f);
             Check("没到海豚就松开 W：继续俯身巡航", s.gears.Gear == Gear.Cruise && s.Kicks == 0, s);
 
-            s = InWave().LetGo();
-            Check("海豚段松开 W：停止加速，仍在海豚段", s.gears.Dolphin && !s.gears.Accelerating && s.gears.SpeedBL == s.settings.cruiseSpeedBL, s);
+            s = InWave().Jump();
+            Check("海豚泳中按住 W 并点一下 E：只发布一次 Jump",
+                s.Jumps == 1 && s.Kicks == 0 && s.gears.Accelerating &&
+                s.gears.SpeedBL == s.settings.sprintSpeedBL, s);
 
-            s = InWave().LetGo().Go().Wait(0.5f);
-            Check("海豚段点 W：起跳一次，不蹬腿", s.Jumps == 1 && s.Kicks == 0, s);
+            s = InWave();
+            bool jumpReadyWhileHeld = s.gears.JumpEligible;
+            s.LetGo();
+            Check("起跳光圈资格只在海豚泳且 W 仍按住时保持",
+                jumpReadyWhileHeld && !s.gears.JumpEligible, s);
 
-            s = InWave().LetGo().Run(0.5f, go: true);
-            Check("海豚段按 W 不放：起跳一次，接着继续冲刺", s.Jumps == 1 && s.gears.Accelerating && s.gears.Dolphin, s);
+            s = InWave().Run(0.5f, go: true, jump: true);
+            Check("E 一直按住不会重复触发 Jump",
+                s.Jumps == 1 && s.gears.Accelerating && s.gears.Dolphin, s);
 
-            s = InWave().LetGo();
-            s.speedBL = 1.2f;
-            s.Wait(0.05f).Go().Wait(0.5f);
-            Check("松开后已减速，但在 jumpGrace 内：仍可起跳", s.Jumps == 1, s);
+            s = InWave().LetGo().Jump(holdGo: false);
+            Check("松开 W 后点 E 不起跳，E 不会代替前进输入", s.Jumps == 0, s);
+
+            s = new Sim(Gear.Cruise) { speedBL = 1.2f }.Run(0.5f, go: true);
+            s.Jump();
+            bool earlyPressSpent = s.Jumps == 0 && !s.gears.Dolphin;
+            s.speedBL = 1.9f;
+            s.Run(0.1f, go: true);
+            bool enteredWaveWithoutQueuedJump = s.gears.Dolphin && s.Jumps == 0;
+            s.Jump();
+            Check("进入海豚泳前点 E 会作废，不排队；进入后须重新点 E",
+                earlyPressSpent && enteredWaveWithoutQueuedJump && s.Jumps == 1, s);
+
+            s = InWave().Run(Frame, go: true, dive: true, jump: true);
+            Check("同一帧按 E 和空格时下潜优先，不发布 Jump",
+                s.Jumps == 0 && s.Dives == 1 && s.gears.Diving, s);
 
             s = InWave().LetGo();
             s.speedBL = 1.2f;
             s.Wait(1f);
             bool cruising = s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone;
-            s.Go().Wait(0.5f);
-            Check("宽限过后慢下来：回到巡航，点 W 不起跳", cruising && s.Jumps == 0, s);
-
-            s = InWave().LetGo();
-            s.speedBL = 1.9f;
-            s.Wait(1.5f).Go().Wait(0.5f);
-            Check("松开很久但还在冲刺速度：仍可起跳", s.Jumps == 1, s);
+            s.Jump().Wait(0.5f);
+            Check("松开 W 并慢出海豚泳后，W+E 也必须重新进入海豚泳才能起跳",
+                cruising && s.Jumps == 0, s);
 
             s = InWave().LetGo().Back();
             Check("冲刺中点 S：降回巡航，不再在海豚段", s.gears.Gear == Gear.Cruise && !s.gears.Dolphin && s.gears.Selected, s);
@@ -283,16 +372,16 @@ namespace OtterLocomotion.EditorTools
                 s.gears.Selected && !s.gears.Guided && Vector3.Angle(s.gears.Heading, Vector3.left) < 1f && Vector3.Angle(s.gears.BodyHeading, Vector3.left) < 1f &&
                 (s.gears.AimPoint - (s.head + Vector3.left)).magnitude < 1e-4f, s);
 
-            s = InWave().LetGo();
-            s.airborne = true;
-            s.Go().Wait(0.5f);
-            Check("空中的按键作废", s.Jumps == 0, s);
-
             s = InWave();
+            s.airborne = true;
+            s.Jump().Wait(0.5f);
+            Check("空中按 E 作废", s.Jumps == 0, s);
+
+            s = InWave().LetGo();
             s.speedBL = s.settings.cruiseSpeedBL;
             s.settings.jumpGrace = 0.25f;
-            s.GestureAt(1f, GestureKind.GoRelease).GestureAt(1.25f, GestureKind.GoPress);
-            Check("expiry and W on the same tick do not publish an ineligible Jump", s.Jumps == 0 && s.gears.Gait != Gait.Dolphin, s);
+            s.Wait(0.25f).Jump();
+            Check("海豚泳宽限到期后按 W+E 不发布失效 Jump", s.Jumps == 0 && s.gears.Gait != Gait.Dolphin, s);
 
             s = InWave().LetGo();
             s.airborne = true;
@@ -301,21 +390,23 @@ namespace OtterLocomotion.EditorTools
             s.Run(0.4f, go: true);
             Check("W pressed airborne is consumed even if its hold begins after landing", s.Jumps == 0 && !s.gears.Accelerating, s);
 
-            s = InWave().LetGo();
+            s = InWave();
             s.postureManeuver = true;
-            s.Go();
-            Check("GearMachine publishes a currently eligible Dolphin W despite a posture seam",
+            s.Jump();
+            Check("姿态衔接中的当前可起跳海豚泳仍发布一次 E Jump",
                 s.Jumps == 1, s);
 
-            s = InWave().LetGo().Under(false, moving: true).Go();
-            Check("Dolphin W cannot queue a jump during dive or surfacing transition", s.Jumps == 0, s);
+            s = InWave().Under(false, moving: true).Jump();
+            Check("下潜或上浮过渡中按 E 不起跳且不排队", s.Jumps == 0, s);
 
-            s = InWave().LetGo().Go();
+            s = InWave().Jump();
+            int jumpsBeforeRecovery = s.Jumps;
             s.jumping = true; // in the water again, but still recovering
-            s.Go().Dive();
+            s.Jump().Dive();
             s.jumping = false;
             s.Wait(0.3f);
-            Check("recovery consumes W and dive with no deferred action", s.Jumps == 1 && s.Dives == 0, s);
+            Check("恢复曲线中按 E 和空格都作废且不延迟触发",
+                jumpsBeforeRecovery > 0 && s.Jumps == jumpsBeforeRecovery && s.Dives == 0, s);
 
             s = new Sim(Gear.Cruise) { speedBL = 1.2f }.Dive().Wait(0.5f);
             Check("巡航按空格：扎猛子下潜一次，松开不上浮", s.gears.Diving && s.Dives == 1 && s.Surfacings == 0 && s.gears.Posture == Posture.Prone && s.gears.Gear == Gear.Cruise, s);
@@ -351,13 +442,38 @@ namespace OtterLocomotion.EditorTools
             s = new Sim(Gear.Cruise).Dive().Under().Dive().Under(moving: true).Dive();
             Check("上浮途中再点空格：重新下潜", s.gears.Diving && s.Dives == 2 && s.Surfacings == 1, s);
 
-            s = InWave().LetGo().Dive().Under().Go().Wait(0.5f);
-            Check("水下海豚段点 W：不起跳", s.Jumps == 0 && s.gears.Dolphin && s.gears.Gait == Gait.Dolphin, s);
+            s = InWave().Dive().Under().Jump().Wait(0.5f);
+            Check("水下海豚段按住 W 并点 E：不起跳", s.Jumps == 0 && s.gears.Dolphin && s.gears.Gait == Gait.Dolphin, s);
 
             s = InWave().LetGo();
             s.airborne = true;
             s.Dive().Wait(0.3f);
             Check("空中按空格作废", s.Dives == 0 && !s.gears.Diving, s);
+
+            var demandSettings = new DemandSettings();
+            var demandLayer = new DemandLayer();
+            var body = new BodyState { forward = Vector3.forward, right = Vector3.right, surge = 1.6f };
+            var parameters = new BodyParameters { bodyLength = 1f, mass = 1f, yawInertia = 1f };
+            var intent = new LocomotionIntent
+            {
+                gear = Gear.Sprint, gait = Gait.ProneTogether, posture = Posture.Prone,
+                heading = Vector3.forward, requestedSpeed = body.surge,
+            };
+            demandLayer.Reset(body);
+            float proneForce = demandLayer.Step(demandSettings, intent, body, parameters,
+                10f, demandSettings.proneKickSpeedBL, 2f, 0.02f).surgeForce;
+            intent.gait = Gait.Dolphin;
+            float firstDolphinForce = demandLayer.Step(demandSettings, intent, body, parameters,
+                10f, demandSettings.dolphinKickSpeedBL, 2f, 0.02f).surgeForce;
+            float latestForce = firstDolphinForce;
+            for (int i = 0; i < 60; i++)
+                latestForce = demandLayer.Step(demandSettings, intent, body, parameters,
+                    10f, demandSettings.dolphinKickSpeedBL, 2f, 0.02f).surgeForce;
+            float settledForce = 2f * body.surge / demandSettings.dolphinKickSpeedBL;
+            CheckDemand("进入海豚泳时蹬力随泳姿过渡，不在一个物理帧内骤降",
+                Mathf.Abs(firstDolphinForce - proneForce) < 0.05f * 2f
+                && Mathf.Abs(latestForce - settledForce) < 0.02f * 2f,
+                $"prone {proneForce:F3} N, first dolphin {firstDolphinForce:F3} N, settled {latestForce:F3}/{settledForce:F3} N");
 
             lines.Insert(0, $"# controls self-test {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}: {lines.Count - failed}/{lines.Count} pass");
             Directory.CreateDirectory("Logs");

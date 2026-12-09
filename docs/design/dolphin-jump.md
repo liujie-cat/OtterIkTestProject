@@ -6,31 +6,44 @@
 
 ## 1. 行为契约
 
-- **触发**：玩家必须先进入 `Gait.Dolphin`，松开 W 后趁海豚波仍保留时再次按下 W。`jumpGrace` 是松开后的
-  **最短**保留时间，不是固定截止时间：当前 `GearMachine` 只有在速度低于 `dolphinUntil` 且松开时间已达到
-  `jumpGrace` 时才退出海豚波，所以速度仍高时资格可以继续保留。`GearMachine` 现有的
-  `ControlEventKind.Jump` 是唯一的起跳请求；按住 W 只继续冲刺，不重复起跳。
+- **触发**：玩家必须先进入 `Gait.Dolphin`，保持 W 按下，再单击一次 E，才发布
+  `ControlEventKind.Jump`。E 只读取按下边沿，持续按住不会重复起跳；未按 W、尚未进入海豚泳或资格失效时
+  提前按下的 E 立即作废，不排队也不触发姿态重规划。
   水下、已在空中、正在下潜/上浮或恢复未完成时不接受请求。刚进入海豚泳时若只剩短暂姿态接缝，
   合法请求由 `PathRider` 保留至接缝结束；期间一旦退出海豚泳、开始下潜/刹水、进入跃水或超过 2 秒便立即作废，
-  不会在以后重放。空中的按键仍按现有规则被消费。
+  不会在以后重放。若当前划水相位下无法连续接出满足曲率和顶点约束的轨迹，同一次 E 会在随后的物理步重试，
+  重试窗口按一个划水周期估算，限制在 0.25–1 秒内，且不延长上述 2 秒上限。松开 W 就取消这类重试，路线被障碍或水域边界挡住也不重试。
+  空中的按键仍按现有规则被消费。
+- **水面海豚泳转向**：保持 `Gait.Dolphin`，不因大转弯切回四肢划水。`DolphinSwimCurve` 按身长弧长
+  积分 `Otter.html` 的 Base 航向（最小基础转弯半径 0.68 BL，带反向锁边）和 35° 内侧压肩。
+  误差超过 76° 时叠加 2.55 BL 的 Coil 甩弧，向下的偏移与原海豚波分开，节律、波幅和步长保持原设置。
+  档位给出曲线的前进速度；每个物理步由曲线直接给出含 Coil 的水平位移，而不是用当前刚体速度决定曲线能不能继续。
+  水平推进、侧阻和偏航阻尼不与曲线同时写运动；竖直升沉和刚体碰撞保留。被挡住时只消费实际走到的曲线段，
+  `SwimPath` 记录走过的弧线，不转动或平移已记录的样点。头和颈从胸口的显示状态向前采样同一条曲线，
+  叠加原有起伏后取三维切线及滚转；各节保留绑姿长度，不再单独朝鼠标拧过去。前视只用于骨骼姿态，不推进物理曲线。
+  大转弯触发 Coil 时，外侧前爪随实际弯曲方向划水。腕部轨迹部分贴合前后站位的曲线位移与标架，肘跟随该标架，
+  掌面按修正后的扫水方向转动。收直后收爪；不改后肢海豚节奏，也不接管曲线推进。
 - **阶段**：正常跃水严格经过 `Launch`、`Airborne`、`Reentry`、`Recovery`；碰撞或跟踪偏离不能代替沿路线前进，
   也不能把未经过的节点标为已访问。无接触但已批准的站位不可达时，允许按第 7 节中止。
   - `Launch`：从当前海豚波的路径位置、标架、曲率和相位连续地抬高未来段，直到身体明确离水。
   - `Airborne`：无意外碰撞时胸口沿跃水曲线越过唯一顶点；实际胸口顶点高度必须精确等于设置值。碰撞需要安全
     提前入水时可以放弃尚未经过的顶点。
-  - `Reentry`：未来段把头和胸先送回水中，切线朝下；胸口继续沿入水惯性下降至少
-    `reentryDepthBL * bodyLength`，到达最深接缝前不提前抬头或追逐水下目标，身体其余部分沿已走过的路径依次入水。
-  - `Recovery`：从最深接缝开始，以受限曲率转向玩家当前的完整水下目标。转弯曲率平滑映射为脊椎滚转，再回到
-    同相位海豚轨道；臀、尾游过入水段且路径权重淡回普通海豚波后结束。
+  - `Reentry`：头和胸先入水，胸口继续沿惯性下扎；到达水面交点就响应完整的鼠标航向。身体其余部分沿已走过的路径依次入水。
+  - `Recovery`：沿 `Otter.html` 的 Base + Coil 模型快速抬头回升，接近水面时平滑放平。大幅转向叠加向下甩弧
+    与内侧压肩。入水后按下空格（包括轻点）替换未走过的未来段，到达潜游深度后用 `DivePath.Join` 连续接管；
+    若空格一直按着，可继续下潜，在交接前放开则不保持下潜指令。
+    臀、尾依次游过同一条历史曲线后结束，不允许胸、髋、尾分别追逐原始输入。
+- **巡游翻身**：水面巡游或定深潜游时按 F，沿 `Coil.Lap` 的一圈下绕弧滚转 180°，不换档；机动中再按不排队。
+- **对照查看**：Play Mode 中选中海獭，勾选 `PathRider` 的 `Show Jump Ribbon Routes` 并打开 `Gizmos`。
+  金色虚线是 Base，青色线是叠加 Coil 后的跃水路径。`Tools > Otter Locomotion > Ribbon Slow Motion (32%)` 切换慢动作。
 - **曲线拥有运动**：四阶段的位置、速度方向、姿态和阶段进度全部由路径弧长决定。Unity 重力、自由落体
   速度和抛体公式不拥有轨迹；无意外碰撞时不能改变顶点、飞行时间或入水角。这里的“跃”是确定性曲线跟随，
   不是弹道模拟。
-- **范围明确的所有权覆盖**：`docs/design/swim-path-maneuvers.md` 中“位移仍由蹼划水推”的共同约束在正常游动和
-  机动中继续成立；仅从 `Launch` 激活到 `Recovery` 完成的跃水阶段，由跃水路径临时拥有三维平移。这是局部、
-  有生命周期的例外，退出后立即把平移所有权交还现有蹼推进/水中运动栈。
-- **可控但不回写历史**：空中鼠标修正受冻结起跳航向的角度/速率阈值约束；原始鼠标目标同时保留给入水后的
-  曲线，不受空中角度阈值限制。每次重算只替换 `SwimPath.Future`；已经由 `Advance` 锁入的 `Past`、当前点以前的
-  `Travelled`、已选的顶点高度和已经走过的相位都不可变。
+- **范围明确的所有权覆盖**：水面 `Gait.Dolphin` 由转向曲线负责水平步进；从 `Launch` 到 `Recovery` 完成则由跃水路径
+  负责三维平移。曲线结束或退出海豚泳后，平移所有权交还适用的游泳轨道或普通蹼推进。
+- **可控但不回写历史**：空中鼠标修正受冻结起跳航向的角度/速率阈值约束，且不新增滚转姿态；原始鼠标目标
+  同时保留给入水后的 Base + Coil，不受空中角度阈值限制。每次重算只替换 `SwimPath.Future`；已经由 `Advance`
+  锁入的 `Past`、当前点以前的 `Travelled`、已选的顶点高度和已经走过的相位都不可变。
 - **可复现**：同一初始状态、设置、固定步长和输入流必须得到逐步相同的路径样点、阶段切换和碰撞决策。
   跃水规划不使用帧时随机数。
 
@@ -62,7 +75,7 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 3. 无碰撞跟随时胸口速度方向与 `PathPoint.Ahead` 一致；碰撞实测段的显示标架按第 7 节有界运输。身体各节按
    `PathRider` 现有方式落在胸口实际走过的路径上。
 4. 无意外碰撞时，起跳点之后只有一个解析且被实际胸口经过的顶点；正常入水时头先于胸、胸先于臀和尾穿过水面。
-5. `Recovery` 的末端高度、切线、滚转和曲率与海豚轨道连续，不以位置或旋转吸附结束。
+5. `Recovery` 末端不以位置或旋转吸附结束。海豚波接回时沿实际末端的高度、切线和曲率拼接，而非重置为普通轨道。
 6. 海豚波相位按累计弧长继续。跃水暂时取代波的竖直偏移，但不重置、重抽或追赶相位；恢复后同一相位继续驱动
    `LimbRhythm`、`LimbStrokeAnimator.FlukePhaseAt` 和 `PathRider` 的波。
 7. 每一物理步只允许一个运动权威写跃水位移；视觉插值不得推进 `Travelled` 或阶段。
@@ -71,7 +84,7 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 
 ### `GearMachine` / `OtterControls`
 
-- `GearMachine` 保留触发资格和现有“海豚段松开，再按 W”手势语义；同一更新内先结算速度、宽转和宽限期，
+- `GearMachine` 保留触发资格和“海豚段保持 W，再按一次 E”的手势语义；同一更新内先结算速度、宽转和宽限期，
   最终仍符合资格才发出一次 `Jump` 事件。
 - `OtterControls` 只转发请求和当前鼠标目标，不施加起跳冲量，不用 `Rigidbody.velocity.y` 判断阶段。
 - 跃水控制器向 `GearBody.airborne` 回报 `Launch` 离水后至 `Reentry` 明确入水前的状态，使现有空中输入规则
@@ -83,14 +96,17 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 
 - 从 `SwimPath.Present` 的位置、标架、`turn`、`turnChange` 和当前海豚相位建立四阶段曲线；
 - 解析地约束精确顶点、头先入水标架、恢复末端和曲率上限；
-- 将钳制后的空中航向与未钳制的入水后目标分开保存：前者只重算尚未走过的飞行/入水前段，后者从最深入水接缝
+- 将钳制后的空中航向与未钳制的入水后目标分开保存：前者只重算尚未走过的飞行/入水前段，后者从水面交点
   开始生成曲率受限的水下转向；
 - 对未来段做确定性的障碍查询结果处理，选择平滑绕行、重新并入或缩短安全入水；
 - 输出阶段边界弧长和每段的目标路径权重，不接触 `Rigidbody`。
 
 纯规划 API：
 
+- 生产运行时使用 `TryCreateRibbonBeginCandidate` 预览跃水；从下行水面交点开始积分 Base + Coil。曲线以实际弧长
+  保存底层状态、迟滞侧和 Coil 进度，续算时取已走到的状态，不从任意新拐弯重新开始。
 - `TryCreateBeginCandidate(path, waterSurfaceY, ordinaryTrack, out candidate)` 快照水平水面和设置，但尚不激活跃水。
+  这是保留给既有轨道连接与几何回归的接口。
   `ordinaryTrack` 是纯回调，接收
   **`SwimPath` 起点起算的累计米数**、本次接受的水平航向和 `Recovery` 起点位置。用冻结的起跳相位和波长
   计算该距离的普通轨道 `PathPoint`（世界位置、标架、`turn`）；若水平轨道是局部生成的，可以用恢复起点作锚。
@@ -108,6 +124,11 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 - 起跳、转向和避障都返回只读的 `RouteCandidate`。协调者用 `Start`、`Samples` / `Sample(s)` 扫掠和检查净空，
   通过后才调用 `TryCommitCandidate`。放弃预览不改变当前路线或规划器状态；推进路径、修改路径或提交另一候选后，
   旧候选不能提交。
+
+跃水的 `Bulge` Coil 取自原型，不使用普通 `ManeuverPlanner` 的随机参数。曲率不够时收小 Bulge 的幅度，
+净空不够时保留之前批准的路线。
+`PathPoint.frame` / `turn` / `turnChange` 拥有几何 bank；`PathPoint.roll` 只表示 prone/supine 姿态，禁止把几何
+bank 再写入 `roll`。原始 demand bank 在路径 bank 尚未游过整条身体时保持关闭，避免重复所有权。
 
 普通转弯/翻身仍由 `ManeuverPlanner` 负责；跃水期间它暂停拥有未来段，不能与
 `DolphinJumpPlanner` 同步调用 `SwimPath.Plan`。跃水结束后从当前 `PathPoint`（包括当前曲率）把所有权交还，
@@ -134,11 +155,13 @@ y_{\mathrm{apex}} = y_0 + \texttt{apexHeightBL}\,L_b
 
 ### 数据流
 
-`W 手势 -> GearMachine.Jump -> OtterControls.Control -> PathRider 阶段机 -> DolphinJumpPlanner ->
+`W 持续输入 + E 按下边沿 -> GearMachine.Jump -> OtterControls.Control -> PathRider 阶段机 -> DolphinJumpPlanner ->
 SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、TailRudder、四肢与遥测`。
 
 鼠标数据经 `GearMachine.BodyHeading` 进入规划器；障碍查询由协调者在 Unity 物理世界执行，再以纯数据
 （命中距离、法线、余量）交给规划器。规划器本身不依赖帧时间或 Physics 查询顺序。
+空格的 raw held 状态在空中只被记录，不改写飞行；实际入水后才由 `PathRider` 接受为潜水意图。空中已经松开的
+短按被消费，不在稍后重放。
 
 ## 4. 力与运动权威的抑制
 
@@ -185,15 +208,15 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
 
 起跳时记录水平基准航向。规划器同时维护两个目标：
 
-- **空中航向**：每个物理步将 `BodyHeading` 限制在基准航向 `±steerAngleDeg`，再用 `steerRateDeg` 限速；
+- **空中航向**：每个物理步将实时鼠标航向限制在基准航向 `±steerAngleDeg`，再用 `steerRateDeg` 限速；
   到达下行水面交点后冻结，不再因水下目标变化改写飞行或扎水段。
-- **入水后目标**：保留原始 `BodyHeading` 的完整水平角度。从最深入水接缝开始，以 `minRadiusBL` 的曲率约束
-  生成可更新的三维转向；目标可任意反转，但只能改写尚未走过的水下未来。小于 0.1° 的输入噪声保留当前路线，
+- **入水后目标**：保留实时鼠标航向的完整水平角度。从水面交点开始，以 `minRadiusBL` 的曲率约束
+  生成可更新的三维转向；目标可任意反转，但只能改写尚未走过的水下未来。微小输入噪声保留当前路线，
   防止移动接缝每帧追加新的恢复尾段。
 
-空中近未来仍由 `steerLookAheadBL` 保留以保证曲率连续；碰撞改道也必须保持已批准连接段。水下转弯的路径标架
-按有符号水平曲率渐入最多 28° 的滚转，并在并入普通海豚轨道前渐出为目标标架；滚转不直接读取原始鼠标 bank。
-无法满足曲率或净空时保留已提交路线，不提交超限路线。
+空中近未来仍由 `steerLookAheadBL` 保留以保证曲率连续；碰撞改道也必须保持已批准连接段。水下标架的侧倾
+来自实际转向，最大 35°；不写入语义 `PathPoint.roll`。普通鼠标改向最多把交接点延至入水后 8 BL；
+遇到超长、超曲率或净空不足的预览，保留已提交路线。
 
 非碰撞的转向可以移动尚未经过的顶点水平位置、入水点和恢复并入点，但不能改变：
 
@@ -271,13 +294,17 @@ SwimPath.Future -> PathRider.Advance/刚体跟随 -> SpineComposer、NeckLook、
   `1 / (minRadiusBL * bodyLength)`，边界曲率无尖峰。外部碰撞造成的实测 contact segment 单独标记和测量，
   可以超限但不能位置断裂或产生无界显示标架跳变。
 - 每次 live steering 前后逐字节比较 `Past` 和 `Travelled`；仅 `Future` 改变，水平偏转与变化率均受限。
-- 验证正常次序 `Launch -> Airborne -> Reentry -> Recovery`、空中输入消费、单次 W press 只触发一次。
+- 验证正常次序 `Launch -> Airborne -> Reentry -> Recovery`、空中输入消费、单次 E press 只触发一次。
 - 验证相位按弧长连续，恢复后首个海豚波样点与未跳跃的相位预测一致，不发生 phase reset。
 
 ### Play Mode / 回放
 
-- 扩展控件自测：只有“已进入海豚波 -> 松开 W -> 海豚波仍保留时再按 W”产生 `Jump`；验证低速时至少保留
-  `jumpGrace`，高速时超过 `jumpGrace` 仍可起跳；水下、空中和恢复中不产生。
+- 扩展控件自测：只有“已进入海豚波 + W 保持按下 + E 新按下一次”产生 `Jump`；
+  验证 E 持续按住不重触发、提前按 E 不排队；未按 W、水下、空中和恢复中不产生。
+- 持续改变水下目标（包括 ±160°）时，Recovery 的剩余终点总体收敛且在有限步内到达水面；只有超过 refit
+  阈值且曲率确需更多距离时允许有界延长，转向侧在一次机动内不翻转。
+- 入水前保持空格直接进入水下 Screw；上浮途中按空格从当前实测标架接翻身/下潜 Screw，并以位置、切线、
+  `turn` 连续的端点调用 `DivePath.Join`。未保持到入水的空中短按不得延迟触发潜水。
 - 新增固定回放覆盖直跳、最大左右 steering、顶点前后 steering、不同身长和不同 fixed timestep。
 - 无意外碰撞的回放以胸口实际世界位置的最大 Y（并检查相邻实际切线跨过 \(T_y=0\)）验证顶点：
   \(|y_{\mathrm{actual\ apex}}-y_{\mathrm{apex}}| \le 0.001\text{ m}\)。切换 `Physics.gravity`、启停/改变浮力后仍须
@@ -301,7 +328,7 @@ Unity 的 **Tools → Otter Locomotion** 菜单可运行 Dolphin Jump Planner、
 同帧姿态重规划、浮力开/关的受阻停留及后续普通物理步，以及延长跨度被阻挡时采用净空合格的基础跨度。
 运行时回归还在靠岸起跳后注入恢复末尾接触，验证移除障碍后不需额外水域、不消耗路线进度即可原位交接。
 
-**Tools → Otter Locomotion → Run Dolphin Jump Playback** 在生产 prefab 上回放一次 W 松开/重按和空中左右导向，
+**Tools → Otter Locomotion → Run Dolphin Jump Playback** 在生产 prefab 上回放一次保持 W 并单击 E，以及空中左右导向，
 入水后回到普通巡航。批处理可执行 `LocomotionPlaybackRunner.RunJump`、`RunJumpMin`、`RunJumpMax`
 （1.25、0.45、3 BL）；未通过跃水验收时返回非零，只在交互模式截图。`Logs/Locomotion_jump*_summary.txt` 与 CSV
 将物理解算后的实际胸口顶点和速度（即使渲染漏掉该步）与渲染后的脊椎/尾部变化及各关节入水时间区分记录。

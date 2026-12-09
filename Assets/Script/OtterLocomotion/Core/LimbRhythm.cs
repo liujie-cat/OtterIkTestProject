@@ -163,7 +163,9 @@ namespace OtterLocomotion
         /// <param name="yawRateTarget">Turn rate the body is asked for (deg/s), which paces the forepaws.</param>
         /// <param name="speedBL">Speed the body is asked for, or swims at when faster (body lengths/s), which paces the
         /// kicks on the belly and the fluke by their strides: the wave runs on through the water while the body gathers way.</param>
-        public void Step(RhythmSettings s, ControlAllocator allocation, Gait gait, float yawRateTarget, float speedBL, float dt)
+        /// <param name="dolphinPaddle">Signed visual drive for the outside paw on a large surface Dolphin turn.</param>
+        public void Step(RhythmSettings s, ControlAllocator allocation, Gait gait, float yawRateTarget, float speedBL, float dt,
+            float dolphinPaddle = 0f)
         {
             turnRate = Mathf.Abs(yawRateTarget);
             speed = speedBL;
@@ -184,6 +186,18 @@ namespace OtterLocomotion
                 l.targetDrive = full > 1e-4f ? Mathf.Clamp01(magnitude / full) : 0f;
                 if (magnitude > 1e-4f) l.targetDirection = -force / magnitude;
                 else if (l.targetDirection == Vector2.zero) l.targetDirection = Back;
+                // The curve already controls the motion. Let the outside paw scull without
+                // taking any drive away from the hind fluke in the force allocator.
+                if (dolphin && OtterRig.IsFore((LimbId)i))
+                {
+                    int side = OtterRig.Side((LimbId)i);
+                    float scull = side * dolphinPaddle;
+                    if (scull > l.targetDrive)
+                    {
+                        l.targetDrive = Mathf.Clamp01(scull);
+                        l.targetDirection = new Vector2(0f, side);
+                    }
+                }
                 // a kick pushes straight back, unless the allocation asks for a harder stroke of its own
                 if (l.kick > l.targetDrive)
                 {

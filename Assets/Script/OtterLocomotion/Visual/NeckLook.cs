@@ -15,7 +15,8 @@ namespace OtterLocomotion
     /// over by the end onto the back. Stood up in the water (Periscope) it looks as from the chest lying level, so
     /// the head looks out level over the water, most of the bend forward off the upright chest at the head's own joint
     /// with the neck standing up under it, and it is not taken for on its back. In the dolphin wave the head rides the
-    /// track the body swims along (PathRider) instead of holding level: the neck pitches to carry the head joint
+    /// track the body swims along (PathRider) instead of holding level. On the surface Dolphin curve the entire
+    /// neck uses the same three-dimensional route and bank as the spine. On other wave paths the neck pitches to carry the head joint
     /// onto it where it is along the body, and the head pitches to put the nose onto it further on, so the snout
     /// points along the track and bores in nose first as it dips. Going under, its look also hands over from the
     /// pointer to that continuously replanned three-dimensional way; the pointer keeps steering the way's eventual
@@ -88,6 +89,13 @@ namespace OtterLocomotion
         // the track, and the head from where it looks to put the nose on it (deg)
         private Vector3 noseRest;
         private float bob, tilt;
+        private float dolphinPose;
+        private Quaternion dolphinChest;
+        private Quaternion[] dolphinTurns;
+        private float[] dolphinStations;
+        private const float DolphinForecastTurnRate = 520f;
+        // Chest bind axes: +Y is ahead, -Z is dorsal. Route frames use +Z and +Y.
+        private static readonly Quaternion ChestToRoute = Quaternion.Inverse(Quaternion.LookRotation(Vector3.up, Vector3.back));
 
         private void Awake()
         {
@@ -137,6 +145,16 @@ namespace OtterLocomotion
                 Matrix4x4 headRest = chestBind * bind[Array.IndexOf(bones, head)].inverse;
                 noseRest = headRest.MultiplyPoint3x4(head.InverseTransformPoint(nose)) - restPosition[joints.Length - 1];
             }
+            dolphinTurns = new Quaternion[joints.Length];
+            dolphinStations = new float[joints.Length];
+            float at = chest.TransformVector(restPosition[0]).magnitude;
+            for (int i = 0; i < joints.Length - 1; i++)
+            {
+                float length = chest.TransformVector(restPosition[i + 1] - restPosition[i]).magnitude;
+                dolphinStations[i] = at + 0.5f * length;
+                at += length;
+            }
+            dolphinStations[joints.Length - 1] = at;
         }
 
         private void LateUpdate()
@@ -145,6 +163,8 @@ namespace OtterLocomotion
             if (restRotation == null || dt <= 0f) return;
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
+            bool dolphin = SampleDolphinNeck(dt);
+            dolphinPose = Mathf.MoveTowards(dolphinPose, dolphin ? 1f : 0f, 8f * dt);
             Vector3 heading = controls != null ? controls.Gears.Heading : transform.forward;
             LookPoint = neck + heading * reach;
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
@@ -177,7 +197,7 @@ namespace OtterLocomotion
             raise = Quaternion.Inverse(chest.rotation) * level;
             Quaternion full = raise * Quaternion.FromToRotation(Vector3.up, look), head = full;
             float wave = track != null && track.isActiveAndEnabled ? track.Riding : 0f;
-            if (wave > 1e-3f && water != null && noseRest != Vector3.zero)
+            if (dolphinPose < 1f && wave > 1e-3f && water != null && noseRest != Vector3.zero)
             {
                 // Newton steps on each, from where they were last frame
                 for (int k = 0; k < 2; k++)
@@ -200,9 +220,32 @@ namespace OtterLocomotion
             {
                 if (i > 0) at += before * (restPosition[i] - restPosition[i - 1]);
                 Quaternion turn = i == joints.Length - 1 ? head : Neck(full, (i + 1f) / joints.Length);
+                if (dolphinPose > 0f) turn = Quaternion.Slerp(turn, dolphinTurns[i], dolphinPose);
                 joints[i].SetPositionAndRotation(chest.TransformPoint(at), chest.rotation * turn * restRotation[i]);
+                if (i == joints.Length - 1 && dolphinPose > 0f)
+                    LookPoint = Vector3.Lerp(LookPoint, joints[i].position + (chest.rotation * turn * Vector3.up) * wayReach, dolphinPose);
                 before = turn;
             }
+        }
+
+        private bool SampleDolphinNeck(float dt)
+        {
+            if (track == null || !track.isActiveAndEnabled) return false;
+            Quaternion toChest = Quaternion.Inverse(chest.rotation);
+            for (int i = 0; i < joints.Length; i++)
+            {
+                if (!track.TryDolphinSwimFrame(dolphinStations[i], out Quaternion frame)) return false;
+                // Each segment uses the frame halfway along it. Rotate the bind-pose
+                // offsets instead of stretching the bones onto individual path samples.
+                Quaternion world = frame * ChestToRoute;
+                // A mouse reversal can change the untraversed preview at once. Bound only
+                // that catch-up in world space, so steady turns do not pick up a second lag.
+                if (dolphinPose > 0f)
+                    world = Quaternion.RotateTowards(dolphinChest * dolphinTurns[i], world, DolphinForecastTurnRate * dt);
+                dolphinTurns[i] = toChest * world;
+            }
+            dolphinChest = chest.rotation;
+            return true;
         }
 
         // The neck's turn pitched up toward the back by deg, about the chest's side axis (+X; +Z is ventral)

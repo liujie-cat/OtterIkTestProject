@@ -25,12 +25,16 @@ namespace OtterLocomotion
 
     public partial class PathRider
     {
+        [Tooltip("With this otter selected and Gizmos on: gold dashes show the base route; cyan shows the jump path with Coil applied.")]
+        public bool showJumpRibbonRoutes;
+
         private const float RecoveryBaselineAccel = 1.5f; // Desired maximum heave feed-forward from the baseline blend (m/s²).
         private const float JumpRequestTimeout = 2f;
         private OtterControls jumpControls;
         private DolphinJumpRuntime jump;
         private bool jumpRequested;
         private float jumpRequestedAt;
+        private float waveRetryUntil, lastWaveAttempt;
         private Coroutine jumpSteps;
         private SphereCollider jumpCollider;
         private bool blendingJumpHeave, followingJumpWave;
@@ -92,14 +96,17 @@ namespace OtterLocomotion
             {
                 jumpRequested = true;
                 jumpRequestedAt = e.time;
+                waveRetryUntil = lastWaveAttempt = float.NegativeInfinity;
             }
         }
 
         private void StartRequestedJump()
         {
             if (!jumpRequested) return;
+            bool waitingForWave = !float.IsNegativeInfinity(waveRetryUntil);
             LastJumpReject = JumpRejectCondition.None;
-            if (Time.time - jumpRequestedAt >= JumpRequestTimeout) LastJumpReject |= JumpRejectCondition.Timeout;
+            if (Time.time - jumpRequestedAt >= JumpRequestTimeout || (waitingForWave && Time.time >= waveRetryUntil))
+                LastJumpReject |= JumpRejectCondition.Timeout;
             if (JumpActive) LastJumpReject |= JumpRejectCondition.AlreadyActive;
             if (jumpControls == null || !jumpControls.isActiveAndEnabled) LastJumpReject |= JumpRejectCondition.Controls;
             if (brain == null || water == null) LastJumpReject |= JumpRejectCondition.BrainOrWater;
@@ -108,7 +115,9 @@ namespace OtterLocomotion
             if (Standing > 1e-3f) LastJumpReject |= JumpRejectCondition.Standing;
             if (jumpControls != null)
             {
-                if (jumpControls.Gears.Gait != Gait.Dolphin) LastJumpReject |= JumpRejectCondition.Gait;
+                if (jumpControls.Gears.Gait != Gait.Dolphin
+                    || (waitingForWave && (!jumpControls.GoHeld || !jumpControls.Gears.JumpEligible)))
+                    LastJumpReject |= JumpRejectCondition.Gait;
                 if (jumpControls.Gears.Underwater
                     || (dive != null && (dive.Under || dive.DivingOrSurfacing || dive.Weight > 1e-3f)))
                     LastJumpReject |= JumpRejectCondition.Dive;
@@ -117,10 +126,14 @@ namespace OtterLocomotion
             if (LastJumpReject == JumpRejectCondition.PostureManeuver) return;
             if (LastJumpReject != JumpRejectCondition.None)
             {
-                jumpRequested = false;
+                RejectRequestedJump();
                 return;
             }
-            jumpRequested = false;
+            if (waitingForWave && Time.fixedTime == lastWaveAttempt)
+            {
+                LastJumpReject = JumpRejectCondition.PlannerCandidate;
+                return;
+            }
 
             DolphinJumpSettings settings = (jumpControls.dolphinJump ?? new DolphinJumpSettings()).Sanitized(out bool adjusted);
             if (adjusted) Debug.LogWarning("[PathRider] Invalid dolphin jump settings were clamped for this jump.", this);
@@ -131,7 +144,7 @@ namespace OtterLocomotion
             if (chest.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.SurfaceY)
             {
                 LastJumpReject |= JumpRejectCondition.Clearance;
-                Debug.LogWarning("[PathRider] Dolphin jump apex does not clear the water at this launch point.", this);
+                RejectRequestedJump();
                 return;
             }
             Transform head = OtterRig.FindActiveBone(transform, OtterRig.Head);
@@ -152,14 +165,25 @@ namespace OtterLocomotion
                 Mathf.Max(Cruise, jumpControls.gears.sprintSpeedBL * length));
             // Faster takeoff stretches the derived approach, not the apex control.
             float reachScale = 1f + 0.18f * Mathf.Clamp01(pace / Cruise - 1f);
-            var runtime = new DolphinJumpRuntime(body, path, water, settings, length, chestFromBody,
-                headReach, tailReach, pace, reachScale, wave, pose);
-            if (!runtime.TryBegin())
+            var runtime = new DolphinJumpRuntime(body, path, water, settings, jumpControls.dive, length, chestFromBody,
+                headReach, tailReach, pace, reachScale, jumpControls.Gears.Heading, wave, pose);
+            if (!runtime.TryBegin(out bool waitForWave))
             {
                 LastJumpReject |= JumpRejectCondition.PlannerCandidate;
+                if (waitForWave && jumpControls.GoHeld && jumpControls.Gears.JumpEligible)
+                {
+                    // Some stroke phases cannot carry their incoming tangent and curvature to the
+                    // exact apex. Keep this edge for one stride, retrying only after physics advances.
+                    if (!waitingForWave) waveRetryUntil = Time.time + Mathf.Clamp(Stride / pace, 0.25f, 1f);
+                    lastWaveAttempt = Time.fixedTime;
+                }
+                else RejectRequestedJump();
                 return;
             }
 
+            jumpRequested = false;
+            if (jumpControls.logEvents && waitingForWave)
+                Debug.Log($"[PathRider] Dolphin launched after {Time.time - jumpRequestedAt:F2}s at a compatible stroke phase.", this);
             jump = runtime;
             jumpForceBlend = settings.forceBlendBL * length;
             blendingJumpHeave = followingJumpWave = false;
@@ -197,13 +221,21 @@ namespace OtterLocomotion
             }
         }
 
+        private void RejectRequestedJump()
+        {
+            jumpRequested = false;
+            if (jumpControls != null && jumpControls.logEvents)
+                Debug.Log($"[PathRider] Dolphin jump rejected: {LastJumpReject}.", this);
+        }
+
         private void StepJump(float dt)
         {
             if (!JumpActive) return;
+            if (UpdateJumpDiveBranch()) return;
             var left = brain.Rhythm.limbs[(int)LimbId.HL];
             var right = brain.Rhythm.limbs[(int)LimbId.HR];
             float drive = Mathf.Max(left.active && !left.parking ? left.drive : 0f, right.active && !right.parking ? right.drive : 0f);
-            jump.Drive(dt, jumpControls != null ? jumpControls.Gears.BodyHeading : Heading, drive);
+            jump.Drive(dt, jumpControls != null ? jumpControls.Gears.Heading : Heading, drive);
         }
 
         private IEnumerator ObserveFixedSteps()
@@ -239,12 +271,14 @@ namespace OtterLocomotion
             wavePhase = jump.WavePhase;
             if (!finished)
             {
+                UpdateJumpDiveBranch();
                 SyncJumpBeat();
                 ObserveJump();
                 return;
             }
 
             PathPoint now = path.Present;
+            if (jump.DiveRecovery) JoinJumpDive(now);
             recoveryWave = jump.Wave;
             jumpReleasedAt = path.ExactTravelled;
             recoverySwum = recoveryBlendDistance = recoverySeamFrom = 0.0;
@@ -273,6 +307,26 @@ namespace OtterLocomotion
             yawWas = body.angularVelocity.y;
             GetComponent<WebThrust>()?.DiscardMotion();
             ObserveJump();
+        }
+
+        private bool UpdateJumpDiveBranch()
+        {
+            if (!JumpActive || jump.Stage < DolphinJumpStage.Reentry || jump.DiveRecovery || jumpControls == null)
+                return false;
+            var gears = jumpControls.Gears;
+            bool held = jumpControls.DiveHeld || gears.JumpDiveHeld;
+            bool tapped = gears.JumpDiveTapped;
+            if (!held && !tapped) return false;
+            if (!jump.TryBeginDiveRecovery()) return false;
+            gears.BeginJumpRecoveryDive(descending: held);
+            return true;
+        }
+
+        private void JoinJumpDive(PathPoint point)
+        {
+            if (dive == null || water == null) return;
+            dive.Join(point.position.y - water.SurfaceY - middle,
+                Mathf.Asin(Mathf.Clamp(point.Ahead.y, -1f, 1f)));
         }
 
         private void CancelJump()
@@ -304,6 +358,27 @@ namespace OtterLocomotion
         private float JumpShownAt => JumpActive ? jump.ShownAt(Time.time, Time.fixedDeltaTime)
             : blendingJumpHeave && body.interpolation == RigidbodyInterpolation.Interpolate
                 ? Mathf.Min(0f, Vector3.Dot(transform.position - body.position, path.Present.Ahead)) : 0f;
+
+        private void OnDrawGizmosSelected()
+        {
+            if (!showJumpRibbonRoutes || path == null || (!JumpActive && !blendingJumpHeave)) return;
+            float from = -path.PastLength, to = path.FutureLength;
+            PathPoint before = path.Sample(from);
+            Color saved = Gizmos.color;
+            for (int i = 1; i <= 160; i++)
+            {
+                PathPoint next = path.Sample(Mathf.Lerp(from, to, i / 160f));
+                Gizmos.color = new Color(0.43f, 0.92f, 0.90f, 0.85f);
+                Gizmos.DrawLine(before.position, next.position);
+                if ((i & 1) == 0)
+                {
+                    Gizmos.color = new Color(1f, 0.73f, 0.24f);
+                    Gizmos.DrawLine(DolphinJumpPlanner.BasePosition(before), DolphinJumpPlanner.BasePosition(next));
+                }
+                before = next;
+            }
+            Gizmos.color = saved;
+        }
 
         private void PrepareRecoveryHandoff()
         {
@@ -419,7 +494,7 @@ namespace OtterLocomotion
             float slope = at.Ahead.y - goal.Ahead.y;
             float bend = Vector3.Cross(at.turn, at.Ahead).y - Vector3.Cross(goal.turn, goal.Ahead).y;
             recoverySeamFrom = recoveryBlendDistance;
-            recoverySeamLength = Mathf.Max(recoveryWave.Reach, 2f * Mathf.Abs(height));
+            recoverySeamLength = Mathf.Max(recoveryBaselineLength, Mathf.Max(recoveryWave.Reach, 2f * Mathf.Abs(height)));
             // (a + b*s + c*s²/2) * (1 - s/L)^3 matches the seam and vanishes with its first two derivatives.
             float inv = 1f / recoverySeamLength, b = slope + 3f * height * inv;
             recoverySeam = new Vector3(height, b, bend + 6f * inv * (b - height * inv));

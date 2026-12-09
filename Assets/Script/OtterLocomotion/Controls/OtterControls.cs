@@ -8,7 +8,7 @@ namespace OtterLocomotion
     /// The player's controls (行动操作): the gestures (ControlGestures) of the go, back and dive keys shift the gears
     /// (GearMachine), which set the gait, heading and speed the brain swims to; a jump, each shift, picking the otter
     /// up or letting it go, the dives and the duck dive's kick go out as Control events. The go key picks it up and
-    /// shifts up, held cruising it sprints, and in the dolphin wave it jumps; the back key shifts down and, parked,
+    /// shifts up, held cruising it sprints, and the jump key jumps while it is held in the dolphin wave; the back key shifts down and, parked,
     /// lets it go, and held it brakes to a stop and lets it go. The mouse is the stick, and only that: picked up, the
     /// pointer outside the ring round the otter is its guide point, which the head looks at and the body turns after;
     /// its buttons are left to other things. The dive key sends it under along its way through the depth (DivePath),
@@ -38,8 +38,24 @@ namespace OtterLocomotion
             bool DiveDown { get; }
         }
 
-        [Tooltip("Picks the otter up, shifts up, held cruising sprints, and in the dolphin wave jumps.")]
+        /// <summary>Optional dedicated jump-key edge for scripted input.</summary>
+        public interface IJumpInput
+        {
+            bool JumpDown { get; }
+        }
+
+        /// <summary>Optional cruise flip-key edge for scripted input.</summary>
+        public interface IFlipInput
+        {
+            bool FlipDown { get; }
+        }
+
+        [Tooltip("Picks the otter up, shifts up, and held cruising sprints into the dolphin wave.")]
         public KeyCode goKey = KeyCode.W;
+        [Tooltip("While the go key is held in the dolphin wave, presses once to jump.")]
+        public KeyCode jumpKey = KeyCode.E;
+        [Tooltip("Rolls over once without shifting out of Cruise.")]
+        public KeyCode flipKey = KeyCode.F;
         [Tooltip("Shifts down, parked lets the otter go; held, brakes to a stop and lets it go.")]
         public KeyCode backKey = KeyCode.S;
         [Tooltip("Sends the otter under (a duck dive); held, it swims deeper and let go keeps its depth; tapped under water, it comes back up.")]
@@ -82,6 +98,20 @@ namespace OtterLocomotion
         public bool GoHeld { get; private set; }
         public bool BackHeld { get; private set; }
         public bool DiveHeld { get; private set; }
+        internal bool SwimCurveActive { get; private set; }
+        internal float SwimCurveBankDeg { get; private set; }
+        internal float SwimCurveDip { get; private set; }
+        internal float SwimCurveDipRate { get; private set; }
+        internal float SwimCurveYawRate { get; private set; }
+        internal float DolphinTurnPaddle => SwimCurveActive && CanSteerDolphinSwim ? swimCurve.OutsidePaddle : 0f;
+        internal float SwimCurveShownDip => SwimCurveActive
+            ? Mathf.Lerp(beforeSwimStep.OffsetBL.y * BodyLength, SwimCurveDip, SwimStepFraction(transform.position)) : SwimCurveDip;
+        internal float SwimCurveShownBank => SwimCurveActive
+            ? Mathf.Lerp(beforeSwimStep.BankDeg, SwimCurveBankDeg, SwimStepFraction(transform.position)) : SwimCurveBankDeg;
+        internal bool CanSteerDolphinSwim => isActiveAndEnabled && body != null && !body.isKinematic && water != null
+            && rider != null && rider.isActiveAndEnabled && !rider.JumpActive && !rider.Maneuvering
+            && machine.Gait == Gait.Dolphin && !machine.Diving && !machine.Underwater
+            && !divePath.DivingOrSurfacing && !machine.Braking;
         /// <summary>The camera the pointer is read through: inputCamera, or the one drawn last onto the screen.</summary>
         public Camera PointerCamera
         {
@@ -125,6 +155,10 @@ namespace OtterLocomotion
         private Transform head, chest, hip;
         private float backHeight;
         private Vector3 lastPosition;
+        private DolphinSwimCurve swimCurve, beforeSwimStep;
+        private Vector3 swimStepOrigin, swimStepChord, swimStepAim;
+        private float swimPace, swimStepBL, swimStepRoomBL;
+        private bool swimPointerValid;
 
         private void Awake()
         {
@@ -155,6 +189,8 @@ namespace OtterLocomotion
         private void OnEnable()
         {
             if (body == null) return;
+            SwimCurveActive = false;
+            SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
             input.Reset();
             divePath.Reset();
             machine.Reset(Body(), initialGear);
@@ -166,7 +202,7 @@ namespace OtterLocomotion
         {
             if (body == null) return;
             Vector2 screen;
-            bool goDown = false, backDown = false, diveDown = false;
+            bool goDown = false, backDown = false, diveDown = false, jumpDown = false, flipDown = false;
             if (InputOverride != null)
             {
                 GoHeld = InputOverride.Go;
@@ -178,6 +214,8 @@ namespace OtterLocomotion
                     backDown = edges.BackDown;
                     diveDown = edges.DiveDown;
                 }
+                if (InputOverride is IJumpInput jump) jumpDown = jump.JumpDown;
+                if (InputOverride is IFlipInput flip) flipDown = flip.FlipDown;
                 screen = InputOverride.ScreenPosition;
             }
             else
@@ -188,15 +226,20 @@ namespace OtterLocomotion
                 goDown = Input.GetKeyDown(goKey);
                 backDown = Input.GetKeyDown(backKey);
                 diveDown = Input.GetKeyDown(diveKey);
+                jumpDown = Input.GetKeyDown(jumpKey);
+                flipDown = Input.GetKeyDown(flipKey);
                 screen = Input.mousePosition;
             }
-            if (TryPointerPoint(screen, out var point)) PointerPoint = point;
+            swimPointerValid = TryPointerPoint(screen, out var point);
+            if (swimPointerValid) PointerPoint = point;
             PointerOverOtter = OverOtter(PointerPoint);
 
             gestureList.Clear();
             events.Clear();
             input.Step(gestures, Time.time, GoHeld, BackHeld, DiveHeld, gestureList, goDown, backDown, diveDown);
-            machine.Step(gears, gestureList, Time.time, PointerPoint, PointerOverOtter, Body(), events);
+            // In Dolphin the pointer gives a direction, including from inside the larger selection ring.
+            bool pointerIdle = CanSteerDolphinSwim ? DolphinPointerAim() == Vector3.zero : PointerOverOtter;
+            machine.Step(gears, gestureList, Time.time, PointerPoint, pointerIdle, Body(), events, jumpDown, flipDown);
             StepDive();
             foreach (var g in gestureList) Gestured?.Invoke(g);
             foreach (var e in events)
@@ -208,8 +251,25 @@ namespace OtterLocomotion
 
         private void FixedUpdate()
         {
-            if (body == null || (rider != null && rider.JumpActive)) return;
+            if (body == null) return;
             float dt = Time.fixedDeltaTime;
+            if (rider != null && rider.JumpActive)
+            {
+                SwimCurveActive = false;
+                SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
+                return;
+            }
+            if (CanSteerDolphinSwim)
+            {
+                SteerDolphinSwim(dt);
+                return;
+            }
+            SwimCurveActive = false;
+            float oldDip = SwimCurveDip;
+            SwimCurveDip = Mathf.MoveTowards(oldDip, 0f, BodyLength * dt);
+            SwimCurveDipRate = (SwimCurveDip - oldDip) / dt;
+            SwimCurveBankDeg = Mathf.MoveTowards(SwimCurveBankDeg, 0f, 180f * dt);
+            SwimCurveYawRate = 0f;
             // toward the heading at the brain's yaw rate target, swinging round mostly while the turning strokes push
             float rate = brain != null && brain.isActiveAndEnabled ? brain.Demand.yawRateTarget * Mathf.Deg2Rad : 0f;
             if (strokes != null && strokes.isActiveAndEnabled) rate *= strokes.Turn;
@@ -224,6 +284,84 @@ namespace OtterLocomotion
                 float speed = v.magnitude;
                 if (speed > 1e-4f) body.AddForce(-v / speed * Mathf.Min(speed, brakeBL * BodyLength * dt), ForceMode.VelocityChange);
             }
+        }
+
+        private void SteerDolphinSwim(float dt)
+        {
+            float length = Mathf.Max(0.1f, BodyLength);
+            Vector3 velocity = body.velocity, horizontal = Flat(velocity);
+            Vector3 facing = Flat(body.rotation * Vector3.forward).normalized;
+            float speed = horizontal.magnitude;
+            float wantedPace = machine.SpeedBL * length;
+            if (!SwimCurveActive || (body.position - swimStepOrigin).sqrMagnitude > 0.25f)
+            {
+                Vector3 incoming = speed > 0.05f * length && Vector3.Dot(horizontal, facing) > 0f ? horizontal : facing;
+                swimCurve.Seed(incoming, body.angularVelocity.y * length / Mathf.Max(speed, 0.2f * length), SwimCurveBankDeg);
+                swimPace = Mathf.Clamp(speed, Mathf.Min(gears.cruiseSpeedBL * length, wantedPace), wantedPace);
+                SwimCurveActive = true;
+            }
+            else
+            {
+                // Contacts are still solved by the rigidbody. Only keep the section of the route
+                // that was actually travelled; a blocked step cannot scroll the Coil past the body.
+                float reached = SwimStepFraction(body.position);
+                if (reached < 0.999f)
+                {
+                    swimCurve = beforeSwimStep;
+                    swimCurve.Step(swimStepAim, swimStepBL * reached, swimStepRoomBL);
+                }
+            }
+
+            // The prototype budgets arc from commanded pace, not last tick's momentum.
+            // Follow the chord itself (including the Coil's offset), never just its direction.
+            swimPace = Mathf.MoveTowards(swimPace, wantedPace, 2f * length * dt);
+            swimStepOrigin = body.position;
+            beforeSwimStep = swimCurve;
+            swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
+            swimStepRoomBL = (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
+            Vector3 aim = DolphinPointerAim();
+            swimStepAim = aim != Vector3.zero ? aim : swimCurve.Heading;
+            swimStepChord = length * Flat(swimCurve.Step(swimStepAim, swimStepBL, swimStepRoomBL));
+            float oldDip = SwimCurveDip;
+            SwimCurveDip = swimCurve.OffsetBL.y * length;
+            SwimCurveDipRate = (SwimCurveDip - oldDip) / dt;
+            SwimCurveBankDeg = swimCurve.BankDeg;
+            Vector3 w = body.angularVelocity;
+            const float maxCorrection = 720f;
+            w.y = swimStepChord.sqrMagnitude > 1e-12f
+                ? Mathf.Clamp(Vector3.SignedAngle(facing, swimStepChord, Vector3.up) / dt, -maxCorrection, maxCorrection) * Mathf.Deg2Rad : 0f;
+            // Rigidbody.velocity is for the centre of mass; the curve follows the rig root.
+            Vector3 com = body.worldCenterOfMass - body.position;
+            Vector3 orbit = Quaternion.AngleAxis(w.y * dt * Mathf.Rad2Deg, Vector3.up) * com - com;
+            body.velocity = (swimStepChord + Flat(orbit)) / dt + Vector3.up * velocity.y;
+            SwimCurveYawRate = w.y * Mathf.Rad2Deg;
+            body.angularVelocity = w;
+        }
+
+        private float SwimStepFraction(Vector3 position)
+        {
+            float chordSq = swimStepChord.sqrMagnitude;
+            return chordSq > 1e-12f
+                ? Mathf.Clamp01(Vector3.Dot(position - swimStepOrigin, swimStepChord) / chordSq) : 0f;
+        }
+
+        // Extrapolate the route from the displayed point, not from the next physics pose.
+        // A preview never consumes Coil travel or changes the command sent to the rigidbody.
+        internal bool TryPreviewDolphinSwim(out DolphinSwimCurve shown, out Vector3 aim, out float roomBL)
+        {
+            shown = beforeSwimStep;
+            aim = swimStepAim;
+            roomBL = swimStepRoomBL;
+            if (!SwimCurveActive || !CanSteerDolphinSwim) return false;
+            shown.Step(aim, swimStepBL * SwimStepFraction(transform.position), roomBL);
+            return true;
+        }
+
+        private Vector3 DolphinPointerAim()
+        {
+            Vector3 aim = Flat(PointerPoint - HeadPoint);
+            float deadZone = 0.08f * BodyLength;
+            return swimPointerValid && aim.sqrMagnitude > deadZone * deadZone ? aim : Vector3.zero;
         }
 
         private GearBody Body()

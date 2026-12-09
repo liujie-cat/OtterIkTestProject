@@ -16,6 +16,8 @@ namespace OtterLocomotion
     [DisallowMultipleComponent]
     public class PostureFlipSync : ExpSpinePoseProviderBase
     {
+        const float CurveBankLimit = 28f;
+
         [Tooltip("Found on this object when empty.")]
         public OtterLocomotionBrain brain;
         [Tooltip("Found in the scene when empty.")]
@@ -63,10 +65,22 @@ namespace OtterLocomotion
         private void Update()
         {
             if (brain == null) return;
-            // Use the jump path's own roll while it owns the pose. Banking on the raw
-            // swim demand here would bypass the steering limit when the pointer reverses.
-            float swim = track != null ? 1f - track.JumpPose : 1f;
-            tilt = Mathf.Lerp(tilt, -swim * brain.Demand.bankTargetDeg, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
+            // A jump's transported frames already contain its geometric bank. Keep raw demand
+            // suppressed until the route releases the whole ridden body, not merely the chest pose.
+            bool pathOwnsBank = track != null && (track.HasJumpWave || track.SwimCurveBanked);
+            float swim = pathOwnsBank ? 0f : track != null ? 1f - track.JumpPose : 1f;
+            float wanted = pathOwnsBank ? 0f : track != null
+                ? TurnBank(brain.Demand.bankTargetDeg, track.CurveYawCurvature,
+                    track.CurveYawCurvatureLimit, track.CurveTurning)
+                : -brain.Demand.bankTargetDeg;
+            tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
+        }
+
+        /// <summary>Large path maneuvers bank from their measured signed curvature; ordinary turns retain demand banking.</summary>
+        public static float TurnBank(float rawBankDeg, float signedYawCurvature, float curvatureLimit, bool curveTurn)
+        {
+            if (!curveTurn || !(curvatureLimit > 1e-5f)) return -rawBankDeg;
+            return -CurveBankLimit * Mathf.Clamp(signedYawCurvature / curvatureLimit, -1f, 1f);
         }
 
         public override bool Evaluate(int index, SpineChainDefinition spine, Transform jointOrShadow, Quaternion bindLocalRot, out Quaternion targetLocalRot, out float weight)
@@ -76,7 +90,8 @@ namespace OtterLocomotion
             int n = composer != null && composer.decoupler != null ? composer.decoupler.shadowNodes.Count : 0;
             if (brain == null || index < 0 || index >= n) return false;
             float over = track != null && track.isActiveAndEnabled ? track.RollAt(index) : -brain.Posture.RollDeg;
-            targetLocalRot = Quaternion.Euler(0f, 0f, over + tilt * Mathf.Pow(tiltDecay, n - 1 - index));
+            float bank = track != null && (track.HasJumpWave || track.SwimCurveBanked) ? 0f : tilt;
+            targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index));
             weight = 1f;
             return true;
         }
