@@ -123,6 +123,7 @@ namespace OtterLocomotion
         /// <summary>Both hind feet were at rest when a kick came, so they kick it together whatever the gait.</summary>
         private bool kickFromRest, dolphin, belly;
         private float turnRate, speed;
+        private float cruiseForeBeat;
 
         public void Reset()
         {
@@ -163,12 +164,14 @@ namespace OtterLocomotion
         /// <param name="yawRateTarget">Turn rate the body is asked for (deg/s), which paces the forepaws.</param>
         /// <param name="speedBL">Speed the body is asked for, or swims at when faster (body lengths/s), which paces the
         /// kicks on the belly and the fluke by their strides: the wave runs on through the water while the body gathers way.</param>
-        /// <param name="dolphinPaddle">Signed visual drive for the outside paw on a large surface Dolphin turn.</param>
+        /// <param name="dolphinPaddle">Signed outside-paw catch on a large surface ribbon turn.</param>
+        /// <param name="surfaceCruisePace">Actual surface prone cruise speed, used to pace the catch once a sweep has been requested.</param>
         public void Step(RhythmSettings s, ControlAllocator allocation, Gait gait, float yawRateTarget, float speedBL, float dt,
-            float dolphinPaddle = 0f)
+            float dolphinPaddle = 0f, float? surfaceCruisePace = null)
         {
             turnRate = Mathf.Abs(yawRateTarget);
             speed = speedBL;
+            cruiseForeBeat = surfaceCruisePace is float pace ? 0.66f + 0.27f * pace : 0f;
             ref var hindL = ref limbs[(int)LimbId.HL];
             ref var hindR = ref limbs[(int)LimbId.HR];
             // parked, the kick's pair recovers together and comes to rest together
@@ -186,9 +189,9 @@ namespace OtterLocomotion
                 l.targetDrive = full > 1e-4f ? Mathf.Clamp01(magnitude / full) : 0f;
                 if (magnitude > 1e-4f) l.targetDirection = -force / magnitude;
                 else if (l.targetDirection == Vector2.zero) l.targetDirection = Back;
-                // The curve already controls the motion. Let the outside paw scull without
-                // taking any drive away from the hind fluke in the force allocator.
-                if (dolphin && OtterRig.IsFore((LimbId)i))
+                // The radius responds to the actual wet catch. Let a hard turn request
+                // that catch before curvature has built up enough to drive the allocator.
+                if ((dolphin || belly) && OtterRig.IsFore((LimbId)i))
                 {
                     int side = OtterRig.Side((LimbId)i);
                     float scull = side * dolphinPaddle;
@@ -275,7 +278,8 @@ namespace OtterLocomotion
         private float Rate(RhythmSettings s, int limb, float drive)
         {
             var profile = Profile(s, limb);
-            if (OtterRig.IsFore((LimbId)limb)) return Mathf.Clamp(turnRate / Mathf.Max(1f, s.foreTurnPerStroke), profile.minHz, profile.maxHz);
+            if (OtterRig.IsFore((LimbId)limb))
+                return Mathf.Clamp(Mathf.Max(cruiseForeBeat, turnRate / Mathf.Max(1f, s.foreTurnPerStroke)), profile.minHz, profile.maxHz);
             if (Fluking(limb)) return Mathf.Clamp(speed / Mathf.Max(0.1f, s.dolphinStrideBL), profile.minHz, profile.maxHz);
             if (KickingOnBelly(limb)) return Mathf.Clamp(speed / Mathf.Max(0.05f, s.kickStrideBL), profile.minHz, profile.maxHz);
             return Mathf.Lerp(profile.minHz, profile.maxHz, drive);

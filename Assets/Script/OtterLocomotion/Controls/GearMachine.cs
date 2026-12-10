@@ -20,6 +20,8 @@ namespace OtterLocomotion
         [Tooltip("Swimming slowly on the back, cruising on the belly and sprinting.")]
         public float slowSpeedBL = 0.8f;
         public float cruiseSpeedBL = 1.2f;
+        [Tooltip("Cruising prone on the surface. The original cruise speed still sets the backstroke, dive and Dolphin shift thresholds.")]
+        public float surfaceProneCruiseSpeedBL = 1.45f;
         public float sprintSpeedBL = 2f;
         [Tooltip("Parked, while it still has more than parkDriftAngle (deg) to turn, it drifts on at this speed, so it draws a small arc rather than spinning on the spot; this also lets an unselected body finish a turn already asked for.")]
         public float parkDriftBL = 0.1f;
@@ -225,11 +227,7 @@ namespace OtterLocomotion
                             break;
                         }
                         goGear = Selected ? Gear : Gear.Park;
-                        if (!Selected)
-                        {
-                            Selected = true;
-                            events.Add(new ControlEvent { kind = ControlEventKind.Select, time = time });
-                        }
+                        if (!Selected) Select(time, events);
                         else if (Gear < Gear.Cruise) Shift(Underwater ? Gear.Cruise : Gear + 1, "go", time, events);
                         break;
                     case GestureKind.GoHoldBegin:
@@ -351,10 +349,13 @@ namespace OtterLocomotion
             WideTurn = depthTurn && Gear == Gear.Sprint && Dolphin && !b.airborne && !b.jumping
                 && off > (WideTurn ? s.backInWave : s.wideTurn);
             bool turning = off > s.parkDriftAngle;
+            bool surfaceCruise = Gear == Gear.Cruise && Posture == Posture.Prone && !depthTurn
+                && !b.airborne && !b.jumping && !b.maneuvering && !Braking;
             SpeedBL = Gear switch
             {
                 Gear.Park => turning && !Braking && !waiting ? s.parkDriftBL : 0f,
                 Gear.Slow => s.slowSpeedBL,
+                Gear.Cruise when surfaceCruise => Mathf.Clamp(s.surfaceProneCruiseSpeedBL, 0f, s.sprintSpeedBL),
                 Gear.Cruise => s.cruiseSpeedBL,
                 _ => Accelerating ? s.sprintSpeedBL : s.cruiseSpeedBL,
             };
@@ -380,6 +381,13 @@ namespace OtterLocomotion
             Diving = true;
             Descending = descending;
             diveTap = jumpDivePressed = jumpDiveHeld = jumpDiveTapped = false;
+        }
+
+        internal void Select(float time, List<ControlEvent> events)
+        {
+            if (Selected) return;
+            Selected = true;
+            events.Add(new ControlEvent { kind = ControlEventKind.Select, time = time });
         }
 
         private void Deselect(float time, List<ControlEvent> events)

@@ -125,7 +125,9 @@ namespace OtterLocomotion
                 if (weight <= 1e-5f) continue;
 
                 Vector3 euler = target.eulerAngles;
-                float r = Normalize180(euler.z);
+                // Roll follows the same fade as yaw/pitch. Otherwise a nearly disabled
+                // aim provider can still overwrite the full ribbon bank at a reversal.
+                float r = Normalize180(euler.z) * weight;
                 if (Mathf.Abs(r) > Mathf.Abs(rollTo)) rollTo = r;
 
                 // one that only rolls the joint does not water the others' turns down

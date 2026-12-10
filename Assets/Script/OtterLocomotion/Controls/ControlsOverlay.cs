@@ -149,6 +149,12 @@ namespace OtterLocomotion
             if (tip != null) tip.enabled = false;
         }
 
+        private void OnGUI()
+        {
+            if (controls == null || !controls.isActiveAndEnabled || !controls.HasFloatBall) return;
+            GUI.Label(new Rect(16f, Screen.height - 32f, 420f, 24f), controls.FloatBallStatus);
+        }
+
         private void OnDestroy()
         {
             if (ring != null) Destroy(ring.gameObject);

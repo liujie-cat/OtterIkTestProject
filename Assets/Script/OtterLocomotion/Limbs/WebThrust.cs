@@ -32,6 +32,8 @@ namespace OtterLocomotion
         public float slicePush = 800f;
         [Tooltip("Web area as a multiple of the one measured from the mesh.")]
         public float areaScale = 1.75f;
+        [Tooltip("Scale only the forward push produced by the hind webs during ordinary prone surface cruise. 1 uses the unmodified web force.")]
+        [Min(1f)] public float surfacePronePush = 2.1f;
         [Tooltip("Fastest a web is taken to move (m/s), against jumps in its pose.")]
         public float maxWebSpeed = 4f;
         [Tooltip("Longest stretch of a frame a web's push is taken over at once (s). A frame's push is taken once the next one shows where the web went on to: through the frame its speed runs a curve through its mean speeds over that frame and the one either side, and its face turns a curve through its faces at the frames' ends, so a stroke that squares the web or whips it back within a frame or two pushes as hard at any frame rate and wherever it falls among the frames. The push goes by the square of the speed; taken at the frame's mean speed alone a quick stroke would push the less the fewer frames it spans, and its speed run on from the frames before it misses it turning.")]
@@ -80,6 +82,7 @@ namespace OtterLocomotion
         private bool started;
         private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
         private float previousRaised, lead, unread;
+        private float cruisePushBlend;
         private Quaternion previousHips;
 
         /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
@@ -198,7 +201,9 @@ namespace OtterLocomotion
             // down and across its heading, as far as it is held
             float diving = controls != null && controls.isActiveAndEnabled ? controls.DivePath.Weight : 0f;
             float lying = track != null && track.isActiveAndEnabled ? track.Held : 0f;
-            float trailing = track != null && track.isActiveAndEnabled ? track.HipsOnManeuver : 0f, hipsLying = Mathf.Max(lying, trailing);
+            float trailing = track != null && track.isActiveAndEnabled ? track.HipsOnManeuver : 0f;
+            float ribbon = track != null && track.isActiveAndEnabled ? track.ProneRibbonPose : 0f;
+            float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), ribbon);
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
@@ -225,11 +230,17 @@ namespace OtterLocomotion
             Vector3 carried = Vector3.Lerp(diving * (wayOff - swing * previousWayOff), hipsOff - swing * previousHipsOff, hipsLying);
             Quaternion bent = previousHipsWay == Vector3.zero ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), diving * (1f - trailing));
             Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
-            Quaternion roll = bent * Quaternion.Slerp(Twist(turned, heading), turned, hipsLying);
+            // The ribbon hips carry the foot in world space. Root yaw was applied above, so only
+            // the residual hip turn belongs here; otherwise a sharp turn is counted as a kick.
+            Quaternion hipTurn = Quaternion.Slerp(turned, turned * Quaternion.Inverse(swing), ribbon);
+            Quaternion roll = bent * Quaternion.Slerp(Twist(turned, heading), hipTurn, hipsLying);
             Vector3 rollAbout = hips != null ? hips.position : pivot;
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
-            float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave));
+            float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave)) * (1f - ribbon);
             float standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
+            bool surfaceCruise = !routeOwned && controls != null && controls.SurfaceProneCruise;
+            cruisePushBlend = surfaceCruise ? Mathf.MoveTowards(cruisePushBlend, 1f, dt / 0.15f) : 0f;
+            float kickGain = Mathf.Lerp(1f, Mathf.Max(1f, surfacePronePush), cruisePushBlend);
             Vector3 total = Vector3.zero;
             foreach (var w in webs)
             {
@@ -269,6 +280,7 @@ namespace OtterLocomotion
                 w.previous = p;
                 w.frames = Mathf.Min(w.frames + 1, 3);
                 w.push = wetResume * Vector3.Dot(f, Way(w, heading));
+                if (w.push > 0f) w.push *= kickGain;
                 w.lift = wetResume * f.y;
                 total += span * (1f - standing) * (heading * w.push + Vector3.up * (lifting * w.lift));
             }
@@ -353,7 +365,15 @@ namespace OtterLocomotion
             // the frames' pushes since the last physics step, each counted once: averaged over the frames and held for
             // the step, one frame's push between steps would count 1.2 times and two frames' 0.6 times at 60 frames a
             // second, and a kick in step with that would push harder or softer every time
-            body.AddForce(track != null && track.SwimCurveOwnsMotion ? Vector3.up * impulse.y : impulse, ForceMode.Impulse);
+            Vector3 force = impulse;
+            if (track != null && track.SwimCurveOwnsMotion) force = Vector3.up * impulse.y;
+            else if (track != null && track.ProneCurveOwnsHeading && controls != null && controls.SurfaceTangent != Vector3.zero)
+            {
+                // The last pose measured how hard the webs pushed, not a competing horizontal heading.
+                Vector3 heading = Vector3.ProjectOnPlane(body.rotation * Vector3.forward, Vector3.up).normalized;
+                force = Vector3.up * impulse.y + controls.SurfaceTangent * Vector3.Dot(impulse, heading);
+            }
+            body.AddForce(force, ForceMode.Impulse);
             impulse = Vector3.zero;
         }
 

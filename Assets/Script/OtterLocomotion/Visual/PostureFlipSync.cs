@@ -89,6 +89,7 @@ namespace OtterLocomotion
             weight = 0f;
             int n = composer != null && composer.decoupler != null ? composer.decoupler.shadowNodes.Count : 0;
             if (brain == null || index < 0 || index >= n) return false;
+            if (track != null && track.isActiveAndEnabled && track.SurfaceBankInBase) return false;
             float over = track != null && track.isActiveAndEnabled ? track.RollAt(index) : -brain.Posture.RollDeg;
             float bank = track != null && (track.HasJumpWave || track.SwimCurveBanked) ? 0f : tilt;
             targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index));

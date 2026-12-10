@@ -36,6 +36,8 @@ namespace OtterLocomotion
         [Range(0f, 1f)] public float fullPulse = 1f;
         [Tooltip("Packet length as a share of the time until the next push (1 = each packet runs into the next).")]
         public float pulseLength = 0.8f;
+        [Tooltip("The share of the kick packet kept in ordinary prone surface cruise. A full one-sided packet holds the rump up between kicks.")]
+        [Range(0f, 1f)] public float surfaceCruisePulse = 0.55f;
         [Tooltip("Packet strength on the back, as a share of that on the belly.")]
         [Range(0f, 1f)] public float supinePulse = 0f;
         [Header("Fluke")]
@@ -93,6 +95,7 @@ namespace OtterLocomotion
             if (brain.controls != null && brain.controls.DivePath.Under && !brain.controls.DivePath.OverCrest) return;
             float standing = periscope != null && periscope.isActiveAndEnabled ? (periscope.Up ? 1f : periscope.Weight) : 0f;
             float strength = Mathf.Lerp(lightPulse, fullPulse, st.drive) * Mathf.Lerp(1f, supinePulse, brain.Posture.SupineFraction) * (1f - standing);
+            if (brain.controls?.SurfaceProneCruise == true) strength *= surfaceCruisePulse;
             if (strength <= 1e-3f) return;
             float interval = (brain.Rhythm.HindTogether ? 1f : 0.5f) / Mathf.Max(0.1f, st.rate);
             packet.TriggerKick(strength, Mathf.Clamp(interval * pulseLength, 0.15f, 1.2f));

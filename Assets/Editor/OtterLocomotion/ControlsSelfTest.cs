@@ -244,6 +244,7 @@ namespace OtterLocomotion.EditorTools
 
             var right = new DolphinSwimCurve();
             var left = new DolphinSwimCurve();
+            var unassisted = new ForepawTurn(2f, 0f, 0f, 0.95f);
             right.Seed(Vector3.forward, 0f, 0f);
             left.Seed(Vector3.forward, 0f, 0f);
             Vector3 rightAim = Quaternion.Euler(0f, 170f, 0f) * Vector3.forward;
@@ -251,16 +252,16 @@ namespace OtterLocomotion.EditorTools
             float dip = 0f, bank = 0f, bend = 0f;
             for (int i = 0; i < 260; i++)
             {
-                rightSpan += right.Step(rightAim, 0.02f, 1f);
-                leftSpan += left.Step(new Vector3(-rightAim.x, 0f, rightAim.z), 0.02f, 1f);
+                rightSpan += right.Step(rightAim, 0.02f, 1f, unassisted);
+                leftSpan += left.Step(new Vector3(-rightAim.x, 0f, rightAim.z), 0.02f, 1f, unassisted);
                 dip = Mathf.Min(dip, right.OffsetBL.y);
                 bank = Mathf.Max(bank, right.BankDeg);
                 bend = Mathf.Max(bend, right.CurvatureBL);
             }
             CheckDemand("Dolphin ribbon mirrors bends, banks inside, and settles the Coil",
                 Vector3.Distance(rightSpan, new Vector3(-leftSpan.x, leftSpan.y, leftSpan.z)) < 0.001f
-                    && dip < -0.13f && bank > 31f && bend <= 1.0001f / DolphinSwimCurve.RadiusBL
-                    && Vector3.Angle(right.Heading, rightAim) < 2f && right.OffsetBL == Vector3.zero,
+                    && dip < -0.13f && bank > 31f && bend <= 1.0001f * unassisted.CurvatureLimit
+                    && Vector3.Angle(right.Heading, rightAim) < 3f && right.OffsetBL == Vector3.zero,
                 $"Coil dip {dip:F3} BL, bank {bank:F1}°, maximum base curvature {bend:F3}/BL");
             right.Seed(Vector3.forward, 0.1f, 0f);
             bool stayedRight = true;
@@ -271,6 +272,37 @@ namespace OtterLocomotion.EditorTools
             }
             CheckDemand("Dolphin keeps its chosen side across ±180° and suppresses Coil at the floor",
                 stayedRight, $"last curvature {right.CurvatureBL:F3}/BL");
+
+            var wholeStep = new DolphinSwimCurve();
+            var splitStep = new DolphinSwimCurve();
+            wholeStep.Step(rightAim, 0.02f, 1f, unassisted);
+            splitStep.Step(rightAim, 0.01f, 1f, unassisted);
+            splitStep.Step(rightAim, 0.01f, 1f, unassisted);
+            float headingDelta = Vector3.Distance(wholeStep.Heading, splitStep.Heading);
+            CheckDemand("Surface yaw integrates the same saturated turn across substep boundaries",
+                headingDelta < 0.00002f, $"heading vector delta {headingDelta:E2}");
+
+            var power = new ForepawTurn(2f, 1f, 0f, 0.95f);
+            var carry = new ForepawTurn(2f, 1f, 1f, 0.95f);
+            var gainOff = new ForepawTurn(2f, 1f, 0f, 0f);
+            var fineAim = Quaternion.Euler(0f, 9f, 0f) * Vector3.forward;
+            var free = new DolphinSwimCurve();
+            var pressing = new DolphinSwimCurve();
+            var loaded = new DolphinSwimCurve();
+            free.Step(fineAim, 0.2f, 1f, unassisted);
+            pressing.Step(fineAim, 0.2f, 1f, power);
+            loaded.Step(fineAim, 0.2f, 1f, carry);
+            bool fine = pressing.CurvatureBL > free.CurvatureBL * 1.3f && loaded.CurvatureBL == free.CurvatureBL;
+            free = pressing = loaded = default;
+            free.Step(rightAim, 0.7f, 1f, unassisted);
+            pressing.Step(rightAim, 0.7f, 1f, power);
+            loaded.Step(rightAim, 0.7f, 1f, carry);
+            CheckDemand("Wet forepaw power tightens small and large turns; carrying masks power and deepens bank",
+                fine && pressing.CurvatureBL > 1.5f * free.CurvatureBL && loaded.CurvatureBL == free.CurvatureBL
+                    && loaded.BankDeg > free.BankDeg && pressing.BankDeg < free.BankDeg
+                    && gainOff.CurvatureLimit == unassisted.CurvatureLimit && gainOff.Response == unassisted.Response,
+                $"radius power/free/loaded {1f / pressing.CurvatureBL:F2}/{1f / free.CurvatureBL:F2}/{1f / loaded.CurvatureBL:F2} BL; "
+                    + $"bank {pressing.BankDeg:F1}/{free.BankDeg:F1}/{loaded.BankDeg:F1}°");
 
             s = new Sim(Gear.Cruise) { speedBL = 1.2f }.Run(0.5f, go: true).Run(1.5f, go: true);
             Check("按住一直到不了冲刺速度：dolphinAfter 秒后也转海豚", s.gears.Dolphin, s);

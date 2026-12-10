@@ -15,7 +15,7 @@ namespace OtterLocomotion
     /// over by the end onto the back. Stood up in the water (Periscope) it looks as from the chest lying level, so
     /// the head looks out level over the water, most of the bend forward off the upright chest at the head's own joint
     /// with the neck standing up under it, and it is not taken for on its back. In the dolphin wave the head rides the
-    /// track the body swims along (PathRider) instead of holding level. On the surface Dolphin curve the entire
+    /// track the body swims along (PathRider) instead of holding level. On the surface ribbon the entire
     /// neck uses the same three-dimensional route and bank as the spine. On other wave paths the neck pitches to carry the head joint
     /// onto it where it is along the body, and the head pitches to put the nose onto it further on, so the snout
     /// points along the track and bores in nose first as it dips. Going under, its look also hands over from the
@@ -41,6 +41,9 @@ namespace OtterLocomotion
         public float maxUp = 35f;
         [Tooltip("Most it dips toward the belly.")]
         public float maxDown = 35f;
+
+        [Tooltip("Extra head lead toward the pointer, relative to the surface ribbon frame. Zero locks the gaze to the ribbon.")]
+        [Range(0f, 35f)] public float surfaceGlance = 23f;
 
         [Header("On the back")]
         [Tooltip("How far the neck curls over toward the belly (deg): the head ends this much more tucked than at rest.")]
@@ -89,11 +92,13 @@ namespace OtterLocomotion
         // the track, and the head from where it looks to put the nose on it (deg)
         private Vector3 noseRest;
         private float bob, tilt;
-        private float dolphinPose;
-        private Quaternion dolphinChest;
-        private Quaternion[] dolphinTurns;
-        private float[] dolphinStations;
-        private const float DolphinForecastTurnRate = 520f;
+        private float ribbonPose;
+        private float gazeYaw;
+        private Quaternion ribbonChest;
+        private Quaternion[] ribbonTurns;
+        private Quaternion[] ribbonRoute;
+        private float[] ribbonStations;
+        private const float RibbonForecastTurnRate = 520f;
         // Chest bind axes: +Y is ahead, -Z is dorsal. Route frames use +Z and +Y.
         private static readonly Quaternion ChestToRoute = Quaternion.Inverse(Quaternion.LookRotation(Vector3.up, Vector3.back));
 
@@ -145,16 +150,17 @@ namespace OtterLocomotion
                 Matrix4x4 headRest = chestBind * bind[Array.IndexOf(bones, head)].inverse;
                 noseRest = headRest.MultiplyPoint3x4(head.InverseTransformPoint(nose)) - restPosition[joints.Length - 1];
             }
-            dolphinTurns = new Quaternion[joints.Length];
-            dolphinStations = new float[joints.Length];
+            ribbonTurns = new Quaternion[joints.Length];
+            ribbonRoute = new Quaternion[joints.Length];
+            ribbonStations = new float[joints.Length];
             float at = chest.TransformVector(restPosition[0]).magnitude;
             for (int i = 0; i < joints.Length - 1; i++)
             {
                 float length = chest.TransformVector(restPosition[i + 1] - restPosition[i]).magnitude;
-                dolphinStations[i] = at + 0.5f * length;
+                ribbonStations[i] = at + 0.5f * length;
                 at += length;
             }
-            dolphinStations[joints.Length - 1] = at;
+            ribbonStations[joints.Length - 1] = at;
         }
 
         private void LateUpdate()
@@ -163,8 +169,8 @@ namespace OtterLocomotion
             if (restRotation == null || dt <= 0f) return;
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
-            bool dolphin = SampleDolphinNeck(dt);
-            dolphinPose = Mathf.MoveTowards(dolphinPose, dolphin ? 1f : 0f, 8f * dt);
+            bool ribbon = SampleRibbonNeck(dt);
+            ribbonPose = Mathf.MoveTowards(ribbonPose, ribbon ? 1f : 0f, 8f * dt);
             Vector3 heading = controls != null ? controls.Gears.Heading : transform.forward;
             LookPoint = neck + heading * reach;
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
@@ -197,7 +203,7 @@ namespace OtterLocomotion
             raise = Quaternion.Inverse(chest.rotation) * level;
             Quaternion full = raise * Quaternion.FromToRotation(Vector3.up, look), head = full;
             float wave = track != null && track.isActiveAndEnabled ? track.Riding : 0f;
-            if (dolphinPose < 1f && wave > 1e-3f && water != null && noseRest != Vector3.zero)
+            if (ribbonPose < 1f && wave > 1e-3f && water != null && noseRest != Vector3.zero)
             {
                 // Newton steps on each, from where they were last frame
                 for (int k = 0; k < 2; k++)
@@ -220,31 +226,46 @@ namespace OtterLocomotion
             {
                 if (i > 0) at += before * (restPosition[i] - restPosition[i - 1]);
                 Quaternion turn = i == joints.Length - 1 ? head : Neck(full, (i + 1f) / joints.Length);
-                if (dolphinPose > 0f) turn = Quaternion.Slerp(turn, dolphinTurns[i], dolphinPose);
+                if (ribbonPose > 0f) turn = Quaternion.Slerp(turn, ribbonTurns[i], ribbonPose);
                 joints[i].SetPositionAndRotation(chest.TransformPoint(at), chest.rotation * turn * restRotation[i]);
-                if (i == joints.Length - 1 && dolphinPose > 0f)
-                    LookPoint = Vector3.Lerp(LookPoint, joints[i].position + (chest.rotation * turn * Vector3.up) * wayReach, dolphinPose);
+                if (i == joints.Length - 1 && ribbonPose > 0f)
+                    LookPoint = Vector3.Lerp(LookPoint, joints[i].position + (chest.rotation * turn * Vector3.up) * wayReach, ribbonPose);
                 before = turn;
             }
         }
 
-        private bool SampleDolphinNeck(float dt)
+        private bool SampleRibbonNeck(float dt)
         {
             if (track == null || !track.isActiveAndEnabled) return false;
+            int headIndex = joints.Length - 1;
+            if (!track.TrySurfaceSwimFrame(ribbonStations[headIndex], out Quaternion headFrame)) return false;
+            Vector3 aim = controls != null ? controls.SurfaceAim : Vector3.zero;
+            Vector3 ahead = Vector3.ProjectOnPlane(headFrame * Vector3.forward, Vector3.up);
+            float residual = aim != Vector3.zero && ahead.sqrMagnitude > 1e-6f
+                ? Vector3.SignedAngle(ahead, aim, Vector3.up) : 0f;
+            // Near directly behind, the same side lock as the path prevents +180/-180 gaze flips.
+            if (controls != null && Mathf.Abs(residual) > 135f && Mathf.Abs(controls.SurfaceSteeringError) > 90f)
+                residual = Mathf.Abs(residual) * Mathf.Sign(controls.SurfaceSteeringError);
+            gazeYaw = Mathf.Lerp(gazeYaw, Mathf.Clamp(residual, -surfaceGlance, surfaceGlance), 1f - Mathf.Exp(-9f * dt));
             Quaternion toChest = Quaternion.Inverse(chest.rotation);
             for (int i = 0; i < joints.Length; i++)
             {
-                if (!track.TryDolphinSwimFrame(dolphinStations[i], out Quaternion frame)) return false;
+                Quaternion frame = headFrame;
+                if (i != headIndex && !track.TrySurfaceSwimFrame(ribbonStations[i], out frame)) return false;
                 // Each segment uses the frame halfway along it. Rotate the bind-pose
                 // offsets instead of stretching the bones onto individual path samples.
-                Quaternion world = frame * ChestToRoute;
+                // Smooth changes to the untravelled forecast, separately from the gaze.
+                ribbonRoute[i] = ribbonPose > 0f
+                    ? Quaternion.Slerp(ribbonRoute[i], frame, 1f - Mathf.Exp(-24f * dt)) : frame;
+                float glanceShare = i == headIndex ? 1f : 0.3f * i / Mathf.Max(1, headIndex - 1);
+                Quaternion world = ribbonRoute[i] * Quaternion.AngleAxis(gazeYaw * glanceShare, Vector3.up) * ChestToRoute;
                 // A mouse reversal can change the untraversed preview at once. Bound only
                 // that catch-up in world space, so steady turns do not pick up a second lag.
-                if (dolphinPose > 0f)
-                    world = Quaternion.RotateTowards(dolphinChest * dolphinTurns[i], world, DolphinForecastTurnRate * dt);
-                dolphinTurns[i] = toChest * world;
+                if (ribbonPose > 0f)
+                    world = Quaternion.RotateTowards(ribbonChest * ribbonTurns[i], world, RibbonForecastTurnRate * dt);
+                ribbonTurns[i] = toChest * world;
             }
-            dolphinChest = chest.rotation;
+            ribbonChest = chest.rotation;
             return true;
         }
 

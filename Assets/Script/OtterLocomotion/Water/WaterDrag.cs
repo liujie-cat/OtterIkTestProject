@@ -71,7 +71,7 @@ public class WaterDrag : MonoBehaviour
             w.x = 0f;
             w.z = 0f;
         }
-        if (onCurve) w.y = 0f;
+        if (onCurve || (rider != null && rider.ProneCurveOwnsHeading)) w.y = 0f;
 
         float wMag = w.magnitude;
         if (wMag > 1e-4f)

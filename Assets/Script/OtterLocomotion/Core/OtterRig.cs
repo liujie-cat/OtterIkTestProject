@@ -36,6 +36,32 @@ namespace OtterLocomotion
         public static Transform FindActiveBone(Transform root, string name) =>
             root.GetComponentsInChildren<Transform>().FirstOrDefault(t => t.name == name && t.gameObject.activeInHierarchy);
 
+        // The HTML uses the entire visible ribbon as its unit. Measure the primary skin once,
+        // before it starts following a path, without changing the gait's existing BL convention.
+        internal static float RibbonSpan(Transform root, Transform head, Transform tail, float fallback)
+        {
+            if (head == null || tail == null) return fallback;
+            foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (skin.sharedMesh == null || !skin.bones.Contains(head) || !skin.bones.Contains(tail)) continue;
+                var mesh = new Mesh();
+                try
+                {
+                    skin.BakeMesh(mesh, false);
+                    float front = float.NegativeInfinity, back = float.PositiveInfinity;
+                    foreach (var v in mesh.vertices)
+                    {
+                        float s = Vector3.Dot(skin.transform.TransformPoint(v) - root.position, root.forward);
+                        front = Mathf.Max(front, s);
+                        back = Mathf.Min(back, s);
+                    }
+                    if (front - back > 0.05f) return front - back;
+                }
+                finally { Object.Destroy(mesh); }
+            }
+            return fallback;
+        }
+
         /// <summary>The tail's bones, TailRoot first, each the "c_tail_" child of the one before.</summary>
         public static List<Transform> TailBones(Transform root)
         {

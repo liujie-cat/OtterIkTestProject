@@ -454,6 +454,8 @@ MonoBehaviour:
     lightAmplitude: 0.5
     turnover: 0.5
     midlineReach: 0.6
+  surfaceCruiseKickTilt: 24
+  surfaceCruiseKickOpening: 12
   underwaterTilt: 30
   backKick:
     tuckedReach: 0.35
@@ -607,6 +609,7 @@ MonoBehaviour:
   lightPulse: 0.6
   fullPulse: 1
   pulseLength: 0.8
+  surfaceCruisePulse: 0.55
   supinePulse: 0
   pulsesOff: 0.5
   archLength: 0.4
@@ -720,6 +723,7 @@ MonoBehaviour:
   waterPush: 600
   slicePush: 800
   areaScale: 1.75
+  surfacePronePush: 2.1
   maxWebSpeed: 4
   sweptByTurn: 0
   heave: 1
@@ -769,6 +773,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   goKey: 119
   jumpKey: 101
+  forepawTurnGain: 0.95
+  dolphinPaddleFrom: 35
+  floatBallDemo: 1
+  grabKey: 113
   backKey: 115
   diveKey: 32
   inputCamera: {fileID: 0}
@@ -783,6 +791,7 @@ MonoBehaviour:
   gears:
     slowSpeedBL: 0.8
     cruiseSpeedBL: 1.2
+    surfaceProneCruiseSpeedBL: 1.45
     sprintSpeedBL: 2
     parkDriftBL: 0.1
     parkDriftAngle: 20
@@ -871,6 +880,7 @@ MonoBehaviour:
   maxSide: 60
   maxUp: 35
   maxDown: 35
+  surfaceGlance: 23
   bellyCurl: 125
   glance: 0.35
   track: {fileID: 228881561339161709}
@@ -909,6 +919,8 @@ MonoBehaviour:
   composer: {fileID: 3467172103659240246}
   middle: -0.035
   rise: 0.065
+  proneDraftBL: 0.055
+  proneBobBL: 0.009
   hipsCrest: 0.4
   holdFrequency: 4
   holdDamping: 1

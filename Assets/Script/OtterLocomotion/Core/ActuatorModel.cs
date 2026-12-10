@@ -103,13 +103,17 @@ namespace OtterLocomotion
         /// <param name="speedTargetBL">The demand layer's speed target (body lengths/s), which folds the forepaws away when swimming prone.</param>
         /// <param name="yawRateTarget">The demand layer's turn (deg/s): cruising, the forepaws paddle it round.</param>
         /// <param name="cruising">Swimming prone short of the dolphin wave, where the forepaws steer.</param>
-        public void Build(ActuatorSettings s, LimbGeometry[] geometry, Vector3 centerOfMass, float rollDeg, float supineFraction, float mass, float speedTargetBL, float yawRateTarget, bool cruising)
+        /// <param name="surfaceCruiseAim">Undelayed heading error on the surface. Light corrections use the fin pose, not a power stroke.</param>
+        public void Build(ActuatorSettings s, LimbGeometry[] geometry, Vector3 centerOfMass, float rollDeg, float supineFraction, float mass, float speedTargetBL, float yawRateTarget, bool cruising,
+            bool foreOccupied = false, float? surfaceCruiseAim = null)
         {
             CenterOfMass = centerOfMass;
             float roll = rollDeg * Mathf.Deg2Rad, cos = Mathf.Cos(roll), sin = Mathf.Sin(roll);
             float rollFactor = 1f - s.rollPenalty * Mathf.Sin(Mathf.PI * Mathf.Clamp01(supineFraction));
             float foreOut = 1f - Mathf.Clamp01(speedTargetBL / Mathf.Max(1e-3f, s.foreTuckSpeedBL));
             float steer = cruising ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(s.foreSteerFrom, s.foreSteerFull, Mathf.Abs(yawRateTarget))) : 0f;
+            if (surfaceCruiseAim is float aim)
+                steer *= aim * yawRateTarget > 0f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(18f, 40f, Mathf.Abs(aim))) : 0f;
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 var limb = (LimbId)i;
@@ -137,7 +141,8 @@ namespace OtterLocomotion
 
             void SetColumn(int limbIndex, int k, LimbId limb, StrokeKind kind, Vector3 wrench, StrokeCapacity cap, float proneUse)
             {
-                float e = present[limbIndex] ? Mathf.Lerp(cap.prone * proneUse, cap.supine, supineFraction) * rollFactor : 0f;
+                float e = present[limbIndex] && !(foreOccupied && OtterRig.IsFore(limb))
+                    ? Mathf.Lerp(cap.prone * proneUse, cap.supine, supineFraction) * rollFactor : 0f;
                 float hi = cap.maxAccel * mass * e;
                 columns[limbIndex * ColumnsPerLimb + k] = new StrokeColumn
                 {

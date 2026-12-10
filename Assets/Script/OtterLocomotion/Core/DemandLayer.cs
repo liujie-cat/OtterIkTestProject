@@ -79,23 +79,43 @@ namespace OtterLocomotion
             turnSign = 0;
         }
 
+        internal float SteeringError(float headingDeg, Vector3 aim)
+        {
+            float error = Mathf.DeltaAngle(headingDeg, Mathf.Atan2(aim.x, aim.z) * Mathf.Rad2Deg);
+            return Mathf.Abs(error) > 170f && turnSign != 0 && Mathf.Sign(error) != turnSign ? error + 360f * turnSign : error;
+        }
+
         /// <param name="speedRiseRate">Posture's limit on how fast the speed target rises (m/s^2), on top of the settings'.
         /// The settings' speeds are in body lengths per second (p.bodyLength).</param>
         /// <param name="kickSpeed">Gait's speed at full stroke strength (m/s).</param>
         /// <param name="fullStroke">Surge force (N) that asks the kicking limbs for full stroke strength.</param>
         public LocomotionDemand Step(DemandSettings s, in LocomotionIntent intent, in BodyState body, in BodyParameters p,
-            float speedRiseRate, float kickSpeed, float fullStroke, float dt, float? curveYawRate = null, float? curveBank = null)
+            float speedRiseRate, float kickSpeed, float fullStroke, float dt, float? curveYawRate = null, float? curveBank = null,
+            ForepawTurn? swimSteering = null)
         {
             // heading -> yaw rate target; near-reversals keep the direction already chosen instead of dithering
             float headingTarget = Mathf.Atan2(intent.heading.x, intent.heading.z) * Mathf.Rad2Deg;
-            float error = Mathf.DeltaAngle(body.headingDeg, headingTarget);
-            if (Mathf.Abs(error) > 170f && turnSign != 0 && Mathf.Sign(error) != turnSign) error += 360f * turnSign;
+            float error = SteeringError(body.headingDeg, intent.heading);
             if (Mathf.Abs(error) > 1f) turnSign = error > 0f ? 1 : -1;
             float u = Mathf.Max(0f, body.surge);
             float speed01 = Mathf.Clamp01(u / Mathf.Max(1e-3f, s.yawRateRefSpeedBL * p.bodyLength));
             float rLimit = Mathf.Lerp(s.pivotYawRateMax, s.cruiseYawRateMax, speed01);
             float rTarget = curveYawRate ?? Mathf.Clamp(s.headingGain * error, -rLimit, rLimit);
             if (curveYawRate.HasValue) rLimit = Mathf.Max(rLimit, Mathf.Abs(rTarget));
+            if (swimSteering.HasValue && !curveYawRate.HasValue)
+            {
+                var steer = swimSteering.Value;
+                float pace = u / Mathf.Max(1e-3f, p.bodyLength);
+                float travel = Mathf.SmoothStep(0f, 1f, pace / 0.4f);
+                // Keep the existing pivot when barely moving; once swimming, limit heading change per body length.
+                float maxYaw = steer.CurvatureLimit * pace * Mathf.Rad2Deg;
+                float ribbonYaw = steer.Response * error * pace;
+                rTarget = Mathf.Lerp(rTarget, Mathf.Clamp(ribbonYaw, -maxYaw, maxYaw), travel);
+                rLimit = Mathf.Lerp(rLimit, maxYaw, travel);
+                float fraction = maxYaw > 1e-3f ? Mathf.Clamp(rTarget / maxYaw, -1f, 1f) : 0f;
+                curveBank = Mathf.Lerp(Mathf.Clamp(s.pivotBankPerYawRate * rTarget, -s.fullBankDeg, s.fullBankDeg),
+                    steer.BankLimit * fraction, travel);
+            }
 
             // speed target: requested, slewed; never push forward while deliberately slowing
             float requested = intent.requestedSpeed;

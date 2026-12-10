@@ -32,7 +32,7 @@ namespace OtterLocomotion
 
         private void FixedUpdate()
         {
-            if (body == null || (rider != null && (rider.JumpActive || rider.SwimCurveOwnsMotion))) return;
+            if (body == null || (rider != null && (rider.JumpActive || rider.SwimCurveOwnsMotion || rider.ProneCurveOwnsHeading))) return;
             Vector3 side = Vector3.ProjectOnPlane(body.rotation * Vector3.right, Vector3.up).normalized;
             Vector3 centre = body.worldCenterOfMass;
             Vector3 at = head != null ? Vector3.Lerp(centre, head.position, pivot) : centre;

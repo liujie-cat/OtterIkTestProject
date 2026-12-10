@@ -2,12 +2,28 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
+    /// <summary>Otter-Ribbon-Final's turn law, in body lengths and degrees.</summary>
+    public readonly struct ForepawTurn
+    {
+        readonly float pace, assist, load, gain;
+
+        public ForepawTurn(float paceBL, float effectivePaddle, float pawLoad, float assistGain)
+        {
+            pace = Mathf.Max(0f, paceBL);
+            load = Mathf.Clamp01(pawLoad);
+            assist = Mathf.Clamp01(effectivePaddle) * (1f - load);
+            gain = Mathf.Clamp(assistGain, 0f, 1.8f);
+        }
+
+        public float CurvatureLimit => 1f / (0.85f + 0.2f * pace) + gain * assist;
+        public float Response => 1.6f + gain * assist;
+        public float BankLimit => 35f + 15f * load - 7f * assist;
+    }
+
     /// <summary>Otter.html's distance-driven Base + Coil, without its depth guide or cruise bob.
     /// Distance and offsets are in body lengths; yaw and curvature use Unity's right-positive axes.</summary>
     public struct DolphinSwimCurve
     {
-        public const float RadiusBL = 0.68f;
-        public const float MaxBankDeg = 35f;
         const float CoilLengthBL = 2.55f;
         const float MaxStepBL = 0.02f;
 
@@ -19,27 +35,32 @@ namespace OtterLocomotion
         public float BankDeg { get; private set; }
         public Vector3 OffsetBL => offset;
         public Vector3 Heading => Direction(yaw);
-        // Only an actual large-turn Coil asks for an oar. Use the bend being swum, so the
-        // outside paw changes with the turn, not with a mouse crossing behind the body.
-        internal float OutsidePaddle => coilSide == 0 ? 0f : -Mathf.Sign(CurvatureBL)
-            * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.85f, Mathf.Abs(CurvatureBL) * RadiusBL));
+
+        // Use the solver's locked side near a reversal to select the same outside paw.
+        internal float SteeringError(Vector3 target)
+        {
+            if (target.sqrMagnitude <= 1e-8f) return 0f;
+            float e = Mathf.DeltaAngle(yaw * Mathf.Rad2Deg, Mathf.Atan2(target.x, target.z) * Mathf.Rad2Deg);
+            return side != 0 && Mathf.Abs(e) > 142f && side * e < 0f ? e + side * 360f : e;
+        }
 
         public void Seed(Vector3 heading, float curvatureBL, float bankDeg)
         {
             this = default;
             yaw = Mathf.Atan2(heading.x, heading.z);
-            CurvatureBL = Mathf.Clamp(curvatureBL, -1f / RadiusBL, 1f / RadiusBL);
-            BankDeg = Mathf.Clamp(bankDeg, -MaxBankDeg, MaxBankDeg);
+            CurvatureBL = Mathf.Clamp(curvatureBL, -2.98f, 2.98f);
+            BankDeg = Mathf.Clamp(bankDeg, -50f, 50f);
         }
 
         /// <returns>The ribbon chord in body lengths, from the last point to the next. Its Y is only Coil.</returns>
-        public Vector3 Step(Vector3 target, float distanceBL, float roomBL)
+        public Vector3 Step(Vector3 target, float distanceBL, float roomBL, ForepawTurn steering = default)
         {
             if (!(distanceBL > 0f)) return Vector3.zero;
             float aim = target.x * target.x + target.z * target.z > 1e-8f ? Mathf.Atan2(target.x, target.z) : yaw;
             int steps = Mathf.Max(1, Mathf.CeilToInt(distanceBL / MaxStepBL));
             float ds = distanceBL / steps;
             float turnAlpha = 1f - Mathf.Exp(-5.4f * ds), bankAlpha = 1f - Mathf.Exp(-5f * ds);
+            float limit = steering.CurvatureLimit;
             Vector3 chord = -offset;
             for (int i = 0; i < steps; i++)
             {
@@ -62,12 +83,14 @@ namespace OtterLocomotion
                     if (coilAt >= CoilLengthBL) coilSide = 0;
                 }
 
-                float wanted = Mathf.Clamp(3f * error * Mathf.Deg2Rad, -1f / RadiusBL, 1f / RadiusBL);
+                float wanted = Mathf.Clamp(steering.Response * error * Mathf.Deg2Rad, -limit, limit);
+                // Integrate the exponential response over the substep. Using the end
+                // curvature for the whole step makes yaw jump when the substep count changes.
+                float dyaw = wanted * ds + (CurvatureBL - wanted) * turnAlpha / 5.4f;
                 CurvatureBL = Mathf.Lerp(CurvatureBL, wanted, turnAlpha);
-                float dyaw = CurvatureBL * ds;
                 chord += Direction(yaw + 0.5f * dyaw) * ds;
                 yaw = Mathf.Repeat(yaw + dyaw + Mathf.PI, 2f * Mathf.PI) - Mathf.PI;
-                BankDeg = Mathf.Lerp(BankDeg, MaxBankDeg * CurvatureBL * RadiusBL, bankAlpha);
+                BankDeg = Mathf.Lerp(BankDeg, steering.BankLimit * Mathf.Clamp(CurvatureBL / limit, -1f, 1f), bankAlpha);
             }
 
             offset = Vector3.zero;
