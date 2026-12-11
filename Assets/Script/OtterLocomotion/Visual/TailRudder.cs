@@ -286,7 +286,11 @@ namespace OtterLocomotion
                 {
                     Quaternion.FromToRotation(now, clear).ToAngleAxis(out float angle, out Vector3 axis);
                     if (angle > 180f) angle -= 360f;
-                    aside[j] += hips.InverseTransformDirection(axis) * (angle * give);
+                    // Several contacts on a segment can request more than it can give.
+                    // Bound that target before easing so opening a flipper cannot spend
+                    // the whole give-way angle in a single frame.
+                    Vector3 target = Vector3.ClampMagnitude(aside[j] + hips.InverseTransformDirection(axis) * angle, maxAside);
+                    aside[j] = Vector3.Lerp(aside[j], target, give);
                 }
                 else
                 {

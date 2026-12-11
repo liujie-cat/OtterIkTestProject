@@ -438,6 +438,22 @@ namespace OtterLocomotion.EditorTools
                     && path.Present.frame.Equals(Quaternion.identity), $"travelled {path.Travelled:F3} m, frame {Turned(path.Present.frame, Quaternion.identity):F3}°");
             }
 
+            // A roll can finish after the otter has come to a complete stop.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity, 0.8f);
+                path.MoveTo(new PathPoint { position = Vector3.forward * 0.06f, frame = Quaternion.identity, weight = 0.8f });
+                float travelled = path.Travelled;
+                Vector3 at = path.Present.position;
+                path.Fade(0.2f, 0.25f);
+                float first = path.Present.weight;
+                path.Fade(0.2f, 0.5f);
+                Check("原地翻身结束：当前点和历史点都能淡出，不需要继续前移",
+                    Mathf.Approximately(first, 0.55f) && Mathf.Approximately(path.Present.weight, 0.2f)
+                    && Mathf.Approximately(path.Sample(-0.03f).weight, 0.2f) && path.Travelled == travelled && path.Present.position == at,
+                    $"present {first:F2} → {path.Present.weight:F2}, past {path.Sample(-0.03f).weight:F2}");
+            }
+
             // The ordinary posed tip and the physical launch can differ at the same station.
             foreach (bool contactFirst in new[] { false, true })
             {

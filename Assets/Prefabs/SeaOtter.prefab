@@ -215,6 +215,7 @@ GameObject:
   - component: {fileID: 228881561339161709}
   - component: {fileID: 8469317021135849895}
   - component: {fileID: 3256952115992555538}
+  - component: {fileID: 3849240271387956091}
   m_Layer: 0
   m_Name: SeaOtter
   m_TagString: Untagged
@@ -529,6 +530,7 @@ MonoBehaviour:
     standTime: 0.25
     spread: 1.25
     fold: 0.75
+    surfaceSweepAim: 76
   forePaddle:
     catchAngle: 10
     finishAngle: 155
@@ -972,6 +974,25 @@ MonoBehaviour:
   holdDamping: 1
   bob: 0.008
   uprightDrag: 18
+--- !u!114 &3849240271387956091
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2260765732289317540}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6385f612bfc44da7b3377e65a9627252, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  globalWeight: 1
+  composer: {fileID: 3467172103659240246}
+  breathSeconds: 3.8
+  breathPitch: 5.5
+  rockDegrees: 3.4
+  nearNoticeRadiusBL: 0.85
+  noticeDegrees: 14
 --- !u!1 &2469300951309130709
 GameObject:
   m_ObjectHideFlags: 0

@@ -108,6 +108,12 @@ namespace OtterLocomotion
         /// <summary>The pointer at PointerY, and whether it is on the otter (inside the ring, or not yet ringMargin past it since), this frame.</summary>
         public Vector3 PointerPoint { get; private set; }
         public bool PointerOverOtter { get; private set; }
+        internal bool TryIdlePointer(out Vector3 point)
+        {
+            point = PointerPoint;
+            return idlePointerValid;
+        }
+
         public bool GoHeld { get; private set; }
         public bool BackHeld { get; private set; }
         public bool DiveHeld { get; private set; }
@@ -161,7 +167,8 @@ namespace OtterLocomotion
         private bool CanSteerOnSurface => isActiveAndEnabled && body != null && !body.isKinematic && water != null
             && rider != null && rider.isActiveAndEnabled && !rider.JumpActive && !rider.Maneuvering
             && !machine.Diving && !machine.Underwater && !divePath.DivingOrSurfacing && !machine.Braking;
-        internal bool CanSteerDolphinSwim => CanSteerOnSurface && machine.Gait == Gait.Dolphin;
+        internal bool CanSteerDolphinSwim => CanSteerOnSurface && (machine.Gait == Gait.Dolphin
+            || machine.DolphinTurnover && SwimCurveActive && rider.WaitingForDolphinTurnover);
         internal bool CanSteerProneSwim => CanSteerOnSurface && machine.Selected && machine.Gear >= Gear.Cruise
             && machine.Gait == Gait.ProneTogether && machine.Posture == Posture.Prone
             && brain != null && brain.Posture.Current == Posture.Prone
@@ -217,6 +224,7 @@ namespace OtterLocomotion
         private Rigidbody body;
         private Water water;
         private PathRider rider;
+        private Periscope periscope;
         private Camera screenCamera;
         private Transform head, chest, hip;
         private float backHeight;
@@ -228,7 +236,7 @@ namespace OtterLocomotion
         private float entryDip, entryDipRate, entryYaw, beforeDip, beforeDrive, beforeEntry;
         private float swimPaddle, swimError, pawLoad;
         private ForepawTurn swimStepSteering;
-        private bool swimPointerValid, swimPaddling;
+        private bool swimPointerValid, idlePointerValid, swimPaddling;
         private LimbStrokeAnimator limbs;
         private OtterFloatBall ball;
 
@@ -255,6 +263,7 @@ namespace OtterLocomotion
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
             hip = OtterRig.FindActiveBone(transform, OtterRig.Hip);
             limbs = GetComponent<LimbStrokeAnimator>();
+            periscope = GetComponent<Periscope>();
             // once, at rest: the pointer's level should not bob with the strokes
             backHeight = chest != null && hip != null ? 0.5f * (chest.position.y + hip.position.y) - transform.position.y : 0f;
             if (floatBallDemo && water != null && chest != null)
@@ -328,7 +337,13 @@ namespace OtterLocomotion
             swimPointerValid = ribbon != null
                 ? Application.isFocused && ribbon.TryRibbonPointer(screen, SurfaceAimOrigin, out point, out ribbonIdle)
                 : TryPointerPoint(screen, out point);
-            if (swimPointerValid) PointerPoint = point;
+            idlePointerValid = false;
+            if (swimPointerValid)
+            {
+                PointerPoint = point;
+                var view = PointerCamera;
+                idlePointerValid = (InputOverride != null || Application.isFocused) && view != null && view.pixelRect.Contains(screen);
+            }
             PointerOverOtter = ribbon != null ? !swimPointerValid || ribbonIdle : OverOtter(PointerPoint);
             swimAim = ribbon != null ? (PointerOverOtter ? Vector3.zero : Flat(point - SurfaceAimOrigin).normalized) : SurfacePointerAim();
 
@@ -558,6 +573,8 @@ namespace OtterLocomotion
                 jumping = rider != null && rider.JumpActive,
                 maneuvering = rider != null && rider.isActiveAndEnabled && rider.Maneuvering,
                 postureManeuver = rider != null && rider.isActiveAndEnabled && rider.OnPostureManeuver,
+                standingPosePending = periscope != null && periscope.isActiveAndEnabled && (periscope.Weight < 1f
+                    || brain != null && brain.isActiveAndEnabled && (brain.Posture.Current != Posture.Prone || brain.Posture.IsFlipping)),
             };
         }
 

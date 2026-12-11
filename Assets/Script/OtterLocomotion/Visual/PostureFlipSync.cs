@@ -30,12 +30,14 @@ namespace OtterLocomotion
         public float tiltTime = 0.025f;
 
         private ExpSpineRollFlipProvider replaced;
+        private FloatingIdle idle;
         private bool added;
         // + = left side down
         private float tilt;
 
         private void Awake()
         {
+            idle = GetComponent<FloatingIdle>();
             if (brain == null) brain = GetComponent<OtterLocomotionBrain>();
             if (composer == null)
                 composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
@@ -71,7 +73,7 @@ namespace OtterLocomotion
             // Evaluate fades it by station with the rest of the old pose.
             bool returningProne = track != null && track.CanJoinProneRibbon && brain.controls?.CanSteerProneSwim == true;
             if (returningProne || track != null && track.SurfaceCurveSteering && track.SurfaceBankAt(0) < 0.999f) return;
-            bool pathOwnsBank = track != null && (track.HasJumpWave || track.SwimCurveBanked);
+            bool pathOwnsBank = track != null && (track.HasJumpWave || track.SwimCurveBanked || track.TurnoverOwnsBank);
             float swim = pathOwnsBank ? 0f : track != null ? 1f - track.JumpPose : 1f;
             float wanted = pathOwnsBank ? 0f : track != null
                 ? TurnBank(brain.Demand.bankTargetDeg, track.CurveYawCurvature,
@@ -97,8 +99,9 @@ namespace OtterLocomotion
             weight = followsPath ? 1f - track.SurfaceBankAt(index) : 1f;
             if (weight <= 1e-5f) return false;
             float over = followsPath ? track.RollAt(index) : -brain.Posture.RollDeg;
-            float bank = track != null && track.HasJumpWave ? 0f : tilt;
-            targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index));
+            float bank = track != null && (track.HasJumpWave || track.TurnoverOwnsBank) ? 0f : tilt;
+            float rock = idle != null ? idle.RollAt(index, n) : 0f;
+            targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index) + rock);
             return true;
         }
     }

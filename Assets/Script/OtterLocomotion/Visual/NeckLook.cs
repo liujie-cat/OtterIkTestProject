@@ -79,6 +79,7 @@ namespace OtterLocomotion
         public float OnBack { get; private set; }
 
         private Transform chest;
+        private FloatingIdle idle;
         private Transform[] joints;
         // each joint at rest, in the chest's space
         private Quaternion[] restRotation;
@@ -107,6 +108,7 @@ namespace OtterLocomotion
             if (controls == null) controls = GetComponent<OtterControls>();
             if (track == null) track = GetComponent<PathRider>();
             if (periscope == null) periscope = GetComponent<Periscope>();
+            idle = GetComponent<FloatingIdle>();
         }
 
         // the bones are found by name: SpineDecouplerWithShadows and the old neck controller regroup them as they wake
@@ -197,11 +199,20 @@ namespace OtterLocomotion
 
             OnBack = Mathf.SmoothStep(0f, 1f, 0.5f + 0.5f * Vector3.Dot(level * Vector3.forward, Vector3.up));
             Vector3 front = Direction(Mathf.Clamp(side, -maxSide, maxSide), Mathf.Clamp(dip, -maxUp, maxDown), sideFirst: true);
-            Vector3 back = Direction(Mathf.Clamp(glance * side, -maxSide, maxSide), bellyCurl, sideFirst: false);
+            float idleBreath = idle != null ? idle.HeadBreath : 0f;
+            Vector3 back = Direction(Mathf.Clamp(glance * side, -maxSide, maxSide), bellyCurl + idleBreath, sideFirst: false);
             look = Vector3.Slerp(look, Vector3.Slerp(front, back, OnBack * (1f - coiling)), 1f - Mathf.Exp(-followSpeed * dt));
 
             raise = Quaternion.Inverse(chest.rotation) * level;
-            Quaternion full = raise * Quaternion.FromToRotation(Vector3.up, look), head = full;
+            Quaternion full = raise * Quaternion.FromToRotation(Vector3.up, look);
+            if (idle != null && idle.NoticeWeight > 0f)
+            {
+                // Yaw the finished curl. Feeding a side angle into FromToRotation's
+                // near-backward target can turn a small glance into a large head twist.
+                float yaw = idle.GlanceYaw(chest.rotation * (full * Vector3.up), dt);
+                full = Quaternion.AngleAxis(yaw, Quaternion.Inverse(chest.rotation) * Vector3.up) * full;
+            }
+            Quaternion head = full;
             float wave = track != null && track.isActiveAndEnabled ? track.Riding : 0f;
             if (ribbonPose < 1f && wave > 1e-3f && water != null && noseRest != Vector3.zero)
             {

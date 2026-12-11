@@ -494,7 +494,7 @@ namespace OtterLocomotion.EditorTools
             using (var f = new Fixture())
             {
                 Pending(f);
-                f.Input(GestureKind.BackPress);
+                f.Input(GestureKind.BackPress, GestureKind.BackRelease);
                 Call(f.rider, "StartRequestedJump");
                 RequireConsumed(f, "back");
             }
@@ -1689,7 +1689,7 @@ namespace OtterLocomotion.EditorTools
                 if (upright)
                 {
                     f.controls.gears.standDelay = 0f;
-                    f.Input(GestureKind.BackPress, GestureKind.BackPress, GestureKind.BackPress);
+                    f.Input(GestureKind.BackPress, GestureKind.BackRelease, GestureKind.BackPress);
                     periscope = f.body.gameObject.AddComponent<Periscope>();
                     Set(periscope, "body", f.body);
                     Set(periscope, "buoyancy", buoyancy);
@@ -1764,7 +1764,7 @@ namespace OtterLocomotion.EditorTools
             // Bound the added baseline motion separately from the steep dive's natural vertical travel.
             float span = (float)typeof(PathRider).GetField("recoveryBaselineLength", Instance).GetValue(f.rider);
             float maxBaselineSlope = 1.875f * Mathf.Abs(f.rider.middle - before) / span;
-            f.Input(GestureKind.BackPress, GestureKind.DivePress);
+            f.Input(GestureKind.BackPress, GestureKind.BackRelease, GestureKind.DivePress);
             Set(f.rider.animator, "<Fluke>k__BackingField", 0f);
             Require(f.controls.Gears.Diving && f.controls.Gears.Gait != Gait.Dolphin, "first ordinary input did not request a dive off-gait");
             for (int i = 0; i < 65; i++)
@@ -1807,7 +1807,7 @@ namespace OtterLocomotion.EditorTools
             PathPoint seam = f.path.Present;
             PathPoint old = f.path.Sample(-0.08f);
             float travelled = f.path.Travelled;
-            f.Input(GestureKind.BackPress, GestureKind.BackPress);
+            f.Input(GestureKind.BackPress, GestureKind.BackRelease);
             var brain = f.body.GetComponent<OtterLocomotionBrain>();
             brain.Posture.Step(f.controls.Gears.Posture, "first ordinary tick", 0f);
             Require(brain.Posture.Current == Posture.Supine, "did not request the next posture");

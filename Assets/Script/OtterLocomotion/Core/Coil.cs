@@ -97,6 +97,30 @@ namespace OtterLocomotion
         /// base way's (rad, the positive way about it).</summary>
         public Phase round, roll;
 
+        private float turnoverDepth, waveAmplitude, waveLength, waveTravel, waveAngle, waveWavenumber, waveJoin;
+        private float turnoverLength, fromHeight, toHeight;
+        private Phase waveSeam;
+        internal float TurnoverWaveAmplitude => waveAmplitude * (1f - Screw.Ease(
+            Mathf.Clamp01(waveTravel / Mathf.Max(1e-4f, waveLength))));
+
+        internal void ShapeDolphinTurnover(float depth, float amplitude, float phase, float stride,
+            float joinLength, float incomingGrade, float heightChange)
+        {
+            turnoverDepth = depth;
+            turnoverLength = end;
+            waveAmplitude = amplitude;
+            waveAngle = 2f * Mathf.PI * phase;
+            waveWavenumber = 2f * Mathf.PI / Mathf.Max(1e-4f, stride);
+            waveLength = 0.78f * end;
+            waveJoin = Mathf.Min(joinLength, waveLength);
+            fromHeight = -amplitude * Mathf.Cos(waveAngle);
+            toHeight = heightChange;
+            waveSeam = new Phase
+            {
+                rate = incomingGrade + amplitude * waveWavenumber * Mathf.Sin(waveAngle),
+            };
+        }
+
         public bool On => radius > 0f && end > 1e-4f;
 
         /// <summary>A lap from still, ending a length on along the base way (m), rolling over as far as roll (rad).</summary>
@@ -175,6 +199,7 @@ namespace OtterLocomotion
             c.round = round.Advanced(b, end);
             c.roll = roll.Advanced(b, end);
             c.end = end - b;
+            c.waveTravel += b;
             return c;
         }
 
@@ -183,7 +208,8 @@ namespace OtterLocomotion
         public Vector3 Off(Vector3 ahead, Vector3 turn, float b, out Vector3 moving)
         {
             moving = Vector3.zero;
-            if (!On || b >= end) return Vector3.zero;
+            if (!On) return Vector3.zero;
+            if (b >= end) return Vector3.up * toHeight;
             float a = round.At(b, end), da = round.At(b, end, 1), cos = Mathf.Cos(a), sin = side * Mathf.Sin(a);
             float dcos = -Mathf.Sin(a) * da, dsin = side * Mathf.Cos(a) * da;
             // the world's up across the way and the side square to both, and how they turn as the way does
@@ -193,9 +219,31 @@ namespace OtterLocomotion
             Vector3 up = lift / n, dUp = (dLift - up * Vector3.Dot(up, dLift)) / n;
             Vector3 right = Vector3.Cross(up, ahead), dRight = Vector3.Cross(dUp, ahead) + Vector3.Cross(up, dAhead);
             if (bulge) return BulgeOff(a / round.total, da / round.total, up, right, dUp, dRight, out moving);
-            moving = radius * (dcos * up + dsin * right + (cos - 1f) * dUp + sin * dRight);
-            return radius * ((cos - 1f) * up + sin * right);
+            if (turnoverDepth <= 0f)
+            {
+                moving = radius * (dcos * up + dsin * right + (cos - 1f) * dUp + sin * dRight);
+                return radius * ((cos - 1f) * up + sin * right);
+            }
+            // A fast surface turnover uses its extra room sideways instead of diving deeper.
+            float drop = turnoverDepth;
+            moving = drop * (dcos * up + (cos - 1f) * dUp) + radius * (dsin * right + sin * dRight);
+            Vector3 offset = drop * (cos - 1f) * up + radius * sin * right;
+            float at = waveTravel + b;
+            // The base is horizontal. Carry the incoming wave's height and tangent
+            // at the seam, then bring the whole arc back to the backstroke waterline.
+            float blend = Mathf.Clamp01(at / turnoverLength);
+            offset.y += Mathf.Lerp(fromHeight, toHeight, Screw.Ease(blend)) + waveSeam.At(at, waveJoin);
+            moving.y += (toHeight - fromHeight) * EaseSlope(blend) / turnoverLength + waveSeam.At(at, waveJoin, 1);
+            if (waveAmplitude == 0f || at >= waveLength) return offset;
+            float u = at / waveLength, angle = waveAngle + waveWavenumber * at;
+            float gain = 1f - Screw.Ease(u);
+            float wave = waveAmplitude * Mathf.Cos(angle);
+            moving.y -= wave * EaseSlope(u) / waveLength + gain * waveAmplitude * waveWavenumber * Mathf.Sin(angle);
+            offset.y += gain * wave;
+            return offset;
         }
+
+        private static float EaseSlope(float u) => 30f * u * u * (1f - u) * (1f - u);
 
         // a bulge's swing a share u of the way through it, going on through it at du (1/m): out along a half sine of a
         // share skewed so it peaks at peakAt, the way it swings out turning round with it, about the way it faces

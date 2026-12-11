@@ -44,6 +44,9 @@ namespace OtterLocomotion
         private float jumpForceBlend, recoveryRate, recoverySeamLength, recoveryBaselineLength;
         private DolphinJumpWave recoveryWave;
         private Vector3 lastRecoveryChest, recoverySeam;
+        private float recoveryDraftAt, recoveryDraftDuration;
+        private Vector2 recoveryDraftOffset;
+        private int recoveryDraftEntry;
         internal JumpRejectCondition LastJumpReject { get; private set; }
 
         /// <summary>PathRider owns rigidbody translation through all four stages, including recovery.</summary>
@@ -199,6 +202,7 @@ namespace OtterLocomotion
             jump = runtime;
             jumpForceBlend = settings.forceBlendBL * length;
             blendingJumpHeave = followingJumpWave = false;
+            recoveryDraftDuration = 0f;
             handingOver = false;
             rollLying = 0f;
             GetComponent<WebThrust>()?.DiscardMotion();
@@ -344,6 +348,7 @@ namespace OtterLocomotion
         private void CancelJump()
         {
             jumpRequested = blendingJumpHeave = followingJumpWave = false;
+            recoveryDraftDuration = 0f;
             if (jump == null) return;
             if (jump.Active)
             {
@@ -367,9 +372,19 @@ namespace OtterLocomotion
         internal float JumpFlukePhaseAt(float time) => Mathf.Repeat(JumpWavePhase + hipsCrest + hipsAlong / jump.Wave.Stride
             + (time - Time.fixedTime) * (JumpActive ? jump.PhaseRate : recoveryRate), 1f);
 
-        private float JumpShownAt => JumpActive ? jump.ShownAt(Time.time, Time.fixedDeltaTime)
-            : blendingJumpHeave && body.interpolation == RigidbodyInterpolation.Interpolate
-                ? Mathf.Min(0f, Vector3.Dot(transform.position - body.position, path.Present.Ahead)) : 0f;
+        private float JumpShownAt
+        {
+            get
+            {
+                if (JumpActive) return jump.ShownAt(Time.time, Time.fixedDeltaTime);
+                if (!blendingJumpHeave || body.interpolation != RigidbodyInterpolation.Interpolate) return 0f;
+                // Recovery records after physics; free swimming records the rendered chest.
+                // Match their render stations before switching writers, or the rig
+                // moves forward a tick through the remaining bend on the handoff frame.
+                float lag = Mathf.Min(0f, Vector3.Dot(transform.position - body.position, path.Present.Ahead));
+                return JoiningSurfaceAfterJump ? lag * (1f - RecoverySurfaceBlend) : lag;
+            }
+        }
 
         private void OnDrawGizmosSelected()
         {
@@ -397,6 +412,9 @@ namespace OtterLocomotion
             // A dive/posture change can take back the limbs immediately (including a queued duck-dive kick).
             // The height transition is independent and keeps running through the next intent.
             var gears = jumpControls.Gears;
+            if (followingJumpWave && gears.Gait == Gait.ProneTogether && JoiningSurfaceAfterJump
+                && buoyancy != null && buoyancy.isActiveAndEnabled)
+                BeginRecoveryDraft(Time.fixedDeltaTime);
             followingJumpWave &= gears.Gait == Gait.Dolphin && !gears.Diving && !(dive != null && dive.Under)
                 && brain.Posture.Current == rolledTo && Standing <= 1e-3f;
             bool inPlace = PostureInPlace(gears);
@@ -407,9 +425,55 @@ namespace OtterLocomotion
         }
 
         private float RecoveryHeaveEnd => Mathf.Max(jumpForceBlend, recoveryBaselineLength, (float)recoverySeamFrom + recoverySeamLength);
+        private bool JoiningSurfaceAfterJump => SurfaceCurveSteering && !maneuvering && !rolling;
+
+        // Steering can already earn travel while recovery still owns the pose and
+        // lift. Release both on the same curve, not on the last recovery frame.
+        private float RecoverySurfaceBlend => JumpActive ? 0f : blendingJumpHeave
+            ? BlendAt((float)recoveryBlendDistance, RecoveryHeaveEnd).x : 1f;
 
         private float RecoveryHeaveWeight(float ordinary) =>
             Mathf.Lerp(1f, ordinary, BlendAt((float)recoveryBlendDistance, RecoveryHeaveEnd).x);
+
+        private Vector2 ProneDraft(float dt, float bobShare, float bobShareRate)
+        {
+            float bob = ProneBob(dt, out float bobRate);
+            return new Vector2(water.SurfaceY + SwimDip - proneDraftBL * BodyLength + bobShare * bob,
+                (SwimControls?.SwimCurveDipRate ?? 0f) + bobShare * bobRate + bobShareRate * bob);
+        }
+
+        private void BeginRecoveryDraft(float dt)
+        {
+            // The chest can still be in the wave trough when W coasts out.
+            // Connect its actual height and vertical speed to the prone draft,
+            // instead of pulling the body up on the faster gait-drive fade.
+            Vector2 draft = ProneDraft(dt, 0f, 0f);
+            recoveryDraftOffset = new Vector2(SurfaceChestY - draft.x, body.velocity.y - draft.y);
+            recoveryDraftAt = Time.fixedTime;
+            recoveryDraftEntry = SwimControls.SurfaceEntryId;
+            // The quintic's steepest slope is 1.875. A deeper trough gets a
+            // longer approach instead of spending the same height in less time.
+            recoveryDraftDuration = Mathf.Max(0.65f, 1.875f * Mathf.Abs(recoveryDraftOffset.x) / (0.26f * BodyLength));
+        }
+
+        private float RecoveryDraftHold(float k, float dt)
+        {
+            float elapsed = Time.fixedTime - recoveryDraftAt;
+            float u = Mathf.Clamp01(elapsed / recoveryDraftDuration), v = 1f - u;
+            Vector3 mix = BlendAt(elapsed, recoveryDraftDuration);
+            // Carry incoming speed as a quintic tangent: zero offset at entry,
+            // with both the tangent and its derivatives gone at the far end.
+            float tangent = elapsed * v * v * v * (1f + 3f * u);
+            float tangentRate = v * v * (1f + 2f * u - 15f * u * u);
+            float tangentAccel = -12f * u * v * (3f - 5f * u) / recoveryDraftDuration;
+            // The new kick clock may start at a different phase. Bring its
+            // small bob in only as the old draft offset fades out.
+            Vector2 target = ProneDraft(dt, mix.x, mix.y) + recoveryDraftOffset.x * new Vector2(1f - mix.x, -mix.y)
+                + recoveryDraftOffset.y * new Vector2(tangent, tangentRate);
+            float accel = -recoveryDraftOffset.x * mix.z + recoveryDraftOffset.y * tangentAccel;
+            return LimitSurfaceHeave(accel + k * k * (target.x - SurfaceChestY)
+                + 2f * holdDamping * k * (target.y - body.velocity.y));
+        }
 
         // Advance the common height target at the physical seam even when the limbs have moved
         // on from Dolphin. A posture maneuver can own the path while the blend runs.
@@ -419,7 +483,12 @@ namespace OtterLocomotion
             Vector3 chest = jump.Chest;
             float actualStep = Vector3.Distance(chest, lastRecoveryChest);
             lastRecoveryChest = chest;
-            float settle = Mathf.Max(RecoveryHeaveEnd, (float)recoverySeamFrom + recoverySeamLength + path.PastLength);
+            bool surface = JoiningSurfaceAfterJump;
+            // The tail still reads its stations from Past, even after the chest
+            // starts recording ordinary surface samples. It needn't finish
+            // travelling the old path before the chest can finish its blend.
+            float settle = surface ? RecoveryHeaveEnd
+                : Mathf.Max(RecoveryHeaveEnd, (float)recoverySeamFrom + recoverySeamLength + path.PastLength);
             if (water == null || actualStep > 0.5f || recoveryBlendDistance >= settle)
             {
                 blendingJumpHeave = followingJumpWave = false;
@@ -449,9 +518,21 @@ namespace OtterLocomotion
             Vector3 heading = Vector3.RotateTowards(Flat(previous.Ahead).normalized, Heading,
                 actualStep / Mathf.Max(0.01f, turnRadiusBL * BodyLength), 1f);
             PathPoint next = RecoveryPoint(0f, heading, chest, Mathf.Max(w, rollLying));
+            if (surface)
+            {
+                float join = RecoverySurfaceBlend;
+                Vector3 measured = body.position + shadows[shadows.Length - 1].position - transform.position;
+                next.position = Vector3.Lerp(next.position, measured, join);
+                Vector3 chord = next.position - previous.position;
+                Quaternion frame = SurfaceFrame(SurfaceTravelTangent(next.position, chord), heading);
+                next.frame = Quaternion.Slerp(next.frame, frame, join);
+                next.weight = Mathf.Lerp(next.weight, 1f, join);
+                next.surfacePose = join * SwimControls.SurfaceEntryShown;
+                roll -= join * SwimControls.SwimCurveBankDeg;
+            }
             next.frame *= Quaternion.AngleAxis(roll, Vector3.forward);
             next.roll = roll;
-            path.MoveTo(next, preserveTurn: true);
+            path.MoveTo(next, preserveTurn: !surface || next.surfacePose < 1e-3f);
             centre = new Vector3(next.position.x, Middle(0f), next.position.z);
             centreFrame = Quaternion.LookRotation(heading);
             going = next.Ahead;
@@ -465,8 +546,13 @@ namespace OtterLocomotion
             Vector3 baseline = RecoveryBaselineOffset * BlendAt(distance, recoveryBaselineLength);
             float cyclesAhead = ahead / recoveryWave.Stride;
             float phase = wavePhase + cyclesAhead;
-            float livePhase = followingJumpWave ? phase : Phase(Time.time) + cyclesAhead;
-            float amplitude = rise * (followingJumpWave ? waveSize * waving : WaveShare);
+            // Releasing W can give the feet back to the prone kick before the
+            // recovery path is done. Its wave still runs on travelled distance;
+            // substituting the new kick clock (and its full surface share) here
+            // changes both pitch and heave at the same station in one tick.
+            bool carryWave = followingJumpWave || JoiningSurfaceAfterJump;
+            float livePhase = carryWave ? phase : Phase(Time.time) + cyclesAhead;
+            float amplitude = rise * (carryWave ? waveSize * waving : WaveShare);
             Vector3 ordinary = WaveHeave(livePhase, amplitude) - WaveHeave(phase, recoveryWave.Amplitude);
             Vector3 height = baseline + BlendHeave(ordinary, BlendAt(distance, jumpForceBlend));
             if (includeDive && dive != null && dive.Under)

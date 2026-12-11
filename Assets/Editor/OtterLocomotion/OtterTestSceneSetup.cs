@@ -42,6 +42,7 @@ namespace OtterLocomotion.EditorTools
             (typeof(SpineKickSway), "腰部摆动"),
             (typeof(PathRider), "路径骑行"),
             (typeof(NeckLook), "脖子看向"),
+            (typeof(FloatingIdle), "仰漂待机"),
             (typeof(AimGuide), "脊柱瞄准点"),
             (typeof(WaterReference), "水中参照"),
         };

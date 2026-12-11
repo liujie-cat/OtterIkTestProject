@@ -127,6 +127,18 @@ namespace OtterLocomotion
             return stretch;
         }
 
+        internal Coil CoilAt(SwimPath path) => coil.Advanced(BaseAlong(path.Travelled - plannedAt));
+
+        private float ArcAt(float b)
+        {
+            int next = baseAt.BinarySearch(b);
+            if (next >= 0) return pathAt[next];
+            next = ~next;
+            if (next == 0) return b;
+            if (next >= baseAt.Count) return pathAt[next - 1] + b - baseAt[next - 1];
+            return Mathf.Lerp(pathAt[next - 1], pathAt[next], Mathf.InverseLerp(baseAt[next - 1], baseAt[next], b));
+        }
+
         /// <summary>The way last planned where a path's present is now: its frame, how fast that turns along the way
         /// (rad/m) and how fast that changes (rad/m²; Coil.Way). False until it is planned.</summary>
         public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 change)
@@ -208,13 +220,18 @@ namespace OtterLocomotion
             planned = true;
             End = screw.End();
             path.Plan(screw, screw.Length + ahead, coil, baseAt);
+            Index(path);
+            if (!turning) return;
+            keepSide = screw.SignedAxis;
+            if (Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) turning = false;
+        }
+
+        private void Index(SwimPath path)
+        {
             pathAt.Clear();
             var future = path.Future;
             for (int i = 0; i < future.Count; i++) pathAt.Add(future[i].s);
             plannedAt = path.Travelled;
-            if (!turning) return;
-            keepSide = screw.SignedAxis;
-            if (Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) turning = false;
         }
 
         /// <summary>Lets the path go, to be moved some other way until it is planned again, which then starts afresh
@@ -226,6 +243,42 @@ namespace OtterLocomotion
             coil = default;
             posed = true;
             this.supine = supine;
+        }
+
+        // One committed Screw + Coil, with yaw, bank and heave each carried exactly once.
+        internal float PlanDolphinTurnover(SwimPath path, float bodyLength, float approachRatio, Vector3 aim,
+            float phase, float amplitude, float stride, float home, float floor)
+        {
+            PathPoint from = path.Present;
+            Release(false);
+            baseSupine = false;
+            Size = Mathf.Clamp(approachRatio, 1f, 1.85f);
+            float length = Mathf.Lerp(0.70f, 1f, Mathf.InverseLerp(1f, 1.85f, Size)) * settings.coilLapBL * bodyLength;
+            float radius = 0.25f * (settings.coilDiameterBL.x + settings.coilDiameterBL.y) * Size * bodyLength;
+            float bank = Mathf.DeltaAngle(0f, from.roll);
+            tieBreak = Mathf.Abs(bank) > 2f ? (int)Mathf.Sign(bank) : from.turn.y > 0f ? -1 : 1;
+            coil = Coil.Lap(radius, -tieBreak, length, tieBreak * Mathf.PI);
+            coil.roll.left -= bank * Mathf.Deg2Rad;
+            float room = Mathf.Max(0.001f * bodyLength, 0.5f * (from.position.y - floor));
+            Vector3 incoming = Vector3.ProjectOnPlane(from.Ahead, Vector3.up);
+            float grade = from.Ahead.y / Mathf.Max(0.01f, incoming.magnitude);
+            coil.ShapeDolphinTurnover(Mathf.Min(0.12f * bodyLength, room), amplitude,
+                phase, stride, 0.36f * bodyLength, grade, home - from.position.y);
+
+            float lead = Mathf.Clamp(Vector3.SignedAngle(incoming, aim, Vector3.up), -30f, 30f);
+            Vector3 heading = Quaternion.AngleAxis(lead, Vector3.up) * incoming;
+            from.frame = PathPoint.Facing(incoming, false, from.frame);
+            // A two-render-frame derivative is not a stable curvature for a whole turn.
+            float yaw = Mathf.Clamp(from.turn.y, -1.2f / bodyLength, 1.2f / bodyLength);
+            from.turn = Vector3.up * yaw;
+            from.turnChange = Vector3.zero;
+            screw = Screw.Solve(from, PathPoint.Facing(heading, false, from.frame), length,
+                settings.entryBL * bodyLength, Vector3.zero, tieBreak, settings.sideFreedom);
+            End = screw.End() + Vector3.up * (home - from.position.y);
+            planned = supine = true;
+            path.Plan(screw, length + bodyLength, coil, baseAt, path.Present.surfacePose, 0.55f * bodyLength);
+            Index(path);
+            return ArcAt(length);
         }
 
         // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random (a bulge's

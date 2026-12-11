@@ -357,8 +357,8 @@ namespace OtterLocomotion
         [Header("Surface prone kick")]
         [Tooltip("How strongly the short prone kick sets the web by phase rather than waiting for water to set the hinge.")]
         [Range(0f, 1f)] public float surfaceSet = 1f;
-        [Tooltip("How far the open sole can aim along its own ankle sweep, away from the hip's travelled tangent (deg). Zero aims only along the ribbon.")]
-        [Range(0f, 18f)] public float surfaceSweepAim = 14f;
+        [Tooltip("Maximum turn from ribbon-back toward this flipper's own power sweep (deg). Zero aims only along the ribbon.")]
+        [Range(0f, 80f)] public float surfaceSweepAim = 76f;
         [Tooltip("Additional toe-fan width at the catch, relative to the rest width.")]
         [Range(0f, 0.5f)] public float surfaceSpread = 0.16f;
         [Tooltip("Additional outward ankle travel during the catch, as a fraction of leg length.")]
@@ -634,6 +634,7 @@ namespace OtterLocomotion
             public Vector3 lastAnkle;
             public bool hasLastAnkle;
             public Vector3 ankleFlow;
+            public Vector3 surfaceAnkleFlow;
             /// <summary>In the fluke, which of the web's faces meets the water (±1, kept until the other is clearly nearer), 0 out of it.</summary>
             public float flukeFace;
             /// <summary>The web's middle in the world last frame where the leg carried it, before its turn, and the
@@ -645,6 +646,7 @@ namespace OtterLocomotion
         }
 
         private readonly Limb[] limbs = new Limb[OtterRig.LimbCount];
+        private float surfaceKickAlignment;
         private const int PawTraceCapacity = 96;
         private struct PawTraceSample
         {
@@ -1419,10 +1421,12 @@ namespace OtterLocomotion
         internal static float SurfaceWebCatch(float phase, float powerFraction)
         {
             phase = Mathf.Repeat(phase, 1f);
-            float lead = Mathf.Clamp(0.5f * powerFraction, 0.025f, 0.125f);
+            float lead = SurfaceWebLead(powerFraction);
             if (phase >= 1f - lead) return Mathf.SmoothStep(0f, 1f, (phase - 1f + lead) / lead);
             return Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.82f * powerFraction, 1.14f * powerFraction, phase));
         }
+
+        private static float SurfaceWebLead(float powerFraction) => Mathf.Clamp(0.5f * powerFraction, 0.025f, 0.125f);
 
         // The chest's roll over, measured on the chest bone about its own length with its bank into the turn taken out,
         // and how far it has gone toward the posture asked for, short of what the bank leaves (ForeRoll.settled). A roll
@@ -1852,6 +1856,15 @@ namespace OtterLocomotion
             Quaternion hipFrame = Quaternion.identity;
             float cruise = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame) ? track.ProneRibbonPose : 0f;
             float proneWeb = cruise * (1f - Tread);
+            // Leave the entering/exiting shape's kick on its existing setup
+            // while the handoff still owns body pace. Take up the stronger
+            // drive only in settled cruise, before it can feed an extra impulse.
+            var controls = brain.controls;
+            bool settled = cruise > 0.995f && controls != null && controls.SurfaceProneCruise
+                && !controls.GoHeld && !track.Maneuvering;
+            surfaceKickAlignment = Mathf.MoveTowards(surfaceKickAlignment, settled ? 1f : 0f,
+                Time.deltaTime / (settled ? 0.30f : 0.065f));
+            float aim = Mathf.Lerp(Mathf.Min(14f, f.surfaceSweepAim), f.surfaceSweepAim, surfaceKickAlignment);
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1881,6 +1894,8 @@ namespace OtterLocomotion
                 l.lastAnkle = ankleAt;
                 l.hasLastAnkle = true;
                 l.ankleFlow = FlipperPose.FilterFlow(l.ankleFlow, flow, f.flowFilterTime, Time.deltaTime);
+                Vector3 beforePowerFlow = l.surfaceAnkleFlow;
+                l.surfaceAnkleFlow = FlipperPose.FilterFlow(beforePowerFlow, flow, 0.012f, Time.deltaTime);
                 Hinge(i, ref l, l.ankleFlow, turnOut, out var sole, out var toes);
                 Quaternion hinge = Quaternion.LookRotation(toes, sole);
                 Vector3 goal = l.stand * Limit(Angles(rest, hinge, l.side), l.ankle);
@@ -1890,14 +1905,14 @@ namespace OtterLocomotion
                 {
                     float set = surface * f.surfaceSet;
                     float catchShare = SurfaceWebCatch(l.phase, l.powerFraction);
+                    float powerTime = l.powerFraction / Mathf.Max(1e-3f, l.rate);
                     Vector3 sweep = set > 0f && catchShare > 0f && f.surfaceSweepAim > 0f
-                        ? SurfaceKickSweep(l, (LimbId)i, cruise, 1f - tuck) : Vector3.zero;
-                    Quaternion web = SurfaceWebFrame(i, hipFrame, sweep, catchShare, f.surfaceSweepAim);
+                        ? SurfaceKickSweep(l, (LimbId)i, hipFrame, cruise, 1f - tuck, powerTime, beforePowerFlow) : Vector3.zero;
+                    Quaternion web = SurfaceWebFrame(i, hipFrame, sweep, catchShare, aim);
                     Vector3 authored = Limit(Angles(rest, Quaternion.Slerp(hinge, web, set), l.side), l.ankle);
                     goal = Vector3.Lerp(l.stand * authored, authored, set);
                     // The short partnered kick needs to settle within its catch,
                     // not borrow the slower joint response of gliding or fluking.
-                    float powerTime = l.powerFraction / Mathf.Max(1e-3f, l.rate);
                     jointTime = Mathf.Lerp(followTime, Mathf.Min(followTime, 0.07f * powerTime), set * (1f - Fluke));
                 }
                 Quaternion held = l.girdle.rotation * l.poseLocal;
@@ -1996,9 +2011,8 @@ namespace OtterLocomotion
             Vector3 downOut = Vector3.Slerp(belly, outward, 0.22f * catchShare);
             Vector3 toes = Mathf.Cos(pitch) * back + Mathf.Sin(pitch) * downOut;
             Vector3 normal = Mathf.Sin(pitch) * back - Mathf.Cos(pitch) * downOut;
-            // Like TreadAxes, the open sole pushes along the ankle's sweep.
-            // Stay near the ribbon tangent to reserve most of the push for surge.
-            // On recovery the toes still trail along the ribbon, not the push chord.
+            // Like TreadAxes, the open sole shares the direction of its own
+            // power sweep. Fade this turn away as the toes feather for recovery.
             Quaternion web = Quaternion.LookRotation(toes, normal);
             if (catchShare <= 0f || maxAim <= 0f || Vector3.Dot(sweep, back) <= 1e-4f) return web;
             Vector3 aimed = Vector3.RotateTowards(back, sweep.normalized, maxAim * Mathf.Deg2Rad, 0f);
@@ -2087,6 +2101,7 @@ namespace OtterLocomotion
 
         private void RestoreFlippers()
         {
+            surfaceKickAlignment = 0f;
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -2102,6 +2117,7 @@ namespace OtterLocomotion
                 l.stand = 0f;
                 l.hasLastAnkle = false;
                 l.ankleFlow = Vector3.zero;
+                l.surfaceAnkleFlow = Vector3.zero;
                 l.flukeFace = 0f;
                 l.hasLastCarried = false;
                 l.carriedFlow = Vector3.zero;
@@ -2215,17 +2231,45 @@ namespace OtterLocomotion
             return joint + l.length * (swungBack * p.x + swungOut * (p.y + openedWeb) + belly * p.z);
         }
 
-        private Vector3 SurfaceKickSweep(in Limb l, LimbId id, float cruise, float free)
+        private Vector3 SurfaceKickSweep(in Limb l, LimbId id, Quaternion hipFrame, float cruise, float free,
+            float powerTime, Vector3 beforePowerFlow)
         {
             KickAxes(l, out var joint, out var back, out var outward, out var belly);
-            // Read the middle of the same sweep sent to ankle IK, including the bend
-            // at this hip. Neither a wet/air crossing nor a noisy solved frame can
-            // flip the goal. WebThrust still uses the actual wet, solved motion.
-            Vector3 early = HindKickAnkle(l, joint, back, outward, belly, 0.2f * l.powerFraction, l.powerFraction, cruise);
-            Vector3 late = HindKickAnkle(l, joint, back, outward, belly, 0.8f * l.powerFraction, l.powerFraction, cruise);
+            // Set the foot on the authored path through the catch, before there
+            // is a useful solved velocity. Both samples use the IK's hip bend.
+            float progress = l.phase >= 1f - SurfaceWebLead(l.powerFraction) ? 0f : l.phase / Mathf.Max(1e-3f, l.powerFraction);
+            float at = Mathf.Lerp(0.5f, Mathf.Clamp(progress, 0.24f, 0.76f), surfaceKickAlignment);
+            float window = Mathf.Lerp(0.30f, 0.12f, surfaceKickAlignment);
+            Vector3 early = HindKickAnkle(l, joint, back, outward, belly, (at - window) * l.powerFraction, l.powerFraction, cruise);
+            Vector3 late = HindKickAnkle(l, joint, back, outward, belly, (at + window) * l.powerFraction, l.powerFraction, cruise);
             early += FollowHipSweep(l, id, early, free);
             late += FollowHipSweep(l, id, late, free);
-            return late - early;
+            Vector3 pathSweep = (late - early).normalized;
+            if (surfaceKickAlignment <= 0f) return pathSweep;
+            // Once the foot is sweeping back, follow its solved motion through
+            // the water (including swimming forward). Never steer by the motion
+            // of the toe fan itself: turning it would then feed back into its aim.
+            float bodyLength = Mathf.Max(0.1f, brain.Parameters.bodyLength);
+            // Compensate for the half-frame velocity sample and its filter so
+            // aim is already set through the short acceleration at the catch.
+            float dt = Mathf.Max(1e-4f, Time.deltaTime);
+            float lead = Mathf.Min(0.0145f + 0.5f * dt, 0.29f * powerTime) / dt;
+            Vector3 predicted = l.surfaceAnkleFlow
+                + Vector3.ClampMagnitude((l.surfaceAnkleFlow - beforePowerFlow) * lead, 0.9f * bodyLength);
+            Vector3 ribbonBack = hipFrame * Vector3.back;
+            float rearward = Vector3.Dot(predicted, ribbonBack);
+            float follow = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.04f, 0.32f, rearward / bodyLength));
+            // The inside kick can be predominantly outward/down while the body
+            // rounds a hard turn. A weak backward component alone doesn't make
+            // it a recovery. Still ease out as the whole foot starts to draw forward.
+            Vector3 cross = predicted - rearward * ribbonBack;
+            float intoStroke = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.18f, 0.36f, progress));
+            float crossing = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.33f, 0.85f, cross.magnitude / bodyLength));
+            float notDrawing = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.46f, 0.05f, rearward / bodyLength));
+            float insideTurn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(16f, 34f, Mathf.Abs(l.yaw)));
+            follow = Mathf.Max(follow, intoStroke * crossing * notDrawing * insideTurn);
+            predicted = cross + Mathf.Max(0.04f * bodyLength, rearward) * ribbonBack;
+            return Vector3.Slerp(pathSweep, predicted.normalized, follow * surfaceKickAlignment);
         }
 
         private Vector3 FollowSurfacePaddle(in Limb l, Vector3 shoulder, Vector3 wrist, out Quaternion turn)

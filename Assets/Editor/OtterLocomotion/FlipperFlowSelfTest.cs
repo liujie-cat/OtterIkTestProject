@@ -40,16 +40,16 @@ namespace OtterLocomotion.EditorTools
             var surfaceWeb = typeof(LimbStrokeAnimator).GetMethod("SurfaceWebFrame", BindingFlags.NonPublic | BindingFlags.Static);
             Quaternion hip = Quaternion.Euler(8f, 64f, 33f);
             Vector3 back = hip * Vector3.back, side = hip * Vector3.right;
-            const float maxAim = 14f;
-            Quaternion Web(LimbId limb, Vector3 sweep, float catchShare, float limit = maxAim) =>
-                (Quaternion)surfaceWeb.Invoke(null, new object[] { (int)limb, hip, sweep, catchShare, limit });
+            float maxAim = new FlipperPose().surfaceSweepAim;
+            Quaternion Web(LimbId limb, Vector3 sweep, float catchShare, float? limit = null) =>
+                (Quaternion)surfaceWeb.Invoke(null, new object[] { (int)limb, hip, sweep, catchShare, limit ?? maxAim });
             Vector3 squareRight = Web(LimbId.HR, back + side, 1f) * Vector3.up;
             Vector3 squareLeft = Web(LimbId.HL, back - side, 1f) * Vector3.up;
-            float right = Vector3.Angle(squareRight, back), left = Vector3.Angle(squareLeft, back);
-            Check("发力时两个蹼面沿各自扫掠转动，保留前推方向",
-                Mathf.Abs(right - maxAim) < 0.05f && Mathf.Abs(left - maxAim) < 0.05f
-                && Vector3.Dot(squareRight, side) > 0f && Vector3.Dot(squareLeft, side) < 0f,
-                $"sweep aim L/R {left:F1}°/{right:F1}°");
+            float right = Vector3.Angle(squareRight, back + side), left = Vector3.Angle(squareLeft, back - side);
+            float steep = Vector3.Angle(back, Web(LimbId.HR, 0.02f * back + side, 1f) * Vector3.up);
+            Check("左右蹼分别正对各自的斜向发力，保留关节转向上限",
+                right < 0.05f && left < 0.05f && Mathf.Abs(steep - maxAim) < 0.05f,
+                $"sweep error L/R {left:F1}°/{right:F1}°; maximum deviation from ribbon {steep:F1}°");
             float recovery = Vector3.Angle(back, Web(LimbId.HR, back + side, 0f) * Vector3.forward);
             float wrongWay = Vector3.Angle(back, Web(LimbId.HR, -back, 1f) * Vector3.up);
             float ribbonOnly = Vector3.Angle(back, Web(LimbId.HR, back + side, 1f, 0f) * Vector3.up);

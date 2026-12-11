@@ -48,7 +48,7 @@ namespace OtterLocomotion.EditorTools
         static WebThrust webs;
         static LimbStrokeAnimator limbs;
         static DiveAfterJump diveInput;
-        static LargeReversalInput reversalInput;
+        static JumpSteeringInput reversalInput;
         static bool measuredFirstDiveStep;
         static float firstDiveBaselineStep, firstDiveAcceleration;
         static readonly FieldInfo queuedImpulse = typeof(WebThrust).GetField("impulse", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -57,6 +57,48 @@ namespace OtterLocomotion.EditorTools
         static float obstructionProgress, obstructionTravel, contactArc;
         static int obstructionFrame;
         static Vector3 preContact;
+        static bool testReturn, returnHold, returnTurning, sawReturnBlend;
+        static int returnHandoffSamples;
+        static float returnBlendEnded, returnReleaseAt, returnYaw;
+        static float returnTopAccel, returnTopHead, returnTopSpine, returnTopTail;
+        static float returnServoAccel, returnServoHead, returnServoSpine, returnServoTail;
+        static Vector3 returnPriorHead;
+        enum GoReleaseTiming { None, WaterEntry, Surfacing }
+        static GoReleaseTiming wetReleaseTiming;
+        static ReleaseGoAfterEntry wetReleaseInput;
+        static Quaternion[] priorWetRotations;
+        static readonly float[] wetRotationSteps = new float[4];
+        static float wetProneAt, wetAccel, wetRiseSpeed;
+        static int wetProneSamples;
+
+        sealed class ReleaseGoAfterEntry : OtterControls.IInput
+        {
+            float unlockedAt = -1f;
+            public float ReleasedAt { get; private set; } = -1f;
+            public DolphinJumpStage? StageAtRelease { get; private set; }
+            public bool ReleasedDuringBlend { get; private set; }
+            public bool Go
+            {
+                get
+                {
+                    if (ReleasedAt >= 0f) return false;
+                    if (!rider.JumpActive && unlockedAt < 0f) unlockedAt = Time.time;
+                    bool releaseNow = wetReleaseTiming == GoReleaseTiming.WaterEntry
+                        ? rider.JumpStage >= DolphinJumpStage.Reentry
+                        : unlockedAt >= 0f && Time.time >= unlockedAt + 0.22f;
+                    if (releaseNow)
+                    {
+                        ReleasedAt = Time.time;
+                        StageAtRelease = rider.JumpStage;
+                        ReleasedDuringBlend = (bool)blendingHeave.GetValue(rider);
+                    }
+                    return !releaseNow;
+                }
+            }
+            public bool Back => false;
+            public bool Dive => false;
+            public Vector2 ScreenPosition => playback.ScreenPosition;
+        }
 
         // Feed the normal controls on their very first Update after the solver releases the jump.
         sealed class DiveAfterJump : OtterControls.IInput
@@ -81,14 +123,16 @@ namespace OtterLocomotion.EditorTools
             }
         }
 
-        sealed class LargeReversalInput : OtterControls.IInput
+        sealed class JumpSteeringInput : OtterControls.IInput
         {
             readonly OtterControls controls;
             readonly float length;
-            public LargeReversalInput(OtterControls controls, float length)
+            readonly bool afterRelease;
+            public JumpSteeringInput(OtterControls controls, float length, bool afterRelease)
             {
                 this.controls = controls;
                 this.length = length;
+                this.afterRelease = afterRelease;
             }
 
             public bool Go => playback.Go;
@@ -98,6 +142,7 @@ namespace OtterLocomotion.EditorTools
             {
                 get
                 {
+                    if (afterRelease) return 120f;
                     if (!rider.JumpActive) return -160f;
                     DolphinJumpStage stage = rider.JumpStage.Value;
                     return stage == DolphinJumpStage.Airborne || stage == DolphinJumpStage.Reentry
@@ -109,7 +154,8 @@ namespace OtterLocomotion.EditorTools
             {
                 get
                 {
-                    Vector3 point = controls.HeadPoint
+                    if (afterRelease && rider.JumpActive) return playback.ScreenPosition;
+                    Vector3 point = (afterRelease ? controls.SurfaceAimOrigin : controls.HeadPoint)
                         + Quaternion.Euler(0f, playback.StartYaw + HeadingDeg, 0f) * Vector3.forward * (3f * length);
                     point.y = controls.PointerY;
                     Camera camera = controls.PointerCamera;
@@ -137,6 +183,11 @@ namespace OtterLocomotion.EditorTools
         public static void RunLargeReversals() => EnterPlay(9);
         [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump Airtime")]
         public static void RunAirtime() => EnterPlay(10);
+        public static void RunRecoveryRelease() => EnterPlay(11);
+        public static void RunRecoveryHold() => EnterPlay(12);
+        public static void RunRecoveryTurn() => EnterPlay(13);
+        public static void RunReleaseAtWaterEntry() => EnterPlay(14);
+        public static void RunReleaseDuringSurfacing() => EnterPlay(15);
 
         static void EnterPlay(int mode)
         {
@@ -157,6 +208,23 @@ namespace OtterLocomotion.EditorTools
             diveOnRelease = mode == 8;
             testReversals = mode == 9;
             testAirtime = mode == 10;
+            wetReleaseTiming = mode == 14 ? GoReleaseTiming.WaterEntry : mode == 15 ? GoReleaseTiming.Surfacing : GoReleaseTiming.None;
+            wetReleaseInput = null;
+            priorWetRotations = null;
+            Array.Clear(wetRotationSteps, 0, wetRotationSteps.Length);
+            wetProneAt = -1f;
+            wetAccel = wetRiseSpeed = 0f;
+            wetProneSamples = 0;
+            testReturn = mode is 11 or 12 or 13 or 14 or 15;
+            returnHold = mode == 12 || wetReleaseTiming != GoReleaseTiming.None;
+            returnTurning = mode == 13;
+            sawReturnBlend = false;
+            returnHandoffSamples = 0;
+            returnYaw = 0f;
+            returnBlendEnded = returnReleaseAt = -1f;
+            returnTopAccel = returnTopHead = returnTopSpine = returnTopTail = 0f;
+            returnServoAccel = returnServoHead = returnServoSpine = returnServoTail = 0f;
+            returnPriorHead = Vector3.zero;
             enableBuoyancyLate = mode == 7 || diveOnRelease;
             testForces = mode == 3 || leaveBuoyancyOff || enableBuoyancyLate;
             originalGravity = Physics.gravity;
@@ -217,7 +285,7 @@ namespace OtterLocomotion.EditorTools
                 playback.segments.Add(new OtterInputPlayback.Segment("jump: stage-driven raw reversals and final -160", 25f,
                     OtterInputPlayback.Action.Idle));
             }
-            else if (enableBuoyancyLate || testAirtime)
+            else if (enableBuoyancyLate || testAirtime || returnHold)
                 playback.segments.Add(new OtterInputPlayback.Segment("hold W, tap E, and hold through handoff", 9.3f, OtterInputPlayback.Action.Jump));
             else
             {
@@ -260,9 +328,11 @@ namespace OtterLocomotion.EditorTools
                     previousTailPosition = anchors[3].position;
                     if (batchedTicks) Time.captureFramerate = Mathf.RoundToInt(0.5f / Time.fixedDeltaTime);
                     if (diveOnRelease) playback.controls.InputOverride = diveInput = new DiveAfterJump();
-                    if (testReversals)
-                        playback.controls.InputOverride = reversalInput = new LargeReversalInput(
-                            playback.controls, body.GetComponent<OtterLocomotionBrain>().BodyLength);
+                    if (wetReleaseTiming != GoReleaseTiming.None)
+                        playback.controls.InputOverride = wetReleaseInput = new ReleaseGoAfterEntry();
+                    if (testReversals || returnTurning)
+                        playback.controls.InputOverride = reversalInput = new JumpSteeringInput(
+                            playback.controls, body.GetComponent<OtterLocomotionBrain>().BodyLength, returnTurning);
                 }
                 else
                 {
@@ -384,6 +454,10 @@ namespace OtterLocomotion.EditorTools
                     seamSamples++;
                 }
             }
+            if (testReturn)
+                SampleReturn(anchors[0].position - anchors[1].position);
+            if (wetReleaseInput != null)
+                SampleWetRelease();
             lastChest = chestAt;
             lastSpineDirection = anchors[1].position - anchors[2].position;
             lastTailDirection = anchors[2].position - anchors[3].position;
@@ -433,10 +507,20 @@ namespace OtterLocomotion.EditorTools
             bool airPace = !testAirtime || actualAirtime >= 0.9f && actualAirtime <= 1.45f
                 && startY < surface - 0.025f * length && wetSpeed > 1.25f * launchSpeed
                 && firstDrySpeed >= 0.95f * wetSpeed && peakDrySpeed < 1.12f * firstDrySpeed;
+            bool returnOk = !testReturn || returnBlendEnded > returnReleaseAt && returnBlendEnded - returnReleaseAt < 2.5f
+                && returnHandoffSamples >= 6 && (!returnTurning || returnYaw > 30f)
+                && returnTopHead < 14f && returnTopSpine < 14f && returnTopTail < 18f
+                && returnServoHead < 6f && returnServoSpine < 6f && returnServoTail < 8f && returnServoAccel < 12f;
+            bool wetReleaseOk = wetReleaseTiming == GoReleaseTiming.None || wetReleaseInput != null && wetReleaseInput.ReleasedAt >= 0f
+                && (wetReleaseTiming == GoReleaseTiming.WaterEntry ? wetReleaseInput.StageAtRelease == DolphinJumpStage.Reentry
+                    : wetReleaseInput.ReleasedDuringBlend)
+                && wetProneSamples >= 10 && wetProneAt > wetReleaseInput.ReleasedAt && wetProneAt < returnBlendEnded
+                && wetRotationSteps[0] < 7f && wetRotationSteps[1] < 7f && wetRotationSteps[2] < 7f && wetRotationSteps[3] < 9f
+                && wetAccel < 6f && wetRiseSpeed < 0.42f * length;
             bool pass = requests == 1 && completed && strictOrder && route
                 && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
-                && (!batchedTicks || observedBatch)
-                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive && reversal && airPace;
+                && (!batchedTicks || observedBatch) && wetReleaseOk
+                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive && reversal && airPace && returnOk;
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
@@ -454,6 +538,13 @@ namespace OtterLocomotion.EditorTools
                     + $"chest/target step={returnStep:F4}/{returnTargetStep:F4} m, final wave error={returnError:F4} m" : "")
                 + (diveOnRelease ? $", first dive tick={measuredFirstDiveStep}, baseline step={firstDiveBaselineStep:F4} m, "
                     + $"accel={firstDiveAcceleration:F2} m/s², dive depth={playback.controls.DivePath.Depth:F3} m" : "")
+                + (testReturn ? $", release/end={returnReleaseAt:F2}/{returnBlendEnded:F2}s, "
+                    + $"return aY/head/spine/tail={returnTopAccel:F2}/{returnTopHead:F1}/{returnTopSpine:F1}/{returnTopTail:F1}, "
+                    + $"last handoff={returnServoAccel:F2}/{returnServoHead:F1}/{returnServoSpine:F1}/{returnServoTail:F1} ({returnHandoffSamples} frames)"
+                    + (returnTurning ? $", return yaw={returnYaw:F1}°" : "") : "")
+                + (wetReleaseInput != null ? $", W up={wetReleaseInput.ReleasedAt:F2}s, prone={wetProneAt:F2}s ({wetProneSamples} frames), "
+                    + $"prone max rotation={string.Join("/", wetRotationSteps.Select(a => a.ToString("F1")))}°, "
+                    + $"max aY={wetAccel:F2} m/s², secondary rise={wetRiseSpeed / length:F3} BL/s" : "")
                 + (testReversals ? $", raw ±160 late-air={airbornePositive && airborneNegative}, reentry={reentryPositive && reentryNegative}, "
                     + $"flight max={widestFlightHeading:F2}°, plunge={deepestBeforeRecovery:F4}/{configuredDepth:F4} m, "
                     + $"active Δspine/tail={reversalSpineTurn:F1}°/{reversalTailTurn:F1}°, "
@@ -470,6 +561,58 @@ namespace OtterLocomotion.EditorTools
             SessionState.EraseInt(State);
             EditorApplication.isPlaying = false;
             if (Application.isBatchMode) EditorApplication.Exit(pass ? 0 : 1);
+        }
+
+        static void SampleReturn(Vector3 headDirection)
+        {
+            bool blend = (bool)blendingHeave.GetValue(rider);
+            float now = Time.fixedTime, elapsed = now - lastFixedTime;
+            if (completed && returnReleaseAt < 0f) returnReleaseAt = now;
+            sawReturnBlend |= blend;
+            if (sawReturnBlend && !blend && returnBlendEnded < 0f) returnBlendEnded = now;
+            if ((rider.JumpStage == DolphinJumpStage.Recovery || completed)
+                && (returnBlendEnded < 0f || now - returnBlendEnded <= 0.18f) && elapsed > 0f)
+            {
+                float accel = Mathf.Abs(body.velocity.y - priorVerticalSpeed) / elapsed;
+                float headTurn = Vector3.Angle(returnPriorHead, headDirection);
+                float spineTurn = Vector3.Angle(lastSpineDirection, anchors[1].position - anchors[2].position);
+                float tailTurn = Vector3.Angle(lastTailDirection, anchors[2].position - anchors[3].position);
+                returnTopAccel = Mathf.Max(returnTopAccel, accel);
+                returnTopHead = Mathf.Max(returnTopHead, headTurn);
+                returnTopSpine = Mathf.Max(returnTopSpine, spineTurn);
+                returnTopTail = Mathf.Max(returnTopTail, tailTurn);
+                if (completed && returnTurning)
+                    returnYaw = Mathf.Max(returnYaw, Vector3.SignedAngle(handoffHeading,
+                        Vector3.ProjectOnPlane(rider.Path.Present.Ahead, Vector3.up), Vector3.up));
+                if (returnBlendEnded >= 0f)
+                {
+                    returnHandoffSamples++;
+                    returnServoAccel = Mathf.Max(returnServoAccel, accel);
+                    returnServoHead = Mathf.Max(returnServoHead, headTurn);
+                    returnServoSpine = Mathf.Max(returnServoSpine, spineTurn);
+                    returnServoTail = Mathf.Max(returnServoTail, tailTurn);
+                }
+            }
+            returnPriorHead = headDirection;
+        }
+
+        static void SampleWetRelease()
+        {
+            float now = Time.fixedTime;
+            if (wetReleaseInput.ReleasedAt >= 0f && completed && wetProneAt < 0f && playback.controls.Gears.Gait == Gait.ProneTogether)
+                wetProneAt = now;
+            if (priorWetRotations == null)
+                priorWetRotations = new Quaternion[anchors.Length];
+            else if (wetProneAt >= 0f && now > lastFixedTime
+                && (returnBlendEnded < 0f || now - returnBlendEnded <= 0.18f))
+            {
+                wetProneSamples++;
+                wetAccel = Mathf.Max(wetAccel, Mathf.Abs(body.velocity.y - priorVerticalSpeed) / (now - lastFixedTime));
+                wetRiseSpeed = Mathf.Max(wetRiseSpeed, body.velocity.y);
+                for (int i = 0; i < anchors.Length; i++)
+                    wetRotationSteps[i] = Mathf.Max(wetRotationSteps[i], Quaternion.Angle(priorWetRotations[i], anchors[i].rotation));
+            }
+            for (int i = 0; i < anchors.Length; i++) priorWetRotations[i] = anchors[i].rotation;
         }
 
         static void StepContact(DolphinJumpStage stage)

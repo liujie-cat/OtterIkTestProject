@@ -214,6 +214,10 @@ namespace OtterLocomotion
         /// which over the top of a loop lies the other way up in the world, as it came over, so the roll is only the
         /// screw's own about the way.</summary>
         public void Plan(Screw screw, float length, Coil coil = default, List<float> along = null)
+            => Plan(screw, length, coil, along, 0f, 1f);
+
+        internal void Plan(Screw screw, float length, Coil coil, List<float> along,
+            float incomingSurfacePose, float fadeLength)
         {
             Revision++;
             future.Clear();
@@ -225,6 +229,8 @@ namespace OtterLocomotion
             {
                 PathPoint p = future[i];
                 p.weight = present.weight;
+                if (incomingSurfacePose > 0f)
+                    p.surfacePose = incomingSurfacePose * (1f - Screw.Ease(Mathf.Clamp01(p.s / fadeLength)));
                 Vector3 carried = Quaternion.FromToRotation(level * Vector3.forward, p.Ahead) * (level * Vector3.down);
                 level = PathPoint.Facing(p.Ahead, carried.y > 0f, level);
                 roll += Mathf.DeltaAngle(roll, Vector3.SignedAngle(level * Vector3.up, p.frame * Vector3.up, p.Ahead));
@@ -494,11 +500,12 @@ namespace OtterLocomotion
             }
         }
 
-        /// <summary>Lowers the weight of each point of the past that lies above a floor by no more than an amount, to no
-        /// less than the floor: the body letting go of the way it came where it is.</summary>
+        /// <summary>Fades pose weights above a floor at the present and behind it.
+        /// The torso can let go of its last path sample even when it has stopped advancing.</summary>
         public void Fade(float floor, float by)
         {
             Revision++;
+            present = Faded(present);
             if (historyTip is PathPoint tip) historyTip = Faded(tip);
             for (int i = 0; i < past.Count; i++) past[i] = Faded(past[i]);
 
