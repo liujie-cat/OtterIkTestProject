@@ -30,9 +30,11 @@ namespace OtterLocomotion
 
         private const float RecoveryBaselineAccel = 1.5f; // Desired maximum heave feed-forward from the baseline blend (m/s²).
         private const float JumpRequestTimeout = 2f;
+        private const float WetStrokeWait = 0.55f;
+        private const float WetStrokeDepthBL = 0.05f;
         private OtterControls jumpControls;
         private DolphinJumpRuntime jump;
-        private bool jumpRequested;
+        private bool jumpRequested, waitingForWetStroke;
         private float jumpRequestedAt;
         private float waveRetryUntil, lastWaveAttempt;
         private Coroutine jumpSteps;
@@ -95,6 +97,7 @@ namespace OtterLocomotion
             if (e.kind == ControlEventKind.Jump && !JumpActive && !jumpRequested)
             {
                 jumpRequested = true;
+                waitingForWetStroke = false;
                 jumpRequestedAt = e.time;
                 waveRetryUntil = lastWaveAttempt = float.NegativeInfinity;
             }
@@ -104,8 +107,9 @@ namespace OtterLocomotion
         {
             if (!jumpRequested) return;
             bool waitingForWave = !float.IsNegativeInfinity(waveRetryUntil);
+            float requestAge = Time.time - jumpRequestedAt;
             LastJumpReject = JumpRejectCondition.None;
-            if (Time.time - jumpRequestedAt >= JumpRequestTimeout || (waitingForWave && Time.time >= waveRetryUntil))
+            if (requestAge >= JumpRequestTimeout || (waitingForWave && Time.time >= waveRetryUntil))
                 LastJumpReject |= JumpRejectCondition.Timeout;
             if (JumpActive) LastJumpReject |= JumpRejectCondition.AlreadyActive;
             if (jumpControls == null || !jumpControls.isActiveAndEnabled) LastJumpReject |= JumpRejectCondition.Controls;
@@ -115,8 +119,8 @@ namespace OtterLocomotion
             if (Standing > 1e-3f) LastJumpReject |= JumpRejectCondition.Standing;
             if (jumpControls != null)
             {
-                if (jumpControls.Gears.Gait != Gait.Dolphin
-                    || (waitingForWave && (!jumpControls.GoHeld || !jumpControls.Gears.JumpEligible)))
+                if (jumpControls.Gears.Gait != Gait.Dolphin || (waitingForWave && !waitingForWetStroke
+                    && (!jumpControls.GoHeld || !jumpControls.Gears.JumpEligible)))
                     LastJumpReject |= JumpRejectCondition.Gait;
                 if (jumpControls.Gears.Underwater
                     || (dive != null && (dive.Under || dive.DivingOrSurfacing || dive.Weight > 1e-3f)))
@@ -141,6 +145,15 @@ namespace OtterLocomotion
             Vector3 shownChest = shadows[shadows.Length - 1].position;
             Vector3 chestFromBody = Quaternion.Inverse(transform.rotation) * (shownChest - transform.position);
             Vector3 chest = body.position + body.rotation * chestFromBody;
+            // Queue E for a water-supported stroke, as in the reference. The wait is
+            // bounded: frozen or very shallow gaits can still take their normal jump.
+            bool frozenHeight = (body.constraints & RigidbodyConstraints.FreezePositionY) != 0;
+            if (buoyancy != null && buoyancy.SupportingHeave
+                && !frozenHeight && requestAge >= 0f && requestAge < WetStrokeWait && water.Depth(chest) < WetStrokeDepthBL * length)
+            {
+                waitingForWetStroke = true;
+                return;
+            }
             if (chest.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.SurfaceY)
             {
                 LastJumpReject |= JumpRejectCondition.Clearance;
@@ -158,7 +171,6 @@ namespace OtterLocomotion
             foreach (Transform segment in tail) AddBehind(segment);
             tailReach = Mathf.Max(tailReach, length);
             float reach = Mathf.Max(settings.recoveryLengthBL * length, tailReach + settings.forceBlendBL * length);
-            bool frozenHeight = (body.constraints & RigidbodyConstraints.FreezePositionY) != 0;
             var wave = new DolphinJumpWave(path.ExactTravelled, wavePhase, Stride, frozenHeight ? 0f : rise * waveSize * waving,
                 frozenHeight ? chest.y : water.SurfaceY + middle, reach, animator.Fluke);
             float pace = Mathf.Clamp(Vector3.Dot(body.velocity, path.Present.Ahead), Cruise,
@@ -170,11 +182,11 @@ namespace OtterLocomotion
             if (!runtime.TryBegin(out bool waitForWave))
             {
                 LastJumpReject |= JumpRejectCondition.PlannerCandidate;
-                if (waitForWave && jumpControls.GoHeld && jumpControls.Gears.JumpEligible)
+                if (waitForWave && (waitingForWetStroke || jumpControls.GoHeld && jumpControls.Gears.JumpEligible))
                 {
                     // Some stroke phases cannot carry their incoming tangent and curvature to the
                     // exact apex. Keep this edge for one stride, retrying only after physics advances.
-                    if (!waitingForWave) waveRetryUntil = Time.time + Mathf.Clamp(Stride / pace, 0.25f, 1f);
+                    if (!waitingForWave) waveRetryUntil = Time.time + Mathf.Clamp(Stride / pace, 0.55f, 1f);
                     lastWaveAttempt = Time.fixedTime;
                 }
                 else RejectRequestedJump();

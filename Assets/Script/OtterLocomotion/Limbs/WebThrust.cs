@@ -79,11 +79,16 @@ namespace OtterLocomotion
         private OtterControls controls;
         private Transform chest, hips;
         private Vector3 impulse;
+        private float surfaceImpulse;
         private bool started;
         private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
         private float previousRaised, lead, unread;
         private float cruisePushBlend;
         private Quaternion previousHips;
+
+        private float PhaseSet => animator != null && animator.isActiveAndEnabled && animator.flipper.enabled
+            && track != null && track.SurfaceCurveSteering
+            ? track.ProneRibbonPose * animator.flipper.surfaceSet : 0f;
 
         /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
         public float Push(LimbId limb)
@@ -136,7 +141,11 @@ namespace OtterLocomotion
             if (started) Setup();
         }
 
-        private void OnDisable() => impulse = Vector3.zero;
+        private void OnDisable()
+        {
+            impulse = Vector3.zero;
+            surfaceImpulse = 0f;
+        }
 
         private void Setup()
         {
@@ -238,9 +247,16 @@ namespace OtterLocomotion
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave)) * (1f - ribbon);
             float standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
-            bool surfaceCruise = !routeOwned && controls != null && controls.SurfaceProneCruise;
-            cruisePushBlend = surfaceCruise ? Mathf.MoveTowards(cruisePushBlend, 1f, dt / 0.15f) : 0f;
-            float kickGain = Mathf.Lerp(1f, Mathf.Max(1f, surfacePronePush), cruisePushBlend);
+            float cruiseShare = routeOwned || controls == null ? 0f : controls.SurfaceCurveSteering
+                ? 1f - controls.SurfaceDolphinDrive : controls.SurfaceProneCruise ? 1f : 0f;
+            cruisePushBlend = Mathf.MoveTowards(cruisePushBlend, cruiseShare, dt / 0.15f);
+            // The phase-set web opens before the ankle has fully swept back. Water
+            // spills around that web instead of taking the whole abrupt toe rotation
+            // as translational flow. Keep the old calibration for the legacy hinge.
+            float set = PhaseSet;
+            float setFlowLimit = (controls != null ? controls.BodyLength : 0.4f) * 3.4f;
+            float flowLimit = Mathf.Lerp(maxWebSpeed, Mathf.Min(maxWebSpeed, setFlowLimit), set);
+            float kickGain = Mathf.Lerp(1f, Mathf.Max(1f, surfacePronePush), cruisePushBlend * (1f - set));
             Vector3 total = Vector3.zero;
             foreach (var w in webs)
             {
@@ -255,7 +271,7 @@ namespace OtterLocomotion
                 float spread = animator != null && animator.isActiveAndEnabled ? Mathf.Max(0f, animator.FlipperState(w.limb).z) : 1f;
                 if (spread <= 0f) spread = 1f;
                 float span = w.dtLast;
-                Vector3 f = w.frames > 1 ? Push(w, v, n, dt) : Vector3.zero;
+                Vector3 f = w.frames > 1 ? Push(w, v, n, dt, flowLimit) : Vector3.zero;
                 if (w.frames == 0)
                 {
                     w.normalBefore = w.normalLast = n;
@@ -281,6 +297,10 @@ namespace OtterLocomotion
                 w.frames = Mathf.Min(w.frames + 1, 3);
                 w.push = wetResume * Vector3.Dot(f, Way(w, heading));
                 if (w.push > 0f) w.push *= kickGain;
+                // A feathering web lets the flow slip during its recovery. Keep
+                // hull resistance in WaterDrag rather than braking a second time
+                // with the whole sole as it rolls into the next catch.
+                else w.push *= 1f - 0.93f * set;
                 w.lift = wetResume * f.y;
                 total += span * (1f - standing) * (heading * w.push + Vector3.up * (lifting * w.lift));
             }
@@ -304,7 +324,7 @@ namespace OtterLocomotion
         // web under the surface, all the way through the frame (sampleTime): its velocity a parabola through the frame
         // that keeps its mean there and the mean through the frame either side (v, this frame's), its face turning a
         // curve through its faces at the ends of the frames about it (n, this frame's).
-        private Vector3 Push(Web w, Vector3 v, Vector3 n, float dt)
+        private Vector3 Push(Web w, Vector3 v, Vector3 n, float dt, float flowLimit)
         {
             float run = 0.5f * w.dtBefore + w.dtLast + 0.5f * dt;
             Vector3 slope = (v - w.velocityBefore) * (w.dtLast / run);
@@ -315,7 +335,7 @@ namespace OtterLocomotion
             {
                 float u = (k + 0.5f) / samples, s = u - 0.5f;
                 Vector3 at = CatmullRom(w.normalEarlier, w.normalBefore, w.normalLast, n, u).normalized;
-                Vector3 moving = Vector3.ClampMagnitude(w.velocityLast + slope * s + bend * (s * s - 1f / 12f), maxWebSpeed);
+                Vector3 moving = Vector3.ClampMagnitude(w.velocityLast + slope * s + bend * (s * s - 1f / 12f), flowLimit);
                 float face = Vector3.Dot(moving, at), along = (moving - face * at).magnitude;
                 float share = Mathf.Lerp(w.spreadBefore, w.spreadLast, u) * Mathf.Lerp(w.wetBefore, w.wetLast, u);
                 f -= (waterPush * Mathf.Abs(face) + slicePush * along) * share * face * at;
@@ -360,19 +380,38 @@ namespace OtterLocomotion
             if (track != null && track.JumpActive)
             {
                 impulse = Vector3.zero;
+                surfaceImpulse = 0f;
                 return;
             }
             // the frames' pushes since the last physics step, each counted once: averaged over the frames and held for
             // the step, one frame's push between steps would count 1.2 times and two frames' 0.6 times at 60 frames a
             // second, and a kick in step with that would push harder or softer every time
             Vector3 force = impulse;
-            if (track != null && track.SwimCurveOwnsMotion) force = Vector3.up * impulse.y;
-            else if (track != null && track.ProneCurveOwnsHeading && controls != null && controls.SurfaceTangent != Vector3.zero)
+            if (track != null && track.SurfaceCurveSteering && controls != null)
             {
                 // The last pose measured how hard the webs pushed, not a competing horizontal heading.
                 Vector3 heading = Vector3.ProjectOnPlane(body.rotation * Vector3.forward, Vector3.up).normalized;
-                force = Vector3.up * impulse.y + controls.SurfaceTangent * Vector3.Dot(impulse, heading);
+                Vector3 tangent = controls.SurfaceTangent != Vector3.zero ? controls.SurfaceTangent : heading;
+                // Deliver a short carry of the sampled kick over physics ticks. Otherwise
+                // two render samples can dump a whole burst into one tick and none into the next.
+                surfaceImpulse += Vector3.Dot(impulse, heading);
+                float paid = surfaceImpulse * (1f - Mathf.Exp(-Time.fixedDeltaTime / 0.065f));
+                surfaceImpulse -= paid;
+                float set = PhaseSet;
+                if (paid > 0f && set > 0f)
+                {
+                    // Cap the credited wet push, not the body velocity. The short
+                    // powered catch still creates a surge, and drag owns the glide.
+                    float length = controls.BodyLength;
+                    float pace = Vector3.ProjectOnPlane(body.GetPointVelocity(body.position), Vector3.up).magnitude / length;
+                    float target = controls.Gears.SpeedBL;
+                    float room = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.80f * target, 1.09f * target, pace));
+                    float delivered = Mathf.Min(paid, 8f * length * body.mass * Time.fixedDeltaTime * room);
+                    paid = Mathf.Lerp(paid, delivered, Mathf.Clamp01(set / 0.9f));
+                }
+                force = Vector3.up * impulse.y + tangent * ((1f - track.SurfaceDolphinDrive) * paid);
             }
+            else surfaceImpulse = 0f;
             body.AddForce(force, ForceMode.Impulse);
             impulse = Vector3.zero;
         }
@@ -380,6 +419,7 @@ namespace OtterLocomotion
         internal void DiscardMotion()
         {
             impulse = Vector3.zero;
+            surfaceImpulse = 0f;
             unread = 0f;
             foreach (var web in webs)
             {

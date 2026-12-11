@@ -20,6 +20,7 @@ namespace OtterLocomotion.EditorTools
         static PathRider rider;
         static Transform[] anchors;
         static float surface, apex, highest, startY, largestStep;
+        static float leftWaterAt, reachedApexAt, enteredWaterAt;
         static int requests, lastFrame;
         static float[] previousY;
         static readonly List<DolphinJumpStage> stages = new List<DolphinJumpStage>();
@@ -28,8 +29,9 @@ namespace OtterLocomotion.EditorTools
         static bool started, completed, descending;
         static BoxCollider obstruction;
         static bool testContact, lateContact, batchedTicks, observedContact, rejoined, testForces, changedForces, restoredBuoyancy;
-        static bool leaveBuoyancyOff, enableBuoyancyLate, diveOnRelease, testReversals;
+        static bool leaveBuoyancyOff, enableBuoyancyLate, diveOnRelease, testReversals, testAirtime;
         static float strongestWetPush, largestSeamShift, largestTailTurn, largestSpineTurn, largestPhaseStep;
+        static float actualExitAt, actualEntryAt, launchSpeed, wetSpeed, firstDrySpeed, peakDrySpeed;
         static float reversalSpineTurn, reversalTailTurn, reversalSpineStep, reversalTailStep, deepestBeforeRecovery, widestFlightHeading;
         static bool airbornePositive, airborneNegative, reentryPositive, reentryNegative;
         static Vector3 launchHeading, finalRecoveryHeading, handoffHeading, previousSpinePosition, previousTailPosition;
@@ -131,6 +133,8 @@ namespace OtterLocomotion.EditorTools
         public static void RunEnableBuoyancyLate() => EnterPlay(7);
         public static void RunDiveOnRelease() => EnterPlay(8);
         public static void RunLargeReversals() => EnterPlay(9);
+        [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Jump Airtime")]
+        public static void RunAirtime() => EnterPlay(10);
 
         static void EnterPlay(int mode)
         {
@@ -150,10 +154,14 @@ namespace OtterLocomotion.EditorTools
             leaveBuoyancyOff = mode == 6;
             diveOnRelease = mode == 8;
             testReversals = mode == 9;
+            testAirtime = mode == 10;
             enableBuoyancyLate = mode == 7 || diveOnRelease;
             testForces = mode == 3 || leaveBuoyancyOff || enableBuoyancyLate;
             originalGravity = Physics.gravity;
             started = completed = descending = observedContact = rejoined = changedForces = restoredBuoyancy = false;
+            leftWaterAt = reachedApexAt = enteredWaterAt = float.NaN;
+            actualExitAt = actualEntryAt = float.NaN;
+            launchSpeed = wetSpeed = firstDrySpeed = peakDrySpeed = 0f;
             requests = lastFrame = 0;
             largestStep = strongestWetPush = largestSeamShift = largestTailTurn = largestSpineTurn = largestPhaseStep = 0f;
             reversalSpineTurn = reversalTailTurn = reversalSpineStep = reversalTailStep = deepestBeforeRecovery = widestFlightHeading = 0f;
@@ -206,7 +214,7 @@ namespace OtterLocomotion.EditorTools
                 playback.segments.Add(new OtterInputPlayback.Segment("jump: stage-driven raw reversals and final -160", 25f,
                     OtterInputPlayback.Action.Idle));
             }
-            else if (enableBuoyancyLate)
+            else if (enableBuoyancyLate || testAirtime)
                 playback.segments.Add(new OtterInputPlayback.Segment("hold W, tap E, and hold through handoff", 9.3f, OtterInputPlayback.Action.Jump));
             else
             {
@@ -241,6 +249,7 @@ namespace OtterLocomotion.EditorTools
                     started = true;
                     highest = chest;
                     startY = rider.Path.Present.position.y;
+                    launchSpeed = body.GetPointVelocity(chestAt).magnitude;
                     apex = rider.JumpApexHeight;
                     lastChest = chestAt;
                     launchHeading = Vector3.ProjectOnPlane(rider.Path.Present.Ahead, Vector3.up).normalized;
@@ -252,10 +261,35 @@ namespace OtterLocomotion.EditorTools
                         playback.controls.InputOverride = reversalInput = new LargeReversalInput(
                             playback.controls, body.GetComponent<OtterLocomotionBrain>().BodyLength);
                 }
-                else observedBatch |= Time.fixedTime - lastFixedTime > 1.5f * Time.fixedDeltaTime;
+                else
+                {
+                    float elapsed = Time.fixedTime - lastFixedTime;
+                    observedBatch |= elapsed > 1.5f * Time.fixedDeltaTime;
+                    if (testAirtime && elapsed > 0f)
+                    {
+                        float speed = Vector3.Distance(chestAt, lastChest) / elapsed;
+                        if (float.IsNaN(actualExitAt))
+                        {
+                            if (chest <= surface) wetSpeed = Mathf.Max(wetSpeed, speed);
+                            else
+                            {
+                                actualExitAt = Time.fixedTime;
+                                firstDrySpeed = peakDrySpeed = speed;
+                            }
+                        }
+                        else if (float.IsNaN(actualEntryAt))
+                        {
+                            if (chest <= surface + 0.0001f) actualEntryAt = Time.fixedTime;
+                            else peakDrySpeed = Mathf.Max(peakDrySpeed, speed);
+                        }
+                    }
+                }
                 largestStep = Mathf.Max(largestStep, Vector3.Distance(chestAt, lastChest));
                 lastChest = chestAt;
                 if (stages.Count == 0 || stages[stages.Count - 1] != stage) stages.Add(stage);
+                if (stage == DolphinJumpStage.Airborne && float.IsNaN(leftWaterAt)) leftWaterAt = Time.fixedTime;
+                if (stage == DolphinJumpStage.Airborne && rider.JumpApexVisited && float.IsNaN(reachedApexAt)) reachedApexAt = Time.fixedTime;
+                if (stage == DolphinJumpStage.Reentry && float.IsNaN(enteredWaterAt)) enteredWaterAt = Time.fixedTime;
                 highest = Mathf.Max(highest, chest);
                 // A shortened contact route can enter safely without ever visiting its original apex.
                 descending |= rider.JumpApexVisited || (testContact && stage >= DolphinJumpStage.Airborne);
@@ -384,13 +418,21 @@ namespace OtterLocomotion.EditorTools
                 && reversalSpineTurn < 18f && reversalTailTurn < 24f
                 && reversalSpineStep < 0.25f * length && reversalTailStep < 0.25f * length
                 && targetError < 2f && handoffError < 8f;
+            float airtime = enteredWaterAt - leftWaterAt;
+            float actualAirtime = actualEntryAt - actualExitAt;
+            bool airPace = !testAirtime || actualAirtime >= 0.9f && actualAirtime <= 1.45f
+                && startY < surface - 0.025f * length && wetSpeed > 1.25f * launchSpeed
+                && firstDrySpeed >= 0.95f * wetSpeed && peakDrySpeed < 1.12f * firstDrySpeed;
             bool pass = requests == 1 && completed && strictOrder && route
                 && largestStep < 0.25f * length && strongestWetPush > 0.001f && !queuedJumpImpulse && seam
                 && (!batchedTicks || observedBatch)
-                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive && reversal;
+                && (!testForces || changedForces && jumpBuoyancyPush < 1e-5f && flotation) && baseline && dive && reversal && airPace;
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
+                + $", airtime={airtime:F3} s (up/down {reachedApexAt - leftWaterAt:F3}/{enteredWaterAt - reachedApexAt:F3} s)"
+                + (testAirtime ? $", physical airtime={actualAirtime:F3} s, launch/wet peak/first dry/dry peak "
+                    + $"{launchSpeed:F3}/{wetSpeed:F3}/{firstDrySpeed:F3}/{peakDrySpeed:F3} m/s" : "")
                 + $", largest chest step={largestStep:F4} m, wet push={strongestWetPush:F4} N, queued={queuedJumpImpulse}, "
                 + $"post-release Δchest/spine/tail/phase={largestSeamShift:F4} m/{largestSpineTurn:F1}°/{largestTailTurn:F1}°/{largestPhaseStep:F1}°"
                 + (testContact ? $", contact arc={contactArc:F4} m, factual contact={observedContact}, rejoined={rejoined}"

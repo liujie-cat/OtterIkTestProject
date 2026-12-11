@@ -57,6 +57,8 @@ namespace OtterLocomotion
         const float TrackingTolerance = 0.001f;
         const float TrackingToleranceSquared = TrackingTolerance * TrackingTolerance;
         const float WetPaceBoost = 0.12f;
+        const float TakeoffPaceMultiplier = 1.8f;
+        const float TakeoffPushBL = 0.36f;
         const int AlignmentRetryLimit = 4;
         readonly Rigidbody body;
         readonly SwimPath path;
@@ -79,8 +81,8 @@ namespace OtterLocomotion
         Vector3 contactNormal, preSolveChest, target;
         Quaternion contactFrame;
         int contactId;
-        float pending, remainingFrameBlend, pace, forwardRate, followedDistance, stepTime, stepDuration, releasedProgress;
-        float exitPose, exitFrom;
+        float pending, remainingFrameBlend, basePace, forwardRate, followedDistance, stepTime, stepDuration, releasedProgress;
+        float exitPose, exitFrom, wetPushEnd, carriedBurst = 1f;
         int blockedRetry, alignmentRetries;
         bool driving, hasContact, leavingContact, releaseInPlace, aligning, repairAlignment, offWaveRecovery, diveRecovery;
 
@@ -97,7 +99,7 @@ namespace OtterLocomotion
             this.chestOffset = chestOffset;
             this.tailReach = tailReach;
             this.reachScale = reachScale;
-            this.pace = forwardRate = nominalPace = pace;
+            basePace = forwardRate = nominalPace = pace;
             launchHeading = Level(path.Present.Ahead);
             launchInputHeading = Level(inputHeading);
             if (launchInputHeading == Vector3.zero) launchInputHeading = launchHeading;
@@ -145,7 +147,13 @@ namespace OtterLocomotion
 
         public Vector3 Chest => body.position + body.rotation * chestOffset;
 
-        public float TuckAt(Vector3 position) => PoseWeight * (1f - WetShare(position));
+        public float TuckAt(Vector3 position)
+        {
+            // Keep immersed paws available for the takeoff stroke; tuck them as they clear the water.
+            float wet = Stage <= DolphinJumpStage.Airborne && WaterAvailable && !planner.IsWaterExit
+                ? Mathf.SmoothStep(0f, 1f, water.Depth(position) / (0.12f * length)) : WetShare(position);
+            return PoseWeight * (1f - wet);
+        }
 
         float WetShare(Vector3 position) => WaterAvailable
             ? WaterWeight * Mathf.SmoothStep(0f, 1f, water.Depth(position) / (0.12f * length)) : 0f;
@@ -169,6 +177,19 @@ namespace OtterLocomotion
                 // A candidate that hits a real obstacle is not a wave-phase miss.
                 waitForWave = !foundRoute;
                 return false;
+            }
+            // The launch stage can extend beyond the surface. Find the real ascending
+            // crossing of the committed chest path instead of treating LaunchEnd as water.
+            if (water.Depth(Chest) > 0f && planner.LaunchEnd > 0f)
+            {
+                float lo = 0f, hi = planner.LaunchEnd;
+                for (int i = 0; i < 16; i++)
+                {
+                    float mid = 0.5f * (lo + hi);
+                    if (path.Sample(mid).position.y < surface) lo = mid;
+                    else hi = mid;
+                }
+                wetPushEnd = Mathf.Min(TakeoffPushBL * length, 0.75f * lo);
             }
             gravity = body.useGravity;
             buoyancySupportedAtLaunch = BuoyancySupportsHeave;
@@ -265,7 +286,7 @@ namespace OtterLocomotion
             if (interrupted)
             {
                 // Never release the chord command (possibly aiming high above water) as ballistic velocity.
-                body.velocity = Level(path.Present.Ahead) * (pending > 0f ? pending / stepDuration : pace);
+                body.velocity = Level(path.Present.Ahead) * (pending > 0f ? pending / stepDuration : basePace);
                 body.angularVelocity = Vector3.zero;
             }
             body.collisionDetectionMode = collisionMode;
@@ -328,7 +349,7 @@ namespace OtterLocomotion
             // Wet stroke intent can only change the fixed-step arc budget. Render-sampled
             // web forces are never submitted to the body while the curve owns it.
             float wetDrive = WaterWeight > 0f ? Mathf.Clamp01(hindDrive) * WetShare(path.SamplePose(-0.45f * length).position) : 0f;
-            float drivenPace = nominalPace * (1f + WetPaceBoost * wetDrive);
+            float drivenBasePace = nominalPace * (1f + WetPaceBoost * wetDrive);
             float ahead = settings.collisionLookAheadBL * length;
             if (path.Future.Count == 0)
             {
@@ -342,14 +363,19 @@ namespace OtterLocomotion
             else if (planner.TryCreateSteerCandidate(path, RequestedHeading(heading), dt, out var steer))
                 CommitIfClear(steer);
 
+            float burst = TakeoffPaceScale();
             float clear = path.FutureLength;
             bool initialOverlap = false;
             // Rounding the step count to an exact knot can use up to 1.5 nominal steps.
-            float prediction = Mathf.Max(ahead, 1.5f * Mathf.Max(pace, drivenPace) * dt);
+            float prediction = Mathf.Max(ahead, 1.5f * Mathf.Max(basePace, drivenBasePace) * burst * dt);
             if (clear > 0f && clearance.Sweep(path.Sample, clear, Mathf.Min(clear, prediction),
                 Progress, leavingContact, false, out float hitAt, out Vector3 normal, out initialOverlap))
             {
-                if (blockedRetry-- <= 0 && Reroute(path.Present, hitAt, normal)) clear = path.FutureLength;
+                if (blockedRetry-- <= 0 && Reroute(path.Present, hitAt, normal))
+                {
+                    clear = path.FutureLength;
+                    burst = TakeoffPaceScale();
+                }
                 else
                 {
                     if (blockedRetry < 0) blockedRetry = 4;
@@ -364,11 +390,11 @@ namespace OtterLocomotion
 
             if (clear > 0f)
             {
-                float safePace = Mathf.Min(drivenPace, Mathf.Sqrt(2f * drivenPace * drivenPace / length * clear));
+                float safeBasePace = drivenBasePace * Mathf.Min(1f, Mathf.Sqrt(2f * clear / length));
                 // An unobstructed endpoint is not a wall: match the ordinary wave's tangent at swimming pace.
-                if (clear == path.FutureLength) safePace = drivenPace;
-                pace = Mathf.MoveTowards(pace, safePace, 3f * nominalPace * dt);
-                float step = Mathf.Min(clear, pace * dt);
+                if (clear == path.FutureLength) safeBasePace = drivenBasePace;
+                basePace = Mathf.MoveTowards(basePace, safeBasePace, 3f * nominalPace * dt);
+                float step = Mathf.Min(clear, basePace * burst * dt);
                 float probe = Mathf.Min(clear, step * 5f);
                 float knot = planner.ClampAdvance(path, probe);
                 if (knot > 0f && (knot < probe || clear == probe))
@@ -379,7 +405,7 @@ namespace OtterLocomotion
                 }
                 pending = Mathf.Min(knot, step);
             }
-            else pace = Mathf.MoveTowards(pace, 0f, 3f * nominalPace * dt);
+            else basePace = Mathf.MoveTowards(basePace, 0f, 3f * nominalPace * dt);
 
             if (!(pending > 0f))
             {
@@ -397,6 +423,18 @@ namespace OtterLocomotion
             // Discrete feed-forward plus position error correction. Leave the body dynamic so that actual
             // contacts can interrupt the step; in free space PhysX integrates exactly this displacement.
             body.velocity = (target + yaw * comOffset - body.worldCenterOfMass) / dt;
+        }
+
+        float TakeoffPaceScale()
+        {
+            if (planner.IsWaterExit || Stage == DolphinJumpStage.Recovery || wetPushEnd <= 1e-4f) return 1f;
+            // Carry the speed reached under water over the dry arc; dissipate it after the splash.
+            if (Stage == DolphinJumpStage.Launch && water.Depth(Chest) > 0f)
+                carriedBurst = Mathf.SmoothStep(1f, TakeoffPaceMultiplier, Progress / wetPushEnd);
+            if (Stage <= DolphinJumpStage.Airborne) return carriedBurst;
+            return Mathf.SmoothStep(carriedBurst, 1f,
+                (Progress - planner.AirborneEnd) / Mathf.Max(1e-4f,
+                    Mathf.Min(settings.forceBlendBL * length, planner.ReentryEnd - planner.AirborneEnd)));
         }
 
         public void CaptureContact(Collision collision)

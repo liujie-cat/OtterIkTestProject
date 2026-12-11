@@ -918,7 +918,7 @@ namespace OtterLocomotion.EditorTools
                 Vector3 before = f.body.position;
                 f.Step();
                 Require(Vector3.Distance(f.path.Present.position, f.body.position) < 1e-4f
-                    && Vector3.Distance(before, f.body.position) < 2.5f * f.length * f.dt,
+                    && Vector3.Distance(before, f.body.position) < 2.5f * 1.8f * f.length * f.dt,
                     "the followed target stretched or disagreed with the recorded route during launch");
                 for (int j = 0; j < stations.Length; j++)
                 {
@@ -1342,11 +1342,14 @@ namespace OtterLocomotion.EditorTools
             for (int i = 0; i < 60 && f.Progress <= progress; i++)
             {
                 f.Presolve();
-                command = Mathf.Max(command, f.body.velocity.magnitude);
+                float proposed = f.body.velocity.magnitude;
                 Physics.Simulate(f.dt);
                 Call(f.rider, "FinishJumpStep");
+                // The first accepted route step resumes the carried takeoff pace.
+                // Only the steps that actually align to the route should be limited as corrections.
+                if (f.Progress <= progress) command = Mathf.Max(command, proposed);
             }
-            Require(f.Progress > progress && command <= 3f * f.length && f.path.Travelled - travelled == f.Progress - progress,
+            Require(f.Progress > progress && command > 0f && command <= 3f * f.length && f.path.Travelled - travelled == f.Progress - progress,
                 $"did not rejoin within a bounded command ({command:F3} m/s) or fabricated distance");
             f.DriveTo(DolphinJumpStage.Reentry);
             Require(f.ApexVisited && Mathf.Abs(f.body.position.y - Surface) < 0.001f, "the retained knots were not reached after correction");

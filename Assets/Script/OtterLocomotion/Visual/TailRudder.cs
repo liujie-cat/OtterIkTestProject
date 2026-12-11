@@ -397,6 +397,22 @@ namespace OtterLocomotion
                     bone.rotation = Quaternion.AngleAxis(lift, side) * bone.rotation;
                 }
             }
+            if (riding && track != null)
+            {
+                float distance = 0f, previous = 0f;
+                for (int i = 0; i < k; i++)
+                {
+                    float station = distance + 0.5f * length[i];
+                    Vector2 stroke = track.TailStrokeDelta(previous, station);
+                    Transform bone = bones[knot[i]];
+                    Vector3 forward = (bone.position - End(i + 1)).normalized;
+                    Vector3 across = Vector3.Cross(bones[0].parent.TransformDirection(upLocal), forward);
+                    bone.rotation = Quaternion.AngleAxis(stroke.y, forward)
+                        * Quaternion.AngleAxis(stroke.x, across) * bone.rotation;
+                    distance += length[i];
+                    previous = station;
+                }
+            }
             for (int j = 0; j <= k; j++) goal[j] = End(j);
         }
 

@@ -105,7 +105,7 @@ namespace OtterLocomotion
         /// <param name="cruising">Swimming prone short of the dolphin wave, where the forepaws steer.</param>
         /// <param name="surfaceCruiseAim">Undelayed heading error on the surface. Light corrections use the fin pose, not a power stroke.</param>
         public void Build(ActuatorSettings s, LimbGeometry[] geometry, Vector3 centerOfMass, float rollDeg, float supineFraction, float mass, float speedTargetBL, float yawRateTarget, bool cruising,
-            bool foreOccupied = false, float? surfaceCruiseAim = null)
+            bool foreOccupied = false, float? surfaceCruiseAim = null, float surfaceCruiseShare = 1f)
         {
             CenterOfMass = centerOfMass;
             float roll = rollDeg * Mathf.Deg2Rad, cos = Mathf.Cos(roll), sin = Mathf.Sin(roll);
@@ -113,7 +113,8 @@ namespace OtterLocomotion
             float foreOut = 1f - Mathf.Clamp01(speedTargetBL / Mathf.Max(1e-3f, s.foreTuckSpeedBL));
             float steer = cruising ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(s.foreSteerFrom, s.foreSteerFull, Mathf.Abs(yawRateTarget))) : 0f;
             if (surfaceCruiseAim is float aim)
-                steer *= aim * yawRateTarget > 0f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(18f, 40f, Mathf.Abs(aim))) : 0f;
+                steer *= aim * yawRateTarget > 0f
+                    ? surfaceCruiseShare * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(18f, 40f, Mathf.Abs(aim))) : 0f;
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 var limb = (LimbId)i;

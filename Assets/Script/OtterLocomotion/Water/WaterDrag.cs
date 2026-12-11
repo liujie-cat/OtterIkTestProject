@@ -49,19 +49,24 @@ public class WaterDrag : MonoBehaviour
     private void FixedUpdate()
     {
         if (rb == null || (rider != null && rider.JumpActive)) return;
-        bool onCurve = rider != null && rider.SwimCurveOwnsMotion;
+        bool onCurve = rider != null && rider.SurfaceCurveSteering;
 
         // Velocity drag
         Vector3 v = rb.velocity;
         if (horizontalOnly) v.y = 0f;
-        if (onCurve) v.x = v.z = 0f;
 
+        float linearDrag = Mathf.Max(0f, linear), quadraticDrag = Mathf.Max(0f, quadratic);
         float speed = v.magnitude;
         if (speed > 1e-4f)
         {
             // F = -(linear + quadratic*|v|) * v
-            float coeff = Mathf.Max(0f, linear) + Mathf.Max(0f, quadratic) * speed;
-            rb.AddForce(-coeff * v, ForceMode.Force);
+            Vector3 force = -(linearDrag + quadraticDrag * speed) * v;
+            if (onCurve)
+            {
+                Vector3 heave = -Vector3.up * ((linearDrag + quadraticDrag * Mathf.Abs(v.y)) * v.y);
+                force = Vector3.Lerp(force, heave, rider.SurfaceDolphinDrive);
+            }
+            rb.AddForce(force, ForceMode.Force);
         }
 
         // Angular drag (optional)
@@ -71,7 +76,7 @@ public class WaterDrag : MonoBehaviour
             w.x = 0f;
             w.z = 0f;
         }
-        if (onCurve || (rider != null && rider.ProneCurveOwnsHeading)) w.y = 0f;
+        if (onCurve) w.y = 0f;
 
         float wMag = w.magnitude;
         if (wMag > 1e-4f)
