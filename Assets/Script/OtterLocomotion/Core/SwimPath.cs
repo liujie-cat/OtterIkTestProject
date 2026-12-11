@@ -31,6 +31,7 @@ namespace OtterLocomotion
         /// <summary>How far the frame is rolled over about the way on from lying on its belly (deg, the positive way
         /// about Ahead; ±180 on the back), told apart from the belly carried round a steep way.</summary>
         public float roll;
+        internal float surfacePose; // Share of banking carried in the ribbon's base frame at this station.
         internal ISwimPathCurve curve;
         internal double curveS;
         internal bool jumpKnot;
@@ -71,6 +72,7 @@ namespace OtterLocomotion
                 frame = frame,
                 weight = weight,
                 roll = roll,
+                surfacePose = surfacePose,
             };
         }
 
@@ -92,6 +94,7 @@ namespace OtterLocomotion
                 turnChange = Vector3.Lerp(a.turnChange, b.turnChange, t),
                 weight = Mathf.Lerp(a.weight, b.weight, t),
                 roll = Mathf.LerpAngle(a.roll, b.roll, t),
+                surfacePose = Mathf.Lerp(a.surfacePose, b.surfacePose, t),
                 contactSpan = b.contactSpan,
             };
         }
@@ -105,6 +108,7 @@ namespace OtterLocomotion
             PathPoint p = b.curve == null || local < -1e-7 ? Lerp(a, b, t) : b.curve.Sample(local);
             p.s = s;
             p.weight = Mathf.Lerp(a.weight, b.weight, t);
+            p.surfacePose = Mathf.Lerp(a.surfacePose, b.surfacePose, t);
             return p;
         }
 
@@ -344,6 +348,7 @@ namespace OtterLocomotion
                 present.frame = next.frame;
                 present.weight = next.weight;
                 present.roll = next.roll;
+                present.surfacePose = next.surfacePose;
                 return;
             }
             if (!preserveTurn)

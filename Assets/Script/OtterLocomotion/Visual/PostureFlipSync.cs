@@ -67,6 +67,10 @@ namespace OtterLocomotion
             if (brain == null) return;
             // A jump's transported frames already contain its geometric bank. Keep raw demand
             // suppressed until the route releases the whole ridden body, not merely the chest pose.
+            // Keep the outgoing tilt through the gap between physics owners.
+            // Evaluate fades it by station with the rest of the old pose.
+            bool returningProne = track != null && track.CanJoinProneRibbon && brain.controls?.CanSteerProneSwim == true;
+            if (returningProne || track != null && track.SurfaceCurveSteering && track.SurfaceBankAt(0) < 0.999f) return;
             bool pathOwnsBank = track != null && (track.HasJumpWave || track.SwimCurveBanked);
             float swim = pathOwnsBank ? 0f : track != null ? 1f - track.JumpPose : 1f;
             float wanted = pathOwnsBank ? 0f : track != null
@@ -89,11 +93,12 @@ namespace OtterLocomotion
             weight = 0f;
             int n = composer != null && composer.decoupler != null ? composer.decoupler.shadowNodes.Count : 0;
             if (brain == null || index < 0 || index >= n) return false;
-            if (track != null && track.isActiveAndEnabled && track.SurfaceBankInBase) return false;
-            float over = track != null && track.isActiveAndEnabled ? track.RollAt(index) : -brain.Posture.RollDeg;
-            float bank = track != null && (track.HasJumpWave || track.SwimCurveBanked) ? 0f : tilt;
+            bool followsPath = track != null && track.isActiveAndEnabled;
+            weight = followsPath ? 1f - track.SurfaceBankAt(index) : 1f;
+            if (weight <= 1e-5f) return false;
+            float over = followsPath ? track.RollAt(index) : -brain.Posture.RollDeg;
+            float bank = track != null && track.HasJumpWave ? 0f : tilt;
             targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index));
-            weight = 1f;
             return true;
         }
     }

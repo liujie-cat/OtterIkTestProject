@@ -118,7 +118,13 @@ namespace OtterLocomotion
         internal float SwimCurveYawRate { get; private set; }
         internal float SwimCurveBaseYawRate { get; private set; }
         internal bool SurfaceCurveSteering => SwimCurveActive && (CanSteerDolphinSwim || CanSteerProneSwim);
-        internal float SurfaceDolphinDrive => SurfaceCurveSteering ? Mathf.SmoothStep(0f, 1f, swimDrive) : 0f;
+        internal float SurfaceDolphinDrive => SurfaceCurveSteering ? surfaceHandoff.Drive : 0f;
+        internal float SurfaceDolphinDriveShown => SurfaceCurveSteering
+            ? Mathf.Lerp(beforeDrive, surfaceHandoff.Drive, SwimRenderProgress) : 0f;
+        internal float SurfaceDolphinRate => surfaceHandoff.Rate;
+        internal float SurfaceEntryProgress => surfaceHandoff.EntryProgress;
+        internal float SurfaceEntryShown => Mathf.Lerp(beforeEntry, surfaceHandoff.Entry, SwimRenderProgress);
+        internal int SurfaceEntryId { get; private set; }
         internal float SurfaceTurnPaddle => SwimCurveActive && (CanSteerDolphinSwim || CanSteerProneSwim) && !HoldingBall ? swimPaddle : 0f;
         internal float SurfaceSteeringError => SwimCurveActive ? swimError : 0f;
         internal Vector3 SurfaceTangent => swimStepChord.normalized;
@@ -147,16 +153,19 @@ namespace OtterLocomotion
             ? 1f / Mathf.Abs(swimCurve.CurvatureBL) : float.PositiveInfinity;
         public float DolphinBank => SwimCurveActive ? SwimCurveShownBank : 0f;
         internal float SwimCurveShownDip => SwimCurveActive
-            ? Mathf.Lerp(beforeSwimStep.OffsetBL.y * RibbonLength, SwimCurveDip, SwimStepFraction(transform.position)) : SwimCurveDip;
+            ? Mathf.Lerp(beforeDip, SwimCurveDip, swimStepChord.sqrMagnitude > 1e-12f
+                ? SwimStepFraction(transform.position) : SwimRenderProgress) : SwimCurveDip;
         internal float SwimCurveShownBank => SwimCurveActive
             ? Mathf.Lerp(beforeSwimStep.BankDeg, SwimCurveBankDeg, SwimStepFraction(transform.position)) : SwimCurveBankDeg;
+        private static float SwimRenderProgress => Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
         private bool CanSteerOnSurface => isActiveAndEnabled && body != null && !body.isKinematic && water != null
             && rider != null && rider.isActiveAndEnabled && !rider.JumpActive && !rider.Maneuvering
             && !machine.Diving && !machine.Underwater && !divePath.DivingOrSurfacing && !machine.Braking;
         internal bool CanSteerDolphinSwim => CanSteerOnSurface && machine.Gait == Gait.Dolphin;
         internal bool CanSteerProneSwim => CanSteerOnSurface && machine.Selected && machine.Gear >= Gear.Cruise
             && machine.Gait == Gait.ProneTogether && machine.Posture == Posture.Prone
-            && brain != null && brain.Posture.Current == Posture.Prone && !brain.Posture.IsFlipping;
+            && brain != null && brain.Posture.Current == Posture.Prone
+            && (!brain.Posture.IsFlipping || SwimCurveActive || rider.CanJoinProneRibbon);
         /// <summary>The camera the pointer is read through: inputCamera, or the one drawn last onto the screen.</summary>
         public Camera PointerCamera
         {
@@ -213,8 +222,10 @@ namespace OtterLocomotion
         private float backHeight;
         private Vector3 lastPosition;
         private DolphinSwimCurve swimCurve, beforeSwimStep;
+        private SurfaceTrajectoryHandoff surfaceHandoff;
         private Vector3 swimStepOrigin, swimStepChord, swimStepAim, swimAim;
-        private float swimDrive, swimDrivePace, swimStepBL, swimStepRoomBL;
+        private float swimDrivePace, swimStepBL, swimStepRoomBL;
+        private float entryDip, entryDipRate, entryYaw, beforeDip, beforeDrive, beforeEntry;
         private float swimPaddle, swimError, pawLoad;
         private ForepawTurn swimStepSteering;
         private bool swimPointerValid, swimPaddling;
@@ -255,7 +266,8 @@ namespace OtterLocomotion
             if (body == null) return;
             SwimCurveActive = false;
             SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
-            swimDrive = swimPaddle = pawLoad = 0f;
+            surfaceHandoff = default;
+            swimPaddle = pawLoad = 0f;
             ball?.SetVisible(true);
             input.Reset();
             divePath.Reset();
@@ -356,6 +368,7 @@ namespace OtterLocomotion
             if (rider != null && rider.JumpActive)
             {
                 SwimCurveActive = false;
+                surfaceHandoff = default;
                 SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = SwimCurveBaseYawRate = 0f;
                 return;
             }
@@ -366,7 +379,7 @@ namespace OtterLocomotion
                 return;
             }
             SwimCurveActive = false;
-            swimDrive = 0f;
+            surfaceHandoff.Step(false, dt);
             float oldDip = SwimCurveDip;
             SwimCurveDip = Mathf.MoveTowards(oldDip, 0f, BodyLength * dt);
             SwimCurveDipRate = (SwimCurveDip - oldDip) / dt;
@@ -397,9 +410,13 @@ namespace OtterLocomotion
             float wantedPace = machine.SpeedBL * BodyLength;
             if (!SwimCurveActive || (body.position - swimStepOrigin).sqrMagnitude > 0.25f)
             {
-                Vector3 incoming = speed > 0.05f * length && Vector3.Dot(horizontal, facing) > 0f ? horizontal : facing;
+                Vector3 incoming = speed > 0.05f * length ? horizontal : facing;
+                entryDip = SwimCurveDip;
+                entryDipRate = SwimCurveDipRate;
+                entryYaw = body.angularVelocity.y;
+                surfaceHandoff.Begin(surfaceHandoff.Drive);
+                SurfaceEntryId++;
                 swimCurve.Seed(incoming, body.angularVelocity.y * length / Mathf.Max(speed, 0.2f * length), SwimCurveBankDeg);
-                swimDrive = 0f;
                 swimDrivePace = speed;
                 swimPaddling = false;
                 SwimCurveActive = true;
@@ -418,8 +435,10 @@ namespace OtterLocomotion
 
             // One reversible handoff for the pace, chord, drag and web impulse. Prone
             // still redirects only the travel earned by the feet; Dolphin carries its own pace.
-            swimDrive = Mathf.MoveTowards(swimDrive, dolphin ? 1f : 0f, dt / 0.32f);
-            float drive = SurfaceDolphinDrive;
+            beforeDrive = surfaceHandoff.Drive;
+            beforeEntry = surfaceHandoff.Entry;
+            surfaceHandoff.Step(dolphin, dt);
+            float drive = surfaceHandoff.Drive;
             swimDrivePace = drive > 0f ? Mathf.MoveTowards(swimDrivePace, wantedPace, 2f * BodyLength * dt) : speed;
             float swimPace = Mathf.Lerp(speed, swimDrivePace, drive);
             swimStepOrigin = body.position;
@@ -446,15 +465,20 @@ namespace OtterLocomotion
                 swimStepChord = Mathf.Lerp(distance, chord, drive)
                     * Flat(swimCurve.Step(swimStepAim, swimStepBL, swimStepRoomBL, swimStepSteering)).normalized;
             }
-            float oldDip = SwimCurveDip;
-            SwimCurveDip = swimCurve.OffsetBL.y * length;
-            SwimCurveDipRate = (SwimCurveDip - oldDip) / dt;
+            beforeDip = SwimCurveDip;
+            SwimCurveDip = swimCurve.OffsetBL.y * length
+                + SurfaceTrajectoryHandoff.Carry(entryDip, entryDipRate, surfaceHandoff.EntryProgress);
+            SwimCurveDipRate = (SwimCurveDip - beforeDip) / dt;
             SwimCurveBankDeg = swimCurve.BankDeg;
             SwimCurveBaseYawRate = swimCurve.CurvatureBL * swimPace / length * Mathf.Rad2Deg;
             Vector3 w = body.angularVelocity;
             const float maxCorrection = 720f;
-            w.y = swimStepChord.sqrMagnitude > 1e-12f
+            float yaw = swimStepChord.sqrMagnitude > 1e-12f
                 ? Mathf.Clamp(Vector3.SignedAngle(facing, swimStepChord, Vector3.up) / dt, -maxCorrection, maxCorrection) * Mathf.Deg2Rad : 0f;
+            // The roll may leave the root still facing away from its travel.
+            // Keep that incoming chord and start steering it immediately, but
+            // let the root catch up without spending the entire angle in one tick.
+            w.y = Mathf.Lerp(entryYaw, yaw, surfaceHandoff.Entry);
             // Rigidbody.velocity is for the centre of mass; the curve follows the rig root.
             Vector3 com = body.worldCenterOfMass - body.position;
             Vector3 orbit = Quaternion.AngleAxis(w.y * dt * Mathf.Rad2Deg, Vector3.up) * com - com;

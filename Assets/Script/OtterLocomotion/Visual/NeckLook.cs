@@ -170,7 +170,7 @@ namespace OtterLocomotion
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
             bool ribbon = SampleRibbonNeck(dt);
-            ribbonPose = Mathf.MoveTowards(ribbonPose, ribbon ? 1f : 0f, 8f * dt);
+            ribbonPose = Mathf.MoveTowards(ribbonPose, ribbon ? track.SurfaceNeckWeight : 0f, 8f * dt);
             Vector3 heading = controls != null ? controls.Gears.Heading : transform.forward;
             LookPoint = neck + heading * reach;
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);

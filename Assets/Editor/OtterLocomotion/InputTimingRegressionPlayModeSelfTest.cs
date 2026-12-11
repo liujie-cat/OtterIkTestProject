@@ -80,22 +80,32 @@ namespace OtterLocomotion.EditorTools
         static TailRudder swimTail;
         static int pushSamples, recoverySamples;
         static float pushFace, recoveryFace, pushWidth, recoveryWidth, kickBendLow, kickBendHigh, tailLiftLow, tailLiftHigh;
+        static readonly int[] squareSamples = new int[2], powerCoreSamples = new int[2];
+        static readonly int[,] powerAngleSamples = new int[2, 4];
+        static readonly float[,] powerAngles = new float[2, 4];
         static float leftTwist, rightTwist, maxTailOverlap;
-        static bool SurfaceStroke => mode == 20;
+        static float kickStartAt, kickStartCycle, cruiseKickHz, maxKickWavePhaseError, maxKickBobError;
+        static bool SurfaceStroke => mode == 20 || UnevenSurfaceStroke;
+        static bool UnevenSurfaceStroke => mode == 21;
         static readonly System.Reflection.MethodInfo surfaceHip = typeof(PathRider).GetMethod("TrySurfaceHipFrame", HiddenInstance),
             webNormal = typeof(LimbStrokeAnimator).GetMethod("WebNormal", HiddenInstance),
             surfaceAngles = typeof(PathRider).GetMethod("SurfaceStrokeAngles", HiddenInstance),
+            proneBob = typeof(PathRider).GetMethod("ProneBob", HiddenInstance),
             tailStroke = typeof(PathRider).GetMethod("TailStrokeDelta", HiddenInstance);
+        static readonly System.Reflection.FieldInfo kickWavePhase = typeof(PathRider).GetField("strokePhase", HiddenInstance);
         static bool SurfaceSteering => mode == 15;
         static bool CruiseReversal => mode == 16 || mode == 17;
-        static bool ShapeTransition => mode == 18;
+        static bool ShapeTransition => mode == 18 || InterruptedSurface;
+        static bool InterruptedSurface => mode == 24;
         static bool TurningFlip => mode == 19;
+        static bool ProneEntryTurn => mode == 22;
+        static bool ForeRest => mode == 23;
         static bool CruiseFlip => mode == 5 || mode == 6 || TurningFlip;
         static Transform[] transitionBones;
         static Quaternion[] transitionPoses, transitionSteps;
-        static readonly float[] transitionPeak = new float[3];
+        static float[] transitionPeak;
         static bool transitionSampled, transitionHasStep, transitionWasManeuvering;
-        static float transitionBank, transitionEndedAt, flipExitPeak;
+        static float transitionBank, transitionEndedAt, flipExitPeak, proneReturnPeak;
         static float dolphinSeenAt, lastPaceAt, lastPaceBL, peakPaceTick, minShiftPace;
         static int dolphinShifts, proneShifts;
         static Gait lastSurfaceGait;
@@ -104,6 +114,18 @@ namespace OtterLocomotion.EditorTools
         static readonly System.Reflection.MethodInfo projectRibbonPointer = typeof(OtterCamera).GetMethod("TryRibbonPointer",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         static int flipExits;
+        static int lastHandoffPhase;
+        static float handoffVerticalStep, handoffRelativeStep, previousVerticalPace;
+        static float handoffPastAt, handoffPastDrift;
+        static Vector3 handoffPastPoint;
+        static Quaternion previousChestHip;
+        static float surfaceEntryAt, entryTurnBank, entryTurnError, restWristBend, restWristSide, restElbowSide, restWristDrop;
+        static float sprintTuckDrift, restTuckShift, restAsymmetry, restWristTwist;
+        static int foreRestSamples, sprintRestSamples;
+        static Vector3 restSideLocal, restUpLocal;
+        static readonly Vector3[] proneWristLocal = new Vector3[2], sprintWristLocal = new Vector3[2];
+        static readonly Quaternion[] restWristBind = new Quaternion[2];
+        static AdvancedTwoBoneIK[] restArms;
         static bool UnevenRender => mode == 17;
         static Vector3 lastStationPoint;
         static float cruiseStartHeight, lastStation, cruiseCourseError, lastCruiseError, steadyNeckStep;
@@ -160,6 +182,13 @@ namespace OtterLocomotion.EditorTools
         public static void RunTurningFlip() => EnterPlay(19);
         [MenuItem("Tools/Otter Locomotion/Self-Test Surface Kick and Spine Wave")]
         public static void RunSurfaceStroke() => EnterPlay(20);
+        public static void RunSurfaceStrokeUnevenFrames() => EnterPlay(21);
+        [MenuItem("Tools/Otter Locomotion/Self-Test Immediate Prone Turn")]
+        public static void RunProneEntryTurn() => EnterPlay(22);
+        [MenuItem("Tools/Otter Locomotion/Self-Test Forepaw Tuck")]
+        public static void RunForeRest() => EnterPlay(23);
+        [MenuItem("Tools/Otter Locomotion/Self-Test Rapid Surface Handoffs")]
+        public static void RunInterruptedSurface() => EnterPlay(24);
 
         static void EnterPlay(int run)
         {
@@ -189,16 +218,34 @@ namespace OtterLocomotion.EditorTools
             chest = OtterRig.FindActiveBone(body.transform, OtterRig.Chest);
             spine = OtterRig.FindActiveBone(body.transform, OtterRig.Hip);
             tail = OtterRig.TailBones(body.transform).Last();
-            if (ShapeTransition || CruiseFlip)
+            if (ShapeTransition || CruiseFlip || ProneEntryTurn)
             {
-                transitionBones = new[] { chest, spine, OtterRig.FindActiveBone(body.transform, OtterRig.Head) };
+                var head = OtterRig.FindActiveBone(body.transform, OtterRig.Head);
+                transitionBones = InterruptedSurface ? new[] { chest, spine, head, tail } : new[] { chest, spine, head };
                 transitionPoses = new Quaternion[transitionBones.Length];
                 transitionSteps = new Quaternion[transitionBones.Length];
-                Array.Clear(transitionPeak, 0, transitionPeak.Length);
+                transitionPeak = new float[transitionBones.Length];
                 transitionSampled = transitionHasStep = transitionWasManeuvering = false;
-                transitionBank = flipExitPeak = 0f;
+                transitionBank = flipExitPeak = proneReturnPeak = 0f;
                 transitionEndedAt = float.NegativeInfinity;
                 flipExits = 0;
+            }
+            if (ProneEntryTurn)
+            {
+                surfaceEntryAt = -1f;
+                entryTurnBank = 0f;
+                entryTurnError = 180f;
+                turnAim = Vector3.zero;
+            }
+            if (ForeRest)
+            {
+                restArms = OtterRig.FindLimbChains(body.transform).Take(2).ToArray();
+                for (int i = 0; i < restArms.Length; i++) restWristBind[i] = restArms[i].end.bone.localRotation;
+                restSideLocal = chest.InverseTransformDirection(body.transform.right);
+                restUpLocal = chest.InverseTransformDirection(body.transform.up);
+                restWristBend = restWristTwist = sprintTuckDrift = restTuckShift = restAsymmetry = 0f;
+                restWristSide = restElbowSide = restWristDrop = float.PositiveInfinity;
+                foreRestSamples = sprintRestSamples = 0;
             }
             if (ShapeTransition)
             {
@@ -210,6 +257,11 @@ namespace OtterLocomotion.EditorTools
                 viewY = float.NaN;
                 validRibbonPointer = true;
                 water = UnityEngine.Object.FindFirstObjectByType<Water>();
+                lastHandoffPhase = -1;
+                handoffVerticalStep = handoffRelativeStep = 0f;
+                previousVerticalPace = float.NaN;
+                handoffPastAt = float.NaN;
+                handoffPastDrift = 0f;
             }
             if (Reversals || CruiseReversal) SetUpTurnBones();
             if (CheckPawSweeps || CruiseReversal) SetUpPawSweeps();
@@ -240,8 +292,14 @@ namespace OtterLocomotion.EditorTools
                 swimTail = body.GetComponent<TailRudder>();
                 pushSamples = recoverySamples = 0;
                 pushFace = recoveryFace = pushWidth = recoveryWidth = leftTwist = rightTwist = maxTailOverlap = 0f;
+                kickStartAt = float.NaN;
+                cruiseKickHz = maxKickWavePhaseError = maxKickBobError = 0f;
                 kickBendLow = tailLiftLow = float.PositiveInfinity;
                 kickBendHigh = tailLiftHigh = float.NegativeInfinity;
+                Array.Clear(squareSamples, 0, squareSamples.Length);
+                Array.Clear(powerCoreSamples, 0, powerCoreSamples.Length);
+                Array.Clear(powerAngleSamples, 0, powerAngleSamples.Length);
+                Array.Clear(powerAngles, 0, powerAngles.Length);
             }
             if (mode == 12)
             {
@@ -444,19 +502,116 @@ namespace OtterLocomotion.EditorTools
             sawActive |= rider.JumpActive;
             sawApex |= rider.JumpActive && rider.JumpApexVisited;
             bool timedOut = EditorApplication.timeSinceStartup >= deadline;
-            bool done = SurfaceStroke ? StepSurfaceStroke() : ShapeTransition ? StepShapeTransitions() : SurfaceSteering ? StepSurfaceSteering() : CruiseReversal ? StepCruiseReversals()
+            bool done = ProneEntryTurn ? StepProneEntryTurn() : ForeRest ? StepForeRest() : SurfaceStroke ? StepSurfaceStroke()
+                : ShapeTransition ? StepShapeTransitions() : SurfaceSteering ? StepSurfaceSteering() : CruiseReversal ? StepCruiseReversals()
                 : mode == 12 ? StepFloatBall() : CruiseFlip ? StepCruiseFlip() : mode >= 8 ? StepDolphinTurn()
                 : mode == 2 ? StepProne() : mode == 4 ? StepExpiredSeam() : StepJump(mode == 1);
             if (!done && !timedOut) return;
             Finish(!timedOut);
         }
 
+        static bool StepProneEntryTurn()
+        {
+            if (phase >= 5)
+            {
+                if (turnAim == Vector3.zero) turnAim = Quaternion.AngleAxis(125f, Vector3.up) * body.transform.forward;
+                PointAt(turnAim);
+            }
+            if (StepToCruise()) return false;
+            Time.captureDeltaTime = (Time.frameCount & 1) == 0 ? 1f / 90f : 1f / 45f;
+            float bank = Mathf.Abs(controls.DolphinBank);
+            if (surfaceEntryAt < 0f && bank > 0.05f)
+            {
+                surfaceEntryAt = Time.time;
+                Trace("surface bank took over");
+            }
+            if (surfaceEntryAt < 0f || Time.time - surfaceEntryAt < 0.38f) MeasureShapeTransition();
+            if (surfaceEntryAt < 0f)
+            {
+                // Keep the previous displayed pose so the first banked frame is
+                // measured, but do not grade rotations inside the roll itself.
+                Array.Clear(transitionPeak, 0, transitionPeak.Length);
+                return false;
+            }
+            entryTurnBank = Mathf.Max(entryTurnBank, bank);
+            entryTurnError = Vector3.Angle(turnAim, body.transform.forward);
+            return Time.time - surfaceEntryAt > 2.2f;
+        }
+
+        static bool StepForeRest()
+        {
+            if (StepToCruise()) return false;
+            PointAt(body.transform.forward, 0f);
+            if (phase == 7)
+            {
+                if (PostureSeam || Elapsed < 3.4f) return false;
+                ReadForeRest(false);
+                if (foreRestSamples >= 16) Next(true);
+                return false;
+            }
+            if (controls.Gears.Gait != Gait.Dolphin || Elapsed < 1.4f) return false;
+            ReadForeRest(true);
+            return sprintRestSamples >= 30;
+        }
+
+        static void ReadForeRest(bool sprint)
+        {
+            Vector3 left = Vector3.zero;
+            for (int i = 0; i < restArms.Length; i++)
+            {
+                var arm = restArms[i];
+                int side = OtterRig.Side((LimbId)i);
+                Vector3 wrist = chest.InverseTransformPoint(arm.end.bone.position);
+                Vector3 elbow = chest.InverseTransformPoint(arm.mid.bone.position);
+                Vector3 shoulder = chest.InverseTransformPoint(arm.root.bone.position);
+                Transform hand = arm.end.bone;
+                Vector3 fingers = hand.GetChild(0).position - hand.position;
+                Quaternion neutral = hand.parent.rotation * restWristBind[i];
+                Quaternion swing = Quaternion.FromToRotation(neutral * hand.InverseTransformDirection(fingers), fingers);
+                restWristTwist = Mathf.Max(restWristTwist, Quaternion.Angle(swing * neutral, hand.rotation));
+                restWristBend = Mathf.Max(restWristBend, Vector3.Angle(fingers, arm.end.bone.position - arm.mid.bone.position));
+                restWristDrop = Mathf.Min(restWristDrop, Vector3.Dot(shoulder - wrist, restUpLocal) / length);
+                restWristSide = Mathf.Min(restWristSide, side * Vector3.Dot(wrist, restSideLocal) / length);
+                restElbowSide = Mathf.Min(restElbowSide, side * Vector3.Dot(elbow - wrist, restSideLocal) / length);
+                if (i == 0) left = wrist;
+                else restAsymmetry = Mathf.Max(restAsymmetry, Vector3.Distance(Vector3.Reflect(left, restSideLocal), wrist) / length);
+                if (sprint)
+                {
+                    if (sprintRestSamples == 0) sprintWristLocal[i] = wrist;
+                    restTuckShift = Mathf.Max(restTuckShift, Vector3.Distance(proneWristLocal[i], wrist) / length);
+                    sprintTuckDrift = Mathf.Max(sprintTuckDrift, Vector3.Distance(sprintWristLocal[i], wrist) / length);
+                    if (sprintRestSamples == 0)
+                        Trace($"sprint {i}: shoulder {shoulder:F3}, elbow {elbow:F3}, wrist {wrist:F3}, fingers angle {restWristBend:F1}");
+                }
+                else if (foreRestSamples == 0)
+                {
+                    proneWristLocal[i] = wrist;
+                    Trace($"prone {i}: shoulder {shoulder:F3}, elbow {elbow:F3}, wrist {wrist:F3}, fingers angle {restWristBend:F1}");
+                }
+            }
+            if (sprint) sprintRestSamples++;
+            else foreRestSamples++;
+        }
+
         static bool StepShapeTransitions()
         {
             if (StepToCruise()) return false;
-            Time.captureDeltaTime = (Time.frameCount & 1) == 0 ? 1f / 90f : 1f / 45f;
-            int cycle = Mathf.Clamp((phase - 8) / 2, 0, 2);
-            PointAt(Quaternion.AngleAxis(phase == 7 ? 0f : cycle == 1 ? -68f : 68f, Vector3.up) * body.transform.forward);
+            Time.captureDeltaTime = (Time.frameCount & 1) == 0 ? 1f / 90f : 1f / (InterruptedSurface ? 32f : 45f);
+            if (InterruptedSurface)
+            {
+                if (lastHandoffPhase != phase)
+                {
+                    lastHandoffPhase = phase;
+                    turnAim = Quaternion.AngleAxis(phase == 7 ? 0f : (phase & 1) == 0 ? 158f : -145f, Vector3.up)
+                        * body.transform.forward;
+                }
+                PointAt(turnAim);
+            }
+            else
+            {
+                int cycle = Mathf.Clamp((phase - 8) / 2, 0, 2);
+                PointAt(Quaternion.AngleAxis(phase == 7 ? 0f : cycle == 1 ? -68f : 68f, Vector3.up) * body.transform.forward);
+            }
             Gait gait = controls.Gears.Gait;
             if (phase == 7 && Elapsed >= 1f && !PostureSeam && controls.Gears.Gait == Gait.ProneTogether)
                 Next(true);
@@ -468,7 +623,8 @@ namespace OtterLocomotion.EditorTools
                 {
                     if (gait != Gait.Dolphin) return false;
                     if (float.IsNaN(dolphinSeenAt)) dolphinSeenAt = Time.time;
-                    if (Time.time - dolphinSeenAt < 0.20f || Mathf.Abs(controls.DolphinBank) < 20f) return false;
+                    if (Time.time - dolphinSeenAt < (InterruptedSurface ? 0.08f : 0.20f)
+                        || !InterruptedSurface && Mathf.Abs(controls.DolphinBank) < 20f) return false;
                     dolphinSeenAt = float.NaN;
                     Next(false);
                 }
@@ -480,16 +636,39 @@ namespace OtterLocomotion.EditorTools
 
         static void MeasureSurfaceHandoffs(Gait gait)
         {
+            if (InterruptedSurface && !float.IsNaN(handoffPastAt))
+            {
+                float station = handoffPastAt - rider.Path.Travelled;
+                if (station > -rider.Path.PastLength)
+                    handoffPastDrift = Mathf.Max(handoffPastDrift,
+                        Vector3.Distance(handoffPastPoint, rider.Path.Sample(station).position) / length);
+            }
             if (gait != lastSurfaceGait)
             {
                 if (gait == Gait.Dolphin) dolphinShifts++;
                 if (gait == Gait.ProneTogether) proneShifts++;
                 lastSurfaceGait = gait;
+                if (InterruptedSurface)
+                {
+                    float behind = -0.30f * length;
+                    handoffPastAt = rider.Path.Travelled + behind;
+                    handoffPastPoint = rider.Path.Sample(behind).position;
+                }
             }
             if (lastPaceAt != Time.fixedTime)
             {
                 Vector3 v = body.GetPointVelocity(body.position);
                 float pace = new Vector2(v.x, v.z).magnitude / length;
+                if (InterruptedSurface && !float.IsNaN(previousVerticalPace))
+                {
+                    float step = Mathf.Abs(v.y / length - previousVerticalPace) * Time.fixedDeltaTime / (Time.fixedTime - lastPaceAt);
+                    if (step > handoffVerticalStep)
+                    {
+                        handoffVerticalStep = step;
+                        if (step > 0.25f) Trace($"vertical pace {previousVerticalPace:F2}->{v.y / length:F2} BL/s, step {step:F3}");
+                    }
+                }
+                previousVerticalPace = v.y / length;
                 if (!float.IsNaN(lastPaceAt))
                 {
                     float step = Mathf.Abs(pace - lastPaceBL) * Time.fixedDeltaTime / (Time.fixedTime - lastPaceAt);
@@ -503,6 +682,13 @@ namespace OtterLocomotion.EditorTools
                                 + $"hind push {webs.Push(LimbId.HL):F1}/{webs.Push(LimbId.HR):F1} N");
                         }
                     }
+                }
+                if (pace < minShiftPace && pace < 0.57f)
+                {
+                    var webs = body.GetComponent<WebThrust>();
+                    var beat = brain.Rhythm.limbs[(int)LimbId.HL];
+                    Trace($"pace trough {pace:F3} BL/s, hind {beat.phase:F2}/{beat.powerFraction:F2} at {beat.drive:F2}, "
+                        + $"web push {webs.Push(LimbId.HL):F2}/{webs.Push(LimbId.HR):F2} N");
                 }
                 minShiftPace = Mathf.Min(minShiftPace, pace);
                 lastPaceAt = Time.fixedTime;
@@ -532,6 +718,20 @@ namespace OtterLocomotion.EditorTools
         {
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
+            if (InterruptedSurface)
+            {
+                Quaternion chestHip = Quaternion.Inverse(chest.rotation) * spine.rotation;
+                if (transitionSampled)
+                {
+                    float step = Quaternion.Angle(previousChestHip, chestHip) * 0.02f / dt;
+                    if (step > handoffRelativeStep)
+                    {
+                        handoffRelativeStep = step;
+                        if (step > 10f) Trace($"chest/hip relative step {step:F2}°");
+                    }
+                }
+                previousChestHip = chestHip;
+            }
             if (transitionWasManeuvering && !rider.Maneuvering)
             {
                 transitionEndedAt = Time.time;
@@ -554,6 +754,14 @@ namespace OtterLocomotion.EditorTools
                         float impulse = Quaternion.Angle(normalized, transitionSteps[i]);
                         if (Time.time - transitionEndedAt < 0.22f)
                             flipExitPeak = Mathf.Max(flipExitPeak, impulse);
+                        // The chest can already be prone while the hips are still on
+                        // the flip. Include the later frame where the old seam clears.
+                        if (TurningFlip && phase == 10)
+                        {
+                            if (impulse > 8f && impulse > proneReturnPeak)
+                                Trace($"prone return {transitionBones[i].name} impulse {impulse:F2}°");
+                            proneReturnPeak = Mathf.Max(proneReturnPeak, impulse);
+                        }
                         if (impulse > transitionPeak[i])
                         {
                             transitionPeak[i] = impulse;
@@ -710,6 +918,7 @@ namespace OtterLocomotion.EditorTools
         static bool StepSurfaceStroke()
         {
             if (StepToCruise()) return false;
+            if (UnevenSurfaceStroke) Time.captureDeltaTime = (Time.frameCount & 1) == 0 ? 1f / 90f : 1f / 45f;
             float heading = phase == 8 ? -72f : phase == 9 ? 72f : 0f;
             PointAt(Quaternion.AngleAxis(heading, Vector3.up) * body.transform.forward);
             if (PostureSeam || controls.Gears.Gait != Gait.ProneTogether || Elapsed < 0.9f) return false;
@@ -718,6 +927,7 @@ namespace OtterLocomotion.EditorTools
             Vector3 forward = (Quaternion)hip[0] * Vector3.forward;
             if (phase == 7)
             {
+                MeasureCruiseBeat();
                 var tailAngles = (Vector2)tailStroke.Invoke(rider, new object[] { 0f, 0.29f * controls.RibbonLength });
                 kickBendLow = Mathf.Min(kickBendLow, tailAngles.x);
                 kickBendHigh = Mathf.Max(kickBendHigh, tailAngles.x);
@@ -730,13 +940,29 @@ namespace OtterLocomotion.EditorTools
                     float beat = Mathf.Repeat(st.phase + st.rate * (Time.time - Time.fixedTime), 1f);
                     float broadside = Mathf.Abs(Vector3.Dot(forward, ReadWebNormal(limb)));
                     float width = strokeAnimator.FlipperState(limb).z;
+                    float progress = beat / st.powerFraction;
+                    if (progress < 1f)
+                    {
+                        // Angle of the actual rig's web plane to the travelled tangent,
+                        // per foot and per quarter of the power stroke (90 = square).
+                        int side = limb == LimbId.HL ? 0 : 1;
+                        int quarter = Mathf.Min(3, (int)(4f * progress));
+                        float angle = Mathf.Asin(Mathf.Clamp01(broadside)) * Mathf.Rad2Deg;
+                        powerAngles[side, quarter] += angle;
+                        powerAngleSamples[side, quarter]++;
+                        if (progress >= 0.22f && progress <= 0.78f)
+                        {
+                            powerCoreSamples[side]++;
+                            if (angle >= 72f) squareSamples[side]++;
+                        }
+                    }
                     if (beat < 0.82f * st.powerFraction)
                     {
                         pushSamples++;
                         pushFace += broadside;
                         pushWidth += width;
                     }
-                    else if (beat > st.powerFraction + 0.18f && beat < 0.8f)
+                    else if (beat > st.powerFraction + 0.09f && beat < 0.8f)
                     {
                         recoverySamples++;
                         recoveryFace += broadside;
@@ -758,6 +984,31 @@ namespace OtterLocomotion.EditorTools
             }
             if (!float.IsNaN(swimTail.LegOverlap)) maxTailOverlap = Mathf.Max(maxTailOverlap, swimTail.LegOverlap);
             return false;
+        }
+
+        static void MeasureCruiseBeat()
+        {
+            var kick = brain.Rhythm.limbs[(int)LimbId.HL];
+            if (!kick.active || kick.parking) return;
+            float ahead = Time.time - Time.fixedTime;
+            float cycle = kick.strokes + kick.phase + kick.rate * ahead;
+            if (float.IsNaN(kickStartAt))
+            {
+                kickStartAt = Time.time;
+                kickStartCycle = cycle;
+            }
+            else if (Time.time > kickStartAt)
+                cruiseKickHz = (cycle - kickStartCycle) / (Time.time - kickStartAt);
+
+            // The torso bend is a travelling wave, but its source clock and the
+            // chest's small bob must keep the exact same beat as the feet.
+            float phase = kick.phase + kick.rate * ahead;
+            float wavePhase = (float)kickWavePhase.GetValue(rider);
+            maxKickWavePhaseError = Mathf.Max(maxKickWavePhaseError, Mathf.Abs(Mathf.DeltaAngle(360f * phase, 360f * wavePhase)) / 360f);
+            float bob = (float)proneBob.Invoke(rider, new object[] { ahead, 0f });
+            float bodyLength = Mathf.Max(0.1f, brain.Parameters.bodyLength);
+            float expected = rider.proneBobBL * bodyLength * Mathf.Clamp01(kick.drive) * Mathf.Sin(2f * Mathf.PI * phase);
+            maxKickBobError = Mathf.Max(maxKickBobError, Mathf.Abs(bob - expected) / bodyLength);
         }
 
         static Vector3 ReadWebNormal(LimbId limb) => (Vector3)webNormal.Invoke(strokeAnimator, new object[] { limb });
@@ -889,7 +1140,15 @@ namespace OtterLocomotion.EditorTools
             Vector3 velocity = Vector3.ProjectOnPlane(body.GetPointVelocity(body.position), Vector3.up);
             if (Elapsed > 0.15f)
             {
-                minTurnSpeedBL = Mathf.Min(minTurnSpeedBL, velocity.magnitude / length);
+                float pace = velocity.magnitude / length;
+                if (pace < minTurnSpeedBL && pace < 0.9f)
+                {
+                    var webs = body.GetComponent<WebThrust>();
+                    var hind = brain.Rhythm.limbs[(int)LimbId.HL];
+                    Trace($"turn pace {pace:F3} BL/s, hind {hind.phase:F2}/{hind.powerFraction:F2}, "
+                        + $"web {webs.Push(LimbId.HL):F2}/{webs.Push(LimbId.HR):F2} N, bank {controls.DolphinBank:F1}°");
+                }
+                minTurnSpeedBL = Mathf.Min(minTurnSpeedBL, pace);
                 cruiseCourseError = Mathf.Max(cruiseCourseError, Vector3.Angle(facing, velocity));
             }
             float bank = -Mathf.DeltaAngle(0f, swimPath.Present.roll);
@@ -1078,7 +1337,7 @@ namespace OtterLocomotion.EditorTools
                     return true;
                 case 6:
                     if (Elapsed >= controls.gestures.releaseTime + 0.03f)
-                        Next(!SurfaceStroke && !ShapeTransition && !CruiseFlip && !SurfaceSteering && !CruiseReversal && ((mode != 2 && mode < 5) || mode >= 8));
+                        Next(!ForeRest && !ProneEntryTurn && !SurfaceStroke && !ShapeTransition && !CruiseFlip && !SurfaceSteering && !CruiseReversal && ((mode != 2 && mode < 5) || mode >= 8));
                     return true;
                 default:
                     return false;
@@ -1150,6 +1409,9 @@ namespace OtterLocomotion.EditorTools
 
         static string BankList(float[] bank) => string.Join("/", bank.Select(v => $"{v:F1}°"));
 
+        static string PowerAngles(int side) => string.Join("/", Enumerable.Range(0, 4)
+            .Select(q => $"{powerAngles[side, q] / Mathf.Max(1, powerAngleSamples[side, q]):F1}°"));
+
         static void Finish(bool completed)
         {
             if (!completed && CruiseFlip && rider.Path != null)
@@ -1157,17 +1419,38 @@ namespace OtterLocomotion.EditorTools
             float positionLimit = 0.25f * length;
             bool pass;
             string detail;
-            if (SurfaceStroke)
+            if (ProneEntryTurn)
+            {
+                pass = completed && entryTurnBank > 8f && entryTurnError < 10f
+                    && transitionPeak[0] < 8f && transitionPeak[1] < 7f && transitionPeak[2] < 9f;
+                detail = $"entry={surfaceEntryAt:F3}s, bank={entryTurnBank:F1}°, aim error={entryTurnError:F1}°, pose impulses={BankList(transitionPeak)}";
+            }
+            else if (ForeRest)
+            {
+                pass = completed && foreRestSamples >= 16 && sprintRestSamples >= 30 && restWristBend < 35f && restWristTwist < 65f
+                    && restWristSide > 0.025f && restElbowSide > 0.015f && restWristDrop > 0.035f
+                    && sprintTuckDrift < 0.012f && restAsymmetry < 0.012f && restTuckShift < 0.02f;
+                detail = $"cruise/sprint samples={foreRestSamples}/{sprintRestSamples}, worst wrist bend/twist={restWristBend:F1}°/{restWristTwist:F1}°, "
+                    + $"wrist side/drop={restWristSide:F3}/{restWristDrop:F3} BL, elbow outside wrist={restElbowSide:F3} BL, "
+                    + $"asymmetry/tuck shift/sprint drift={restAsymmetry:F4}/{restTuckShift:F4}/{sprintTuckDrift:F4} BL";
+            }
+            else if (SurfaceStroke)
             {
                 float push = pushFace / Mathf.Max(1, pushSamples), recover = recoveryFace / Mathf.Max(1, recoverySamples);
                 float spread = pushWidth / Mathf.Max(1, pushSamples), fold = recoveryWidth / Mathf.Max(1, recoverySamples);
-                pass = completed && pushSamples >= 12 && recoverySamples >= 30 && push > 0.6f && recover < 0.4f
+                float leftSquare = squareSamples[0] / (float)Mathf.Max(1, powerCoreSamples[0]);
+                float rightSquare = squareSamples[1] / (float)Mathf.Max(1, powerCoreSamples[1]);
+                pass = completed && pushSamples >= 12 && recoverySamples >= 30 && recover < 0.26f
+                    && powerCoreSamples[0] >= 8 && powerCoreSamples[1] >= 8 && leftSquare >= 0.8f && rightSquare >= 0.8f
                     && spread > 1.1f && spread - fold > 0.22f && kickBendLow < -1.2f && kickBendHigh > 1.2f
                     && tailLiftHigh - tailLiftLow > 3f && leftTwist > 2f && rightTwist > 2f
+                    && cruiseKickHz >= 1.25f && cruiseKickHz <= 2.1f && maxKickWavePhaseError < 0.005f && maxKickBobError < 0.0001f
                     && maxTailOverlap < 0.008f && maxTailStep < positionLimit;
                 detail = $"samples push/recovery={pushSamples}/{recoverySamples}, broadside={push:F2}/{recover:F2}, width={spread:F2}/{fold:F2}, "
+                    + $"power angles left={PowerAngles(0)}, right={PowerAngles(1)}, square core left/right={leftSquare:P0}/{rightSquare:P0}, "
                     + $"tail wave={kickBendLow:F1}°..{kickBendHigh:F1}°, actual tail lift={tailLiftLow:F1}°..{tailLiftHigh:F1}°, "
-                    + $"left/right body twist={leftTwist:F1}°/{rightTwist:F1}°, tail overlap={maxTailOverlap:F4} m";
+                    + $"left/right body twist={leftTwist:F1}°/{rightTwist:F1}°, tail overlap={maxTailOverlap:F4} m, "
+                    + $"cruise kick={cruiseKickHz:F2} Hz, wave phase error={maxKickWavePhaseError:F4} cycles, bob error={maxKickBobError:F5} BL";
             }
             else if (ShapeTransition)
             {
@@ -1180,6 +1463,14 @@ namespace OtterLocomotion.EditorTools
                     + $"min pace={minShiftPace:F2} BL/s, peak pace step={peakPaceTick:F3} BL/s, "
                     + $"view anchor/height/angle drift={maxViewAnchorError:F5}/{maxViewHeightError:F5} m/{maxViewAngleError:F2}°, "
                     + $"pointer valid={validRibbonPointer}, error={maxPointerError:F5} m";
+                if (InterruptedSurface)
+                {
+                    // Same motion budget as the ordinary replay, plus vertical
+                    // impulse and a direct measure of rear twisting against the chest.
+                    pass &= transitionPeak[3] < 11f && handoffVerticalStep < 0.32f && handoffRelativeStep < 12f && handoffPastDrift < 0.001f;
+                    detail += $", vertical pace step={handoffVerticalStep:F3} BL/s, chest/hip relative step={handoffRelativeStep:F1}°, "
+                        + $"retained history drift={handoffPastDrift:F5} BL";
+                }
             }
             else if (SurfaceSteering)
             {
@@ -1271,10 +1562,12 @@ namespace OtterLocomotion.EditorTools
                     && controls.DivePath.Under == (mode == 6)
                     && shifts == 1 && postureChanges == 3 && maneuverStarts >= 2
                     && maxChestStep < positionLimit && maxSpineStep < positionLimit && maxTailStep < positionLimit
-                    && (mode == 6 || flipExits == 2 && flipExitPeak < 12f);
+                    && (mode == 6 || flipExits == 2 && flipExitPeak < 12f)
+                    && (!TurningFlip || proneReturnPeak < 14f);
                 detail = $"gear={controls.Gears.Gear}, under={controls.DivePath.Under}, shifts={shifts}, posture changes={postureChanges}, "
                     + $"maneuvers={maneuverStarts}, max chest/hip/tail step={maxChestStep:F4}/{maxSpineStep:F4}/{maxTailStep:F4} m"
-                    + $", pose impulses={BankList(transitionPeak)}; flip exits={flipExits}, exit impulse={flipExitPeak:F1}°";
+                    + $", pose impulses={BankList(transitionPeak)}; flip exits={flipExits}, exit impulse={flipExitPeak:F1}°"
+                    + (TurningFlip ? $", prone return impulse={proneReturnPeak:F1}°" : "");
             }
             else if (mode == 2)
             {
@@ -1320,7 +1613,9 @@ namespace OtterLocomotion.EditorTools
                 : mode == 4 ? "ExpiredDolphinSeamJump" : mode == 8 ? "DolphinCurveTurn" : mode == 9 ? "DolphinCurveTurnJump"
                 : mode == 10 ? "DolphinCurveTurnFromStop" : mode == 11 ? "DolphinDragReversals"
                 : mode == 12 ? "FloatBall" : mode == 13 ? "PawSweeps" : mode == 14 ? "PawSweepsWithBrace" : SurfaceSteering ? "SurfaceSteering"
-                : SurfaceStroke ? "SurfaceStroke" : ShapeTransition ? "ShapeTransitions" : TurningFlip ? "TurningFlip"
+                : ProneEntryTurn ? "ProneEntryTurn" : ForeRest ? "ForeRest"
+                : UnevenSurfaceStroke ? "SurfaceStrokeUnevenFrames" : SurfaceStroke ? "SurfaceStroke"
+                : InterruptedSurface ? "InterruptedSurface" : ShapeTransition ? "ShapeTransitions" : TurningFlip ? "TurningFlip"
                 : CruiseReversal ? (UnevenRender ? "CruiseUnevenFrames" : "CruiseReversals")
                 : sustainedSprint ? "SustainedSprintJump" : "LaterDolphinJump";
             string message = $"[{name}] {(pass ? "GREEN" : "RED")}: {detail}\nTRACE\n{string.Join("\n", trace)}";

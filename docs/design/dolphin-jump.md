@@ -34,26 +34,37 @@
   与海豚泳共用按距离推进的 Base + Coil：主线按实际刚体速度向前，超过 76° 的转向用同一条向侧下方的甩弧。
   曲线改变水平运动的方向，不强制速度；后蹼发力、阻力和接触仍生效。旧的水流铰链使用 `WebThrust.Surface Prone Push`
   （默认 `2.1`）放大正向推力；相位控制的脚蹼淡出这项倍率，并限制快速翻蹼造成的瞬时抓水量。
+  蹼面朝向决定受水的角度，但扫水速度主要取自脚踝的位移，避免收蹼旋转本身产生推力。
   接近巡航目标时逐渐减小单次蹬水可提供的冲量，让收腿时继续由水阻自然减速。
   头颈向前取路线标架，胸、腰、臀向后采样已走过的轨迹，不再用当前朝向旋转历史。`PathRider.Prone Draft BL`
   和 `Prone Bob BL` 默认 `0.055` 和 `0.009`：前者为胸口吃水，后者是随蹬腿的小幅起伏，不套用海豚波。
+  `Rhythm Settings > Surface Prone Kick Cadence` 默认 `0.75`。水面俯泳的蹬水与收蹼都放慢；胸口起伏、腰臀与尾部
+  的蹬水弯曲仍跟这一拍。设为 `1` 可恢复原节奏；海豚泳、仰泳和潜水踢的节奏不受影响。
   小弯外侧前爪提前轻展、导流，不增加转向助力。航向误差超过 40° 就向外侧前爪的节拍请求抓水，
   回落到 30° 开始收爪；转向增益仍等到该爪实际浸水并进入发力段才产生。
   `SpineKickWave.Surface Cruise Pulse` 默认 `0.55`，在切入曲线姿态时淡出旧踢水波；
   `LimbStrokeAnimator.Surface Cruise Kick Tilt` 默认 `24°`，`Surface Cruise Kick Opening` 默认 `12°`，
   让后蹼在臀部不再高翘时仍能先收腿、再扫向身后；蹬腿加速，收腿滑行。
-  蹬水时以臀部实际经过的路线为基准：蹼面在抓水前开始立起，脚踝外展、蹼趾张开，回收时折窄并顺流。
-  `Flipper Pose` 下的 `Surface Set / Spread / Open` 调节这三项，双骨 IK 和脚踝限位仍保留。
+  蹬水借鉴直立踩水的做法：以臀部实际经过的路线为基准，从每只脚的脚踝曲线取发力方向，蹼面提前立起并对准各自的扫掠。
+  `Flipper Pose > Surface Sweep Aim` 默认 `14°`，限制蹼面法线偏离路线的幅度，设为 `0°` 可恢复只认路线的旧版。
+  伸腿接近终点时折回，回收沿路线顺流。实际推力仍来自浸水的脚蹼，不把期望方向换成附加力。
+  `Flipper Pose` 下的 `Surface Set / Spread / Open` 分别控制立蹼、趾蹼张开和脚踝外展，双骨 IK 和脚踝限位仍保留。
   `PathRider.Surface Kick Bend` 在俯泳蹬水时叠加由腰臀传向尾尖的简谐弯曲；`Surface Turn Twist` 叠加少量
   随侧倾和前爪抓水变化的扭转。两者只调整关节姿态，不改写路线历史，也不叠加到海豚跳或 F 翻身上。
-  `Self-Test Surface Kick and Spine Wave` 检查双脚的蹼面角度、开合、尾部接续和左右转弯。
+  `Self-Test Surface Kick and Spine Wave` 逐侧、分四段检查蹼面实际角度，不让瞬时立蹼掩盖发力中段角度不足，
+  并验证回收开合、尾部接续和左右转弯；`RunSurfaceStrokeUnevenFrames` 用 90/45 FPS 交替重放。
   用 `Tools > Otter Locomotion > Self-Test Surface Cruise and Fin Steering` 复测直游速度、俯仰、小弯导流和急弯划水。
   `Self-Test Surface Cruise Curve Reversals` 检查两次接近掉头的反向拖拽、缩放、外爪抓水时机、头颈摆动和已走轨迹；
   `RunCruiseUnevenFrames` 用 90/45 FPS 交替重放同一输入。
-- **水面形态交接**：俯泳与海豚泳保留同一条水平路线和行进相位。速度控制、水阻、蹼推力和后肢节奏用同一个
-  可反向的交接权重，保留俯泳的蹬腿加速与收腿滑行；浮沉与头部预览仍在小幅蹬水与海豚波之间渐变。
-  `Self-Test Swim Shape Transitions` 在 90/45 FPS 下反复三次加减速，检查速度步长和胸、髋、头的姿态。
-  水面 F 翻身的 Coil 结束后，胸口沿回平弧完成俯仰再交还巡航。
+- **水面形态交接**：俯泳与海豚泳共用路线、行进相位和固定步进的混合权重。加速和减速可以反打，不重置
+  混合速度、Coil 或已走过的路线。浮沉用同一个胸口高度目标；限制的是保持力，不截断刚体速度或碰撞冲量。
+  蹼产生的顺线和垂直冲量按物理步释放，避免渲染帧不均时集中到账；缎带记录胸口实际经过的高度。
+  水面 F 翻回俯身时，巡航从实测航向和已有升沉开始接管，鼠标不等待髋部离开旧路线。新轨迹逐段接管侧倾，
+  胸、腰和髋按各自所在位置切换，不在同一帧清掉旧翻身的姿态。翻身起点也继承原有的路径权重，
+  避免臀部稍后经过该段时突然从跟线姿态退回默认姿态。
+  `Self-Test Swim Shape Transitions` 测普通换档；`RunInterruptedSurface` 用 90/32 FPS、连续反打及三个加减速周期检查
+  速度和姿态尖峰，并验证已走过的路段不漂移。`RunTurningFlip` 检查仰转俯及后半身离开旧轨迹的阶段。
+  `Self-Test Immediate Prone Turn` 重放进入俯泳时立刻转向。
 - **镜头与鼠标**：`OtterDemo` 使用参考页的固定正交斜俯视，跟随水平方向、不随海獭升沉或掉头。鼠标仅显示小圆，
   用固定水面标架投影方向；左键可选中，持球时仍为投掷。调试可在 `ControlsOverlay` 启用 `Debug World Guide`。
 - **四肢辅线**：继续使用双骨 IK、肘膝引导点和掌面羽化。俯泳的脚蹼朝向融合水流反馈与发力相位。前腕从肩部扫掠，后踝从
@@ -62,6 +73,10 @@
   减滑量受手臂可达距离约束，不钉住爪，不另加刚体力。`LimbStrokeAnimator` 的 `Hind Path Follow`（默认 `0.65`）
   和 `Fore Water Grip`（默认 `0.65`）可各自设为 0 做对照。`Inside Brace Strength` 默认 0；调到 `0.65`
   可试急转时内爪短暂撑水，只在外爪准备发力时展开，不另加转向增益。跃水/翻身不启用这套转向辅助，持球优先覆盖前爪。
+- **俯泳与冲刺的前爪休息姿态**：两腕使用同一对胸骨局部位置，左右分开并藏在胸廓下方；
+  肘的引导点朝肋侧，掌指延续前臂方向，不强行折到仰泳的贴胸角度。导流、划水和持球仍接管前爪。
+  `LimbStrokeAnimator > Chest Rest` 下 `Prone Apart` 调左右间距、`Prone Back` 调前后位置，下次进入 Play 时根据模型重新测量。
+  `Self-Test Forepaw Tuck` 检查腕位对称、肘的位置和冲刺时胸骨局部的漂移。
 - **观察四肢**：Play Mode 中在 `LimbStrokeAnimator` 勾选 `Draw Solved Paw Paths` 并打开 Scene 的 `Gizmos`。
   青、绿、黄、橙分别是左前、右前、左后、右后的实际 IK 端点世界轨迹；水中发力的部分更亮。可关闭 `Draw Gizmos`
   隐藏旧的局部扫掠预览，单看实际轨迹。

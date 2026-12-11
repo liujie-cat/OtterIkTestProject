@@ -23,8 +23,10 @@ namespace OtterLocomotion.EditorTools
         static float leftWaterAt, reachedApexAt, enteredWaterAt;
         static int requests, lastFrame;
         static float[] previousY;
+        static float previousPoseTime;
         static readonly List<DolphinJumpStage> stages = new List<DolphinJumpStage>();
         static readonly int[] entry = new int[4];
+        static readonly float[] entryAt = new float[4];
         static double deadline;
         static bool started, completed, descending;
         static BoxCollider obstruction;
@@ -183,6 +185,7 @@ namespace OtterLocomotion.EditorTools
             obstruction = null;
             stages.Clear();
             Array.Clear(entry, 0, entry.Length);
+            Array.Clear(entryAt, 0, entryAt.Length);
             body = OtterTestSceneSetup.FindBody();
             // A producer that has never run Start must also be ready at the handoff, not
             // await the next render to find and snap to its standalone starting draft.
@@ -238,9 +241,9 @@ namespace OtterLocomotion.EditorTools
             if (Time.frameCount == lastFrame && !playback.Finished && EditorApplication.timeSinceStartup < deadline) return;
             lastFrame = Time.frameCount;
             var ys = anchors.Select(a => a.position.y).ToArray();
+            float poseTime = Time.time;
             Vector3 chestAt = body.position + (anchors[1].position - body.transform.position);
             float chest = chestAt.y;
-            ys[1] = chest;
             if (rider.JumpActive)
             {
                 DolphinJumpStage stage = rider.JumpStage.Value;
@@ -292,10 +295,16 @@ namespace OtterLocomotion.EditorTools
                 if (stage == DolphinJumpStage.Reentry && float.IsNaN(enteredWaterAt)) enteredWaterAt = Time.fixedTime;
                 highest = Mathf.Max(highest, chest);
                 // A shortened contact route can enter safely without ever visiting its original apex.
+                // Use one rendered pose clock for all four anchors, including
+                // crossings that happen within the same sample interval.
                 descending |= rider.JumpApexVisited || (testContact && stage >= DolphinJumpStage.Airborne);
                 if (descending && previousY != null)
                     for (int i = 0; i < ys.Length; i++)
-                        if (entry[i] == 0 && previousY[i] > surface && ys[i] <= surface) entry[i] = lastFrame;
+                        if (entry[i] == 0 && previousY[i] > surface && ys[i] <= surface)
+                        {
+                            entry[i] = lastFrame;
+                            entryAt[i] = Mathf.Lerp(previousPoseTime, poseTime, Mathf.InverseLerp(previousY[i], ys[i], surface));
+                        }
                 if (testReversals)
                 {
                     var planner = Planner();
@@ -386,12 +395,13 @@ namespace OtterLocomotion.EditorTools
             priorTargetHeight = rider.Height(chestAt);
             lastFixedTime = Time.fixedTime;
             previousY = ys;
+            previousPoseTime = poseTime;
             if (!playback.Finished && EditorApplication.timeSinceStartup < deadline) return;
 
             bool strictOrder = stages.SequenceEqual(new[] { DolphinJumpStage.Launch, DolphinJumpStage.Airborne,
                 DolphinJumpStage.Reentry, DolphinJumpStage.Recovery });
-            bool headFirst = entry[0] > 0 && entry[0] < entry[1];
-            bool bodyOrder = headFirst && entry[1] < entry[2] && entry[2] <= entry[3];
+            bool headFirst = entry[0] > 0 && entry[1] > 0 && entryAt[0] < entryAt[1];
+            bool bodyOrder = headFirst && entry[2] > 0 && entry[3] > 0 && entryAt[1] < entryAt[2] && entryAt[2] <= entryAt[3];
             bool heldContactProgress = telemetry != null && telemetry.JumpContactHeldRoute;
             bool route = testContact ? observedContact && rejoined && headFirst && heldContactProgress
                 : bodyOrder && Mathf.Abs(highest - apex) <= 0.001f;
@@ -430,6 +440,7 @@ namespace OtterLocomotion.EditorTools
             string message = $"[DolphinJumpPlayModeSelfTest] {(pass ? "GREEN" : "RED")}: {requests} Jump, "
                 + $"{string.Join(" -> ", stages)}, finished={completed}, launch/apex measured/expected "
                 + $"{startY:F4}/{highest:F4}/{apex:F4} m, wet frame head/chest/hips/tail {string.Join("/", entry)}"
+                + (headFirst ? $" (head leads by {(entryAt[1] - entryAt[0]) * 1000f:F1} ms)" : "")
                 + $", airtime={airtime:F3} s (up/down {reachedApexAt - leftWaterAt:F3}/{enteredWaterAt - reachedApexAt:F3} s)"
                 + (testAirtime ? $", physical airtime={actualAirtime:F3} s, launch/wet peak/first dry/dry peak "
                     + $"{launchSpeed:F3}/{wetSpeed:F3}/{firstDrySpeed:F3}/{peakDrySpeed:F3} m/s" : "")

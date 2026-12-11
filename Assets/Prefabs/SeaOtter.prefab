@@ -393,6 +393,7 @@ MonoBehaviour:
       coupling: 3
     kickStrideBL: 0.6
     kickPushTime: 0.065
+    surfaceProneKickCadence: 0.75
     dolphin:
       minHz: 0.4
       maxHz: 1.6
@@ -554,6 +555,9 @@ MonoBehaviour:
     reach: 0.9
     lift: 0.012
     inward: 25
+    proneTuck: 1
+    proneApart: 0.43
+    proneBack: 0.27
   foreFollow:
     enabled: 1
     lagTime: 0.08

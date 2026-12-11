@@ -20,6 +20,52 @@ namespace OtterLocomotion
         public float BankLimit => 35f + 15f * load - 7f * assist;
     }
 
+    // The surface route is shared by both gaits. Retarget its drive without
+    // restarting the route or its blend velocity, even on a rapid reversal.
+    internal struct SurfaceTrajectoryHandoff
+    {
+        private const float EntryTime = 0.24f;
+        private const float Response = 19f;
+        private float age, drive, rate;
+        internal float Drive => drive;
+        internal float Rate => rate;
+        internal float EntryProgress => Mathf.Clamp01(age / EntryTime);
+        internal float Entry => Blend(EntryProgress);
+
+        internal void Begin(float incomingDrive)
+        {
+            this = default;
+            drive = Mathf.Clamp01(incomingDrive);
+        }
+
+        internal void Step(bool dolphin, float dt)
+        {
+            age = Mathf.Min(EntryTime, age + dt);
+            float target = dolphin ? 1f : 0f;
+            float error = drive - target, slope = rate + Response * error;
+            float decay = Mathf.Exp(-Response * dt);
+            drive = Mathf.Clamp01(target + (error + slope * dt) * decay);
+            rate = (rate - Response * slope * dt) * decay;
+            if (Mathf.Abs(drive - target) < 1e-4f && Mathf.Abs(rate) < 0.002f)
+            {
+                drive = target;
+                rate = 0f;
+            }
+        }
+
+        private static float Blend(float u) => u * u * u * (10f + u * (-15f + 6f * u));
+
+        // Reconcile an inherited offset and slope; both are zero at the end.
+        internal static float Carry(float value, float rate, float u)
+        {
+            float left = 1f - u;
+            return left * left * (value * (1f + 2f * u) + rate * EntryTime * u);
+        }
+
+        internal static float CarryRate(float value, float rate, float u)
+            => (1f - u) * ((1f - 3f * u) * rate - 6f * u * value / EntryTime);
+    }
+
     /// <summary>Otter.html's distance-driven Base + Coil, without its depth guide or cruise bob.
     /// Distance and offsets are in body lengths; yaw and curvature use Unity's right-positive axes.</summary>
     public struct DolphinSwimCurve
