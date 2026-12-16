@@ -132,6 +132,7 @@ namespace OtterLocomotion.EditorTools
         static Quaternion previousChestHip;
         static float surfaceEntryAt, entryTurnBank, entryTurnError, restWristBend, restWristSide, restElbowSide, restWristDrop;
         static float sprintTuckDrift, restTuckShift, restAsymmetry, restWristTwist;
+        static float fingerAft, earlyTuck, sprintAft;
         static int foreRestSamples, sprintRestSamples;
         static Vector3 restSideLocal, restUpLocal;
         static readonly Vector3[] proneWristLocal = new Vector3[2], sprintWristLocal = new Vector3[2];
@@ -268,6 +269,9 @@ namespace OtterLocomotion.EditorTools
             }
             if (ForeRest)
             {
+                strokeAnimator = body.GetComponent<LimbStrokeAnimator>();
+                fingerAft = sprintAft = float.PositiveInfinity;
+                earlyTuck = 0f;
                 restArms = OtterRig.FindLimbChains(body.transform).Take(2).ToArray();
                 for (int i = 0; i < restArms.Length; i++) restWristBind[i] = restArms[i].end.bone.localRotation;
                 restSideLocal = chest.InverseTransformDirection(body.transform.right);
@@ -574,10 +578,18 @@ namespace OtterLocomotion.EditorTools
                 if (foreRestSamples >= 16) Next(true);
                 return false;
             }
+            // Read the solved wrists in chest space during the live handoff.
+            // The old pose stayed fixed while the drive and hind kick ramped up.
+            if (strokeAnimator.Fluke > 0f && strokeAnimator.Fluke <= .65f)
+                earlyTuck = Mathf.Max(earlyTuck, Mathf.Min(WristAft(0), WristAft(1)));
             if (controls.Gears.Gait != Gait.Dolphin || Elapsed < 1.4f) return false;
             ReadForeRest(true);
             return sprintRestSamples >= 30;
         }
+
+        static float WristAft(int i) => Vector3.Dot(
+            chest.InverseTransformPoint(restArms[i].end.bone.position) - proneWristLocal[i],
+            Vector3.Cross(restUpLocal, restSideLocal)) / length;
 
         static void ReadForeRest(bool sprint)
         {
@@ -593,6 +605,8 @@ namespace OtterLocomotion.EditorTools
                 Vector3 fingers = hand.GetChild(0).position - hand.position;
                 Quaternion neutral = hand.parent.rotation * restWristBind[i];
                 Quaternion swing = Quaternion.FromToRotation(neutral * hand.InverseTransformDirection(fingers), fingers);
+                fingerAft = Mathf.Min(fingerAft, Vector3.Dot(chest.InverseTransformDirection(fingers.normalized),
+                    Vector3.Cross(restUpLocal, restSideLocal)));
                 restWristTwist = Mathf.Max(restWristTwist, Quaternion.Angle(swing * neutral, hand.rotation));
                 restWristBend = Mathf.Max(restWristBend, Vector3.Angle(fingers, arm.end.bone.position - arm.mid.bone.position));
                 restWristDrop = Mathf.Min(restWristDrop, Vector3.Dot(shoulder - wrist, restUpLocal) / length);
@@ -602,6 +616,7 @@ namespace OtterLocomotion.EditorTools
                 else restAsymmetry = Mathf.Max(restAsymmetry, Vector3.Distance(Vector3.Reflect(left, restSideLocal), wrist) / length);
                 if (sprint)
                 {
+                    sprintAft = Mathf.Min(sprintAft, WristAft(i));
                     if (sprintRestSamples == 0) sprintWristLocal[i] = wrist;
                     restTuckShift = Mathf.Max(restTuckShift, Vector3.Distance(proneWristLocal[i], wrist) / length);
                     sprintTuckDrift = Mathf.Max(sprintTuckDrift, Vector3.Distance(sprintWristLocal[i], wrist) / length);
@@ -1554,9 +1569,11 @@ namespace OtterLocomotion.EditorTools
             {
                 pass = completed && foreRestSamples >= 16 && sprintRestSamples >= 30 && restWristBend < 35f && restWristTwist < 65f
                     && restWristSide > 0.025f && restElbowSide > 0.015f && restWristDrop > 0.035f
+                    && fingerAft > .55f && sprintAft > .006f && earlyTuck > .004f
                     && sprintTuckDrift < 0.012f && restAsymmetry < 0.012f && restTuckShift < 0.02f;
                 detail = $"cruise/sprint samples={foreRestSamples}/{sprintRestSamples}, worst wrist bend/twist={restWristBend:F1}°/{restWristTwist:F1}°, "
                     + $"wrist side/drop={restWristSide:F3}/{restWristDrop:F3} BL, elbow outside wrist={restElbowSide:F3} BL, "
+                    + $"min aft finger dot={fingerAft:F2}, early/sprint wrist travel={earlyTuck:F4}/{sprintAft:F4} BL, "
                     + $"asymmetry/tuck shift/sprint drift={restAsymmetry:F4}/{restTuckShift:F4}/{sprintTuckDrift:F4} BL";
             }
             else if (SurfaceStroke)

@@ -460,17 +460,17 @@ MonoBehaviour:
   surfaceCruiseKickOpening: 12
   underwaterTilt: 30
   backKick:
-    tuckedReach: 0.35
-    tuckedAngle: -120
-    stretchedReach: 0.92
-    stretchedAngle: -25
-    tuckedOut: 0.3
-    stretchedOut: 0.35
-    pushBow: 0.05
-    drawFold: 0.35
-    kneeForward: 1
-    kneeBelly: 0.6
-    kneeOut: 0.2
+    tuckedReach: 0.6
+    tuckedAngle: 57
+    stretchedReach: 0.9
+    stretchedAngle: -9
+    tuckedOut: 0.43
+    stretchedOut: 0.495
+    pushBow: 0.055
+    drawFold: 0.17
+    kneeForward: 0.44
+    kneeBelly: 0.82
+    kneeOut: 0.1
     lightAmplitude: 1
     turnover: 0.5
     midlineReach: 0.6
@@ -553,13 +553,14 @@ MonoBehaviour:
   chestRest:
     enabled: 1
     sprintTuck: 1
-    apart: 0.4
+    apart: 0.65
     reach: 0.9
-    lift: 0.012
-    inward: 25
+    lift: 0.02
+    inward: 35
     proneTuck: 1
-    proneApart: 0.43
-    proneBack: 0.27
+    proneApart: 0.5
+    proneBack: 0.85
+    proneDrop: 0.49
   foreFollow:
     enabled: 1
     lagTime: 0.08
@@ -728,7 +729,7 @@ MonoBehaviour:
   animator: {fileID: 1693708013196542713}
   waterPush: 600
   slicePush: 800
-  areaScale: 1.75
+  areaScale: 1.12
   surfacePronePush: 2.1
   maxWebSpeed: 4
   sweptByTurn: 0
@@ -887,7 +888,7 @@ MonoBehaviour:
   maxUp: 35
   maxDown: 35
   surfaceGlance: 23
-  bellyCurl: 125
+  bellyCurl: 100
   glance: 0.35
   track: {fileID: 228881561339161709}
   rideHeight: 0.02

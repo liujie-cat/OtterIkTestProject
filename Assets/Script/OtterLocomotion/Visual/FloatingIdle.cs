@@ -98,6 +98,7 @@ namespace OtterLocomotion
             return Mathf.Sin(angle) + 0.15f * Mathf.Sin(2f * angle - 0.6f);
         }
 
+        internal float PawBreath => Breath(.38f);
         internal float HeadBreath => PoseWeight * 1.7f * Breath(0.22f);
 
         private void UpdateNotice(float dt)
