@@ -1,6 +1,10 @@
 Shader "Otter/Study/Paper Tufts"
 {
-    Properties { _Flow("Pressure and loft",Vector)=(0.05,0.05,0.05,1) }
+    Properties
+    {
+        _Flow("Pressure and loft",Vector)=(0.05,0.05,0.05,1)
+        [HideInInspector] _Tufts("Card visibility",Float)=1
+    }
     SubShader
     {
         Tags {"RenderPipeline"="UniversalPipeline" "RenderType"="TransparentCutout" "Queue"="AlphaTest"}
@@ -9,6 +13,7 @@ Shader "Otter/Study/Paper Tufts"
             Tags {"LightMode"="UniversalForwardOnly"}
             Cull Off
             ZWrite On
+            Blend SrcAlpha OneMinusSrcAlpha
             HLSLPROGRAM
             #pragma target 3.0
             #pragma vertex vert
@@ -19,26 +24,29 @@ Shader "Otter/Study/Paper Tufts"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Flow;
+                float _Tufts;
             CBUFFER_END
-            struct Card { float4 vertex:POSITION; float3 n:NORMAL; float2 uv:TEXCOORD0; };
+            struct Card { float4 vertex:POSITION; float3 n:NORMAL; float2 uv:TEXCOORD0; float2 region:TEXCOORD1; float2 tuft:TEXCOORD2; };
             struct Interpolants {
                 float4 pos:SV_POSITION;
                 float3 uv:TEXCOORD0;
                 float3 n:TEXCOORD1;
                 float4 shadow:TEXCOORD2;
                 float3 world:TEXCOORD3;
+                float3 cardData:TEXCOORD4;
             };
             Interpolants vert(Card a)
             {
                 Interpolants o;
                 float loft=saturate(.65+.35*_Flow.w);
-                float press=saturate(_Flow.x);
-                // A dry card only clears the cheek at its tips. Tuck them toward
-                // the skin under pressure, keeping the attached edge stationary.
+                float at=saturate((a.region.x-.09)*1.28);
+                float press=saturate(dot(_Flow.xyz,float3((1-at)*(1-at),2*at*(1-at),at*at)));
+                // Keep the root buried and flatten the free end in moving water.
                 float settle=1-loft*(1-press);
+                o.cardData=float3(a.region.y,a.tuft.x,press);
                 VertexPositionInputs vp=GetVertexPositionInputs(a.vertex.xyz);
                 o.n=TransformObjectToWorldNormal(a.n);
-                vp.positionWS-=o.n*(.009*settle*a.uv.x*a.uv.x);
+                vp.positionWS-=o.n*(.83*a.tuft.y*settle*a.uv.x*a.uv.x);
                 vp.positionCS=TransformWorldToHClip(vp.positionWS);
                 o.pos=vp.positionCS;
                 o.shadow=GetShadowCoord(vp);
@@ -54,10 +62,15 @@ Shader "Otter/Study/Paper Tufts"
             half4 frag(Interpolants i):SV_Target
             {
                 float u=i.uv.x,v=i.uv.y;
-                // Three overlapping paper points cut out of one quad. No
-                // per-strand noise or alpha texture. Narrow the tips in flow.
-                float edge=max(tip(v,.26,.795,.275),max(tip(v,.53,.958,.275),tip(v,.78,.836,.25)));
-                clip(edge-u-.12*_Flow.x);
+                float shade=i.cardData.x, phase=i.cardData.y, press=i.cardData.z;
+                v+=.062*(phase-.5)+.05*(1-u)*u;
+                float a=tip(v,.22,.78+.11*phase,.24);
+                float b=tip(v,.53,.99-.04*phase,.31);
+                float c=tip(v,.81,.84-.13*phase,.23);
+                float edge=max(a,max(b,c));
+                // Round off the exposed corner of the far blade.
+                edge=min(edge,.96-2.0*abs(v-.5)*abs(v-.5));
+                clip(min(_Tufts-.5,edge-u-.07*press));
                 Light key=GetMainLight(i.shadow);
                 float3 n=normalize(i.n);
                 float nl=dot(n,key.direction);
@@ -65,8 +78,25 @@ Shader "Otter/Study/Paper Tufts"
                 float3 light=lerp(float3(.54,.56,.63),float3(1,.94,.86),day);
                 light+=smoothstep(.56,.85,nl)*float3(.15,.145,.13);
                 light*=.88+.12*smoothstep(.09,.61,dot(n,GetWorldSpaceNormalizeViewDir(i.world)));
-                float3 colour=lerp(float3(.757,.68,.563),float3(.86,.79,.68),smoothstep(.40,.94,u));
-                return half4(MixFog(colour*light*lerp(1.0.xxx,key.color,.44),i.uv.z),1);
+                float facing=abs(dot(n,GetWorldSpaceNormalizeViewDir(i.world)));
+                float3 cream=lerp(float3(.770,.667,.542),float3(.747,.654,.535),smoothstep(.40,.94,u));
+                float3 cocoa=lerp(float3(.235,.12,.077),float3(.202,.103,.066),shade-1);
+                // Carry the same warm light cut and lifted edge as the flank.
+                float3 paper=lerp(float3(.49,.49,.57),float3(.94,.885,.84),smoothstep(.22,.31,nl)*key.shadowAttenuation);
+                paper+=float3(.20,.18,.139)*smoothstep(.70,.79,nl)*key.shadowAttenuation;
+                paper*=.88+.12*smoothstep(.09,.61,dot(n,GetWorldSpaceNormalizeViewDir(i.world)));
+                light=lerp(light,paper,shade<.5 ? .19 : .60);
+                float3 colour=shade<.5 ? cream : cocoa*(.89+.15*u);
+                float wing=lerp(.95,1.04,smoothstep(-.015,.025,b-max(a,c)));
+                colour*=wing*(.965+.055*phase);
+                // At grazing angles the card supplies the actual contour.
+                // Face-on, let the underlying painted roots show through.
+                float tipWeight=smoothstep(.32,.93,u);
+                float alpha=lerp(.94,shade<.5 ? .12+.80*tipWeight : .06+.48*tipWeight,
+                                 smoothstep(.09,.35,facing));
+                alpha*=smoothstep(0,.063,edge-u-.07*press);
+                clip(alpha-.044);
+                return half4(MixFog(colour*light*lerp(1.0.xxx,key.color,.44),i.uv.z),alpha);
             }
             ENDHLSL
         }

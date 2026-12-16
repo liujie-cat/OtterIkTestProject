@@ -14,26 +14,14 @@ namespace OtterLocomotion
         readonly Quaternion[] orientation = new Quaternion[3];
         readonly float[] pressure = new float[3], shear = new float[3];
         MaterialPropertyBlock props;
-        Renderer tufts;
-        Mesh transientCards;
-        [Tooltip("Show the two optional cheek cards.")]
-        public bool cheekTufts = true;
+        static readonly int Tufts = Shader.PropertyToID("_Tufts");
+        [Tooltip("Show the skinned collar, flank and belly cards.")]
+        public bool furCards = true;
         [Range(0,1.5f), Tooltip("Contrast of the short locks on the brow, crown and cheeks.")]
         public float faceFur = 1f;
         [Range(0,1.5f), Tooltip("Contrast of the pale locks from the chest down the belly.")]
         public float bellyFur = 1f;
 
-        public void AttachTufts(MeshRenderer cards, Mesh mesh)
-        {
-            tufts = cards;
-            transientCards = mesh;
-        }
-
-        void OnDestroy()
-        {
-            if (tufts) Destroy(tufts.gameObject);
-            if (transientCards) Destroy(transientCards);
-        }
         Water water;
         SkinnedMeshRenderer skin;
         LimbStrokeAnimator limbs;
@@ -62,8 +50,10 @@ namespace OtterLocomotion
 
         void OnDisable()
         {
-            if (tufts) tufts.enabled=false;
             if (!skin) return;
+            skin.GetPropertyBlock(props);
+            props.SetFloat(Tufts,0);
+            skin.SetPropertyBlock(props);
             if (bib >= 0) skin.SetBlendShapeWeight(bib,0);
             if (mantle >= 0) skin.SetBlendShapeWeight(mantle,0);
         }
@@ -134,12 +124,8 @@ namespace OtterLocomotion
             props.SetVector(Flow,flow);
             props.SetVector(IvoryLocks,new Vector4(faceFur,bellyFur,0,0));
             props.SetVector(Drift,new Vector4(shear[0],shear[1],shear[2],sweep));
+            props.SetFloat(Tufts,furCards ? 1 : 0);
             skin.SetPropertyBlock(props);
-            if (tufts)
-            {
-                tufts.enabled=cheekTufts;
-                if (cheekTufts) tufts.SetPropertyBlock(props);
-            }
         }
     }
 }

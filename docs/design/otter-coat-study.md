@@ -1,8 +1,19 @@
 # 海獭的剪纸毛簇
 
-[查看浅色毛簇、IK 姿势和脸颊插片对照](../../ArtSource/SeaOtter/coat-study/index.html) · [仰漂](../../ArtSource/SeaOtter/coat-study/quiet.png) · [巡航](../../ArtSource/SeaOtter/coat-study/cruise.png) · [冲刺](../../ArtSource/SeaOtter/coat-study/sleek.png)
+[查看颈侧和两肋、浅色毛簇及 IK 姿势对照](../../ArtSource/SeaOtter/coat-study/index.html) · [仰漂](../../ArtSource/SeaOtter/coat-study/quiet.png) · [巡航](../../ArtSource/SeaOtter/coat-study/cruise.png) · [冲刺](../../ArtSource/SeaOtter/coat-study/sleek.png)
 
 圆润版的存档是 `3536df3`，首版毛簇是 `6070d41`。本实验独立使用 Contour 模型副本。打开 OtterDemo，进入 Play Mode，选择 **Tools → Otter → Try Paper Coat (Play Mode)**。只替换本次播放中海獭的网格与材质，停止播放后恢复。默认场景和预制体沿用原来的外观。
+
+## 颈侧与两肋
+
+[侧颈近景](../../ArtSource/SeaOtter/coat-study/swim-cards.png) · [腹毛边缘](../../ArtSource/SeaOtter/coat-study/coat-belly.png) · [俯游全身](../../ArtSource/SeaOtter/coat-study/swim-tufts.png)
+
+对照页的**颈侧与两肋**用六个机位比较 `c415654` 和本版。**插片开关**只切换几何毛尖，保留底下的毛色和纹理。进入 Play Mode 后，在 **Coat Motion → Fur Cards** 也能切换。
+
+- [蒙皮贴片](../../Tools/CoatStudy/edges.py) 在每侧布置 4 张奶白颈毛、9 张深浅棕色侧毛。根据毛流坐标定位皮肤三角形，插值四角的法线、骨骼权重和修形位移。毛根埋入皮肤，外端倾斜，水压升高时向内贴合。与原有身体共用蒙皮骨骼，随颈部和腰背一起弯曲。
+- [表面笔触](../../Tools/CoatStudy/locks.py) 在原图集补入 19 组笔触，两侧共用。毛尖局部改变奶白与棕色的分界，使贴片压低时仍能读到交叠。原有 18 组躯干笔触仍单独控制表层隆起。
+- [贴片材质](../../Assets/ArtResource/Otter/CoatStudy/PaperTufts.shader) 双面裁剪，毛根淡入，掠射角加深。与上一版同样使用一个额外的材质绘制，不增加纹理采样。关闭贴片会裁掉像素，几何提交仍存在。开启混合后，水面交界和远景细边的表现需要在动态镜头下另行确认。
+- 只在实验 FBX 上合并尾部平缓区域的 12 对左右对称顶点，共腾出 48 个三角面。身体 7,948，贴片 52，合计 8,000。Blender 源模型不变。
 
 ## 浅色毛簇
 
@@ -14,21 +25,19 @@
 
 头部新增 17 组短毛，从眉心向耳根扇形展开。下颌和胸腹另加 14 组，胸前收窄，腹部拉长。浅毛用亮尖与窄暗边做出前后层次。左右错开一点，避免额头出现左右对称的长线。使用同一张基底图和已有修形，头骨和五官没有新增形变。
 
-## 水中四肢与脸颊毛尖
+## 水中四肢
 
-[推水](../../ArtSource/SeaOtter/coat-study/swim-kick.png) · [回收](../../ArtSource/SeaOtter/coat-study/swim-recover.png) · [海豚泳](../../ArtSource/SeaOtter/coat-study/swim-fluke.png) · [插片近景](../../ArtSource/SeaOtter/coat-study/swim-cards.png)
+[推水](../../ArtSource/SeaOtter/coat-study/swim-tufts.png) · [回收](../../ArtSource/SeaOtter/coat-study/swim-recover.png) · [海豚泳](../../ArtSource/SeaOtter/coat-study/swim-fluke.png) · [插片近景](../../ArtSource/SeaOtter/coat-study/swim-cards.png)
 
-旧图 cruise 和 sleek 用同一骨骼姿势比较材质。新图 swim-kick、swim-recover、swim-fluke 分别读取三次实际解算的骨骼快照。水压、侧偏和高光位置仍由静帧脚本指定。旧姿势与新推水图的相位不同，不能拿两张图的全部差异衡量 IK 改动。
+旧图 cruise 和 sleek 用同一骨骼姿势比较材质。新图 swim-tufts、swim-recover、swim-fluke 分别读取三次实际解算的骨骼快照。swim-kick 和 swim-tufts 复用同一姿势，前者关闭贴片。水压、侧偏和高光位置仍由静帧脚本指定。旧姿势与新推水图的相位不同，不能拿两张图的全部差异衡量 IK 改动。
 
 [加拿大海獭物种评估](https://www.canada.ca/en/environment-climate-change/services/species-risk-public-registry/cosewic-assessments-status-reports/sea-otter-2022.html) 描述了扁平的后蹼及前肢的用途。这里把参考图用作巡航推水的美术目标。前腕略向两侧分开，手指朝后，冲刺继续用原驱动收臂。巡航伸腿末端降低脚跟，推水时展开后蹼，回收时留一点角度和宽度。推进中的蹼角会影响受力，未做全程速度、转向或跳跃回归。
-
-在 Play Mode 的 **Coat Motion → Cheek Tufts** 可以关掉脸颊插片。两张四边形跟随头骨，根部埋入脸颊，每张裁成三个毛尖。水压升高时毛尖收窄并向内贴合。主网格 7,996 个三角面，打开插片后合计 8,000。插片独立使用一个双面裁剪材质，无附加贴图，不投射阴影。它增加一次可见物体绘制，远景锯齿和转头时的边缘表现尚需观察。
 
 | 方案 | 针对本项目的判断 |
 | --- | --- |
 | 风格化着色和两项修形 | 继续负责干净的色块、方向光与身体的起伏。 |
-| [局部插片](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-cards-and-meshes-for-grooms-in-unreal-engine) | 适合近景面颊、耳后和侧颈。实验只在脸颊使用，避免全身出现锯齿轮廓。 |
-| [多层壳与轮廓鳍片](https://hhoppe.com/proj/fur/) | 若以后做干燥幼獭特写，可单独试局部短壳。整身额外八层壳会多提交 63,968 个三角面，像素成本还取决于投影面积和裁剪。按 [Unity 2022.3 手册](https://docs.unity3d.com/2022.3/Documentation/Manual/GPUInstancing.html)，常规 GPU Instancing 不支持 SkinnedMeshRenderer。 |
+| [局部插片](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-cards-and-meshes-for-grooms-in-unreal-engine) | 用于耳后、侧颈和两肋。保持前额、口鼻及四肢的轮廓干净。 |
+| [多层壳与轮廓鳍片](https://hhoppe.com/proj/fur/) | 若以后做干燥幼獭特写，可单独试局部短壳。以当前身体为底，额外八层壳会多提交 63,584 个三角面，像素成本还取决于投影面积和裁剪。按 [Unity 2022.3 手册](https://docs.unity3d.com/2022.3/Documentation/Manual/GPUInstancing.html)，常规 GPU Instancing 不支持 SkinnedMeshRenderer。 |
 | 独立发丝 | 复杂度偏高，本次没有实现。 |
 
 ## 值得保留什么
@@ -43,7 +52,7 @@
 
 播放时在 Coat Motion 组件中将 **Relief** 从 1 降到 0，可以保留笔触，只关闭形变。两个权重分别由胸肋、躯干至髋部的压伏程度和原有蓬松值控制。静止时自然撑起，压力上升时压低，离水后随压力释放逐渐恢复。
 
-在对照页选择**只看形变**，放大后交替点击左右标签。仰漂时看胸腹外沿，巡航时看肩背。用静帧背景色分出轮廓，逐列比较上下缘，1200 × 760 的测试图中仰漂最大差约 3 像素，巡航约 2 像素。这个数字随镜头距离和分辨率变化。整体风格仍主要来自明暗设计。
+在对照页选择**只看形变**，放大后交替点击左右标签。仰漂时看胸腹外沿，巡航时看肩背。用静帧背景色分出轮廓，逐列比较上下缘，1200 × 760 的测试图中仰漂最大差约 5 像素，巡航约 2 像素。这个数字随镜头距离和分辨率变化。整体风格仍主要来自明暗设计。
 
 ## 三层分工
 
@@ -57,16 +66,16 @@
 
 | 合成样本 | 1 个模式 | 2 个模式 | 3 个模式 | 3 个模式 RMSE |
 | --- | ---: | ---: | ---: | ---: |
-| [小位移、明暗为主](../../ArtSource/SeaOtter/coat-study/fit.json) | 72.7% | 89.0% | **93.5%** | 0.00220 |
-| [轮廓大幅弯动](../../ArtSource/SeaOtter/coat-study/moving.json) | 20.1% | 34.8% | **38.1%** | 0.01690 |
+| [小位移、明暗为主](../../ArtSource/SeaOtter/coat-study/fit.json) | 75.4% | 90.0% | **94.3%** | 0.00294 |
+| [轮廓大幅弯动](../../ArtSource/SeaOtter/coat-study/moving.json) | 22.6% | 37.0% | **40.3%** | 0.02229 |
 
-百分比为 1 − 测试重建平方误差和 / 只使用训练均值的测试平方误差和。小位移组直接投影到三个浮点基底的上限为 93.9%。第四个模式可把浮点投影提高到 97.3%，但要再安排存储通道。
+百分比为 1 − 测试重建平方误差和 / 只使用训练均值的测试平方误差和。小位移组直接投影到三个浮点基底的上限为 94.6%。第四个模式可把浮点投影提高到 97.7%，但要再安排存储通道。
 
 两组控制量一致，生成图案的弯曲幅度和宽度不同。这个比较说明快速移动的尖锐边缘难以用少量线性基底表示，不能当成相同目标下两套算法的胜负。分数只针对合成明暗图的原始分辨率，未纳入 UV 偏移、纹理过滤、蒙皮、光照或观察者偏好。也没有使用真实毛发渲染样本。
 
 ## 成本与验证边界
 
-- 对比 Contour，几何仍为 7,996 个三角面。Unity 导入得到 4,262 个顶点、40 根蒙皮骨骼、两个胸部修形和两个毛簇修形。实验 FBX 新增两套二维顶点数据，独立保存以便回退。
+- 含贴片的实验网格共有 8,000 个三角面。Unity 导入得到 4,366 个顶点、40 根蒙皮骨骼、两个胸部修形和两个毛簇修形。实验 FBX 新增两套二维顶点数据，独立保存以便回退。
 - 基底的未压缩显存理论值为 512 KiB，含整套 mip 约 683 KiB。只有明暗重建部分额外采样一张贴图并做点积。总开销还包括底色、系数、求导、光照、阴影、每只角色的属性更新和两项额外修形。未测 GPU 耗时、批处理影响或移动设备表现。
 - 骨骼快照来自已有姿态记录。每组固定镜头、灯光和姿态，手工指定材质参数。仰漂的基础图关闭毛簇与柔光，仍使用同一个卡通着色器。冲刺对照以同一俯游姿势展示材质和起伏对压力变化的响应。静帧无法验证翻滚延迟、实际跃出时序和运动闪烁。未运行逐帧扫描。
 - 目前尚未比较低秩重建与简单静态调色的性能和视觉收益。大范围移动的锐利边缘仍可能重影，主要位移留给 UV，形变保留在毫米量级。
@@ -95,4 +104,4 @@ python Tools/CoatStudy/fit.py --moving
 Unity.exe -batchmode -quit -projectPath . -executeMethod OtterLocomotion.EditorTools.CoatStudyReview.Render
 ```
 
-最后一条使用 Unity 2022.3.62f3，在编辑器没有占用项目时执行。它输出材质、泳姿、插片以及正脸、头顶和胸腹的对照图。before-*.png 是更改前保留的同机位图，脚本不覆盖它们。对照页中的 first.png 和 first-cruise.png 分别留自 6070d41 的 quiet.png 和 cruise.png。
+最后一条使用 Unity 2022.3.62f3，在编辑器没有占用项目时执行。它输出材质、泳姿、插片以及正脸、头顶和胸腹的对照图。`before-*.png` 和 `ivory-*.png` 分别是更新浅色毛簇前、更新颈侧与两肋前保留的同机位图，脚本不覆盖它们。对照页中的 first.png 和 first-cruise.png 分别留自 6070d41 的 quiet.png 和 cruise.png。

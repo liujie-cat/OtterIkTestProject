@@ -5,7 +5,7 @@ import json
 import sys
 import numpy as np
 from PIL import Image
-from locks import LOCKS, HEAD, BELLY, NAPE
+from locks import LOCKS, FLANK, HEAD, BELLY, NAPE
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT/'Assets/ArtResource/Otter/CoatStudy'
@@ -19,7 +19,7 @@ def sample(press, shear, fluff, aligned=False):
     stretch=1+.014*press-.008*fluff if aligned else 1+.14*press-.06*fluff
     spread=1-.034*press+.019*fluff if aligned else 1-.33*press+.12*fluff
     bend=.007*shear if aligned else .066*shear
-    for i,(x,y,r,b,angle,bow,ink,edge) in enumerate(LOCKS+HEAD+BELLY):
+    for i,(x,y,r,b,angle,bow,ink,edge) in enumerate(LOCKS+FLANK+HEAD+BELLY):
         x+=NAPE
         assert 0<=x<W and x+r<W
         x1,x2=x,min(W,x+int(1.3*r)+5)
@@ -48,7 +48,7 @@ def sample(press, shear, fluff, aligned=False):
         rim=np.clip((.45-c)*1.42,0,1)
         pigment=shade*(.55+.45*rim+.13*shear*np.clip(c,-1,1)+.17*fluff*bow)
         depth=.43+.11*fluff
-        if i>=len(LOCKS):
+        if i>=len(LOCKS)+len(FLANK):
             # On ivory fur the root and the sloping side carry the contrast.
             # A narrow, darker undercut lets the tip catch light even on white.
             under=sheet(t-.061,c-.24)*np.clip((t-.08)*1.65,0,1)

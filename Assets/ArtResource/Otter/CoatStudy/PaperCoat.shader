@@ -90,9 +90,14 @@ Shader "Otter/Study/Paper Coat"
                 float bib=smoothstep(.225,.29,colourUV.x)*(1-smoothstep(.35,.435,colourUV.x));
                 float ridge=ink*cover;
                 float outside=smoothstep(.41,.80,coat.y);
-                float trim=colourUV.x+(.08+.195*outside)*bib*(max(0,ridge)+.44*min(0,ridge));
+                // Pull the ivory edge over the darker skin following the
+                // painted locks, including under the short collar cards.
+                float neck=(1-smoothstep(.115,.18,coat.x))*smoothstep(.4,.64,coat.y);
+                float edgeMask=bib*saturate(cover+neck*1.25*cover);
+                float junction=lerp(.17+.12*outside,.55,neck);
+                float trim=colourUV.x+junction*edgeMask*(max(0,ink)+.32*min(0,ink));
                 float folded=.245+.143*smoothstep(.282,.343,trim);
-                colourUV.x=lerp(trim,folded,bib*cover*.76);
+                colourUV.x=lerp(trim,folded,edgeMask*.80);
                 float3 paint=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,colourUV).rgb;
                 // A single curved cape in warm ochre. Turn its edge up at the
                 // hip and tuck the ends behind the shoulder instead of tiling it.

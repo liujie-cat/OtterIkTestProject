@@ -83,6 +83,8 @@ for name,share in [('CoatBib',bib),('CoatMantle',1-bib)]:
     print(name,'active',np.count_nonzero(lift*share),'max mm',np.max(lift*share))
 assert np.max(lift)<1.9 and not np.any(lift[fixed==0])
 print('Max combined lift mm',np.max(lift), 'moving vertices',np.count_nonzero(lift))
+from edges import attach
+attach(obj)
 mesh.uv_layers.active_index=0
 mesh.uv_layers[0].active_render=True
 bpy.ops.export_scene.fbx(filepath=str(dst),use_selection=False,apply_unit_scale=True,

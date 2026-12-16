@@ -9,6 +9,11 @@ ModelImporter:
       assembly: UnityEngine.CoreModule
       name: SeaOtter
     second: {fileID: 2100000, guid: d556a6949a824c9989641fecc2ae46cb, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: PaperTufts
+    second: {fileID: 2100000, guid: 7f64a247f83c7754da50abf43ea8c017, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0
