@@ -52,13 +52,18 @@ namespace OtterLocomotion.EditorTools
             if (!skin || !skin.sharedMesh) return;
             RecordMesh(skin);
             previous = Time.frameCount;
-            var bones = skin.bones;
-            var bind = skin.sharedMesh.bindposes;
-            using var file = new StreamWriter(Path.Combine(destination, $"{previous:0000}-{controls.Gears.Gait}.txt"));
-            var root = controls.transform.worldToLocalMatrix;
             if (pictures && (previous == 75 || previous == 100 || previous == 180 ||
                 previous == 220 || previous == 300 || previous == 345 || previous == 425))
                 Picture(skin, controls.transform, previous);
+            SavePose(controls, skin, Path.Combine(destination, $"{previous:0000}-{controls.Gears.Gait}.txt"));
+        }
+
+        public static void SavePose(OtterControls controls, SkinnedMeshRenderer skin, string path)
+        {
+            var bones = skin.bones;
+            var bind = skin.sharedMesh.bindposes;
+            using var file = new StreamWriter(path);
+            var root = controls.transform.worldToLocalMatrix;
             void Write(string label, Matrix4x4 value)
             {
                 file.Write(label);

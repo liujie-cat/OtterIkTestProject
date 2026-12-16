@@ -13,6 +13,22 @@ namespace OtterLocomotion
         readonly Quaternion[] orientation = new Quaternion[3];
         readonly float[] pressure = new float[3], shear = new float[3];
         MaterialPropertyBlock props;
+        Renderer tufts;
+        Mesh transientCards;
+        [Tooltip("Show the two optional cheek cards.")]
+        public bool cheekTufts = true;
+
+        public void AttachTufts(MeshRenderer cards, Mesh mesh)
+        {
+            tufts = cards;
+            transientCards = mesh;
+        }
+
+        void OnDestroy()
+        {
+            if (tufts) Destroy(tufts.gameObject);
+            if (transientCards) Destroy(transientCards);
+        }
         Water water;
         SkinnedMeshRenderer skin;
         LimbStrokeAnimator limbs;
@@ -41,6 +57,7 @@ namespace OtterLocomotion
 
         void OnDisable()
         {
+            if (tufts) tufts.enabled=false;
             if (!skin) return;
             if (bib >= 0) skin.SetBlendShapeWeight(bib,0);
             if (mantle >= 0) skin.SetBlendShapeWeight(mantle,0);
@@ -112,6 +129,11 @@ namespace OtterLocomotion
             props.SetVector(Flow,flow);
             props.SetVector(Drift,new Vector4(shear[0],shear[1],shear[2],sweep));
             skin.SetPropertyBlock(props);
+            if (tufts)
+            {
+                tufts.enabled=cheekTufts;
+                if (cheekTufts) tufts.SetPropertyBlock(props);
+            }
         }
     }
 }

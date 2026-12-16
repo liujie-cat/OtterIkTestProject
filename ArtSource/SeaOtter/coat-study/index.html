@@ -35,11 +35,11 @@ p{margin:0}
 </style>
 <main>
 <header>
-<div><small>SEA OTTER &nbsp; / &nbsp; MATERIAL STUDY &nbsp; 02</small><h1>剪纸毛簇与微形变</h1></div>
+<div><small>SEA OTTER &nbsp; / &nbsp; SWIM STUDY &nbsp; 03</small><h1>水中姿态与剪纸毛簇</h1></div>
 <nav id="pose" aria-label="姿势"><button>仰漂</button><button>俯游</button></nav>
 </header>
 <section>
-<nav id="mode" aria-label="对照内容"><button>前后版本</button><button>只看形变</button><button>冲刺压伏</button></nav>
+<nav id="mode" aria-label="对照内容"><button>前后版本</button><button>只看形变</button><button>压伏</button><button>水中姿态</button><button>蹬水与回收</button><button>海豚泳</button><button>脸颊插片</button></nav>
 <button id="zoom" aria-pressed="false">局部放大 ×2</button>
 </section>
 <figure>
@@ -57,18 +57,26 @@ p{margin:0}
 const el=id=>document.getElementById(id);
 const slider=document.querySelector('input'), view=document.querySelector('figure');
 const modes=[...el('mode').children], poses=[...el('pose').children];
-let pose=0,mode=0;
+let pose=1,mode=3;
 const cards=[
  [['first','quiet','上一版','新版','前爪下方，几撮奶白色腹毛盖住深色侧腹。'],
   ['first-cruise','cruise','上一版','新版','肩上的毛簇向下散开，沿着腰背转向尾根。']],
  [['painted','quiet','关闭形变','开启形变','看两只前爪下方的腹线，以及侧腹下缘。'],
   ['painted-cruise','cruise','关闭形变','开启形变','看背脊顶端。巡航时毛簇已经压低，起伏更轻。']],
- [null,['cruise','sleek','巡航','冲刺中段','背脊上的光带提亮，肩部笔触变淡，毛簇贴回身体。']]
+ [null,['cruise','sleek','巡航','冲刺中段','背脊上的光带提亮，肩部笔触变淡，毛簇贴回身体。']],
+ [null,['swim-before','swim-kick','旧姿势','蹬水','观察手腕与腹部留出的空隙，以及双蹼的展开。']],
+ [null,['swim-kick','swim-recover','蹬水','回收','后蹼在推水时打开，随后放平，沿水流收回。']],
+ [null,['swim-kick','swim-fluke','巡航蹬水','海豚泳','加速后前臂收紧，后蹼随脊柱伸展。']],
+ [null,['swim-cheek','swim-cards','关闭插片','开启插片','看画面右侧耳朵下方，几撮奶白色毛尖覆盖了浅棕颈部。']]
 ];
 const captions=[
  '同姿势的两版 Unity 静帧。新版调整了毛簇、明暗分区和表层形变。',
  '同一套材质、姿势和光照。仅切换胸腹、背部两个修形。放大后交替点击左右标签更容易看清轮廓。',
- '同一俯游姿势的两张 Unity 静帧，分别指定巡航和冲刺的水压、蓬松度、侧偏与光带进度。'
+ '同一俯游姿势的两张 Unity 静帧，分别指定巡航和冲刺的水压、蓬松度、侧偏与光带进度。',
+ '相同材质与相机。左图为旧版材质展示用姿势，右图取自新版巡航推水段。两张快照的划水相位不同。',
+ '同一次巡航中的两个实际 IK 快照。按图内标签查看完整轮廓。',
+ '分别取巡航与海豚泳的骨骼姿势。毛发压力与光带位置为静帧手动设定。',
+ '相同姿势与光照。每侧一张四边形，合计四个三角面。毛尖由着色器裁切。'
 ];
 function wipe(x){
  slider.value=x;
@@ -82,14 +90,14 @@ function show(){
  el('note').textContent=tip;el('caption').textContent=captions[mode];
  poses.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===pose)));
  modes.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===mode)));
- view.style.setProperty('--focus',pose?'54% 31%':'43% 52%');
- wipe(pose?48:38);
+ view.style.setProperty('--focus',mode===6?'63% 54%':pose?'54% 31%':'43% 52%');
+ wipe(mode===6?62:pose?48:38);
 }
 slider.oninput=()=>wipe(slider.value);
 el('a').onclick=()=>wipe(slider.value==100?50:100);
 el('b').onclick=()=>wipe(slider.value==0?50:0);
-poses.forEach((t,i)=>t.onclick=()=>{pose=i;if(!pose&&mode===2)mode=0;show()});
-modes.forEach((t,i)=>t.onclick=()=>{mode=i;if(mode===2)pose=1;show()});
+poses.forEach((t,i)=>t.onclick=()=>{pose=i;if(!pose&&mode>=2)mode=0;show()});
+modes.forEach((t,i)=>t.onclick=()=>{mode=i;if(mode>=2)pose=1;show()});
 el('zoom').onclick=()=>{
  const large=view.classList.toggle('enlarged');
  el('zoom').textContent=large?'恢复全身':'局部放大 ×2';

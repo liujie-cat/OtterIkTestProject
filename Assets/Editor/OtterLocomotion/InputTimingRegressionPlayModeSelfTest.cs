@@ -199,6 +199,43 @@ namespace OtterLocomotion.EditorTools
         public static void RunProneEntryTurn() => EnterPlay(22);
         [MenuItem("Tools/Otter Locomotion/Self-Test Forepaw Tuck")]
         public static void RunForeRest() => EnterPlay(23);
+
+        // Reuse the keyboard sequence but collect only three poses, without the
+        // regression sampler. Generated data stays outside the scene.
+        static readonly bool swimStudy = Application.isBatchMode &&
+            Environment.GetCommandLineArgs().Contains("-otterSwimStudy");
+        static bool kickSaved;
+        static void SampleSwimStudy()
+        {
+            if (EditorApplication.timeSinceStartup >= deadline) { EditorApplication.Exit(1); return; }
+            if (StepToCruise()) return;
+            PointAt(body.transform.forward, 0f);
+            var hind = brain.Rhythm.limbs[(int)LimbId.HL];
+            string name;
+            if (phase == 7)
+            {
+                if (PostureSeam || Elapsed < 3.4f || controls.Gears.Gait != Gait.ProneTogether) return;
+                float fraction = hind.phase / Mathf.Max(.01f,hind.powerFraction);
+                if (!kickSaved && (fraction < .72f || fraction > .97f)) return;
+                if (kickSaved && (hind.phase < .57f || hind.phase > .77f)) return;
+                name = kickSaved ? "recovery" : "kick";
+            }
+            else
+            {
+                if (controls.Gears.Gait != Gait.Dolphin || Elapsed < .8f || strokeAnimator.Fluke < .98f) return;
+                name = "sprint";
+            }
+            var skin = controls.GetComponentsInChildren<SkinnedMeshRenderer>().First(s => s.enabled);
+            const string folder = "Library/OtterSkinReview/SwimStudy/";
+            System.IO.Directory.CreateDirectory(folder);
+            OtterSkinReview.SavePose(controls, skin, folder+name+".txt");
+            Debug.Log($"[SwimStudy] {name} {controls.Gears.Gait} phase={hind.phase:F3} drive={strokeAnimator.Fluke:F3}");
+            if (!kickSaved) { kickSaved=true; return; }
+            if (phase==7) { Next(true); return; }
+            SessionState.EraseInt(State);
+            mode=0;
+            EditorApplication.Exit(0);
+        }
         [MenuItem("Tools/Otter Locomotion/Self-Test Rapid Surface Handoffs")]
         public static void RunInterruptedSurface() => EnterPlay(24);
         [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin S to Backstroke")]
@@ -525,6 +562,7 @@ namespace OtterLocomotion.EditorTools
             input.GrabDown = input.ThrowDown = false;
             if (sustainedSprint && controls.PointerCamera != null)
                 PointAt(body.transform.forward);
+            if (ForeRest && swimStudy) { SampleSwimStudy(); return; }
             Measure();
             if ((ShapeTransition || CruiseFlip || DolphinBack) && phase >= 8) MeasureShapeTransition();
             if (!sawActive && rider.JumpActive) launchAt = Time.time;

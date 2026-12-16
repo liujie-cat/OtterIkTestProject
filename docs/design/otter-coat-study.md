@@ -1,8 +1,25 @@
 # 海獭的剪纸毛簇
 
-[查看版本、形变开关和冲刺三组对照](../../ArtSource/SeaOtter/coat-study/index.html) · [仰漂](../../ArtSource/SeaOtter/coat-study/quiet.png) · [巡航](../../ArtSource/SeaOtter/coat-study/cruise.png) · [冲刺](../../ArtSource/SeaOtter/coat-study/sleek.png)
+[查看 IK 姿势、脸颊插片和毛簇开关对照](../../ArtSource/SeaOtter/coat-study/index.html) · [仰漂](../../ArtSource/SeaOtter/coat-study/quiet.png) · [巡航](../../ArtSource/SeaOtter/coat-study/cruise.png) · [冲刺](../../ArtSource/SeaOtter/coat-study/sleek.png)
 
 圆润版的存档是 `3536df3`，首版毛簇是 `6070d41`。本实验独立使用 Contour 模型副本。打开 OtterDemo，进入 Play Mode，选择 **Tools → Otter → Try Paper Coat (Play Mode)**。只替换本次播放中海獭的网格与材质，停止播放后恢复。默认场景和预制体沿用原来的外观。
+
+## 水中四肢与脸颊毛尖
+
+[推水](../../ArtSource/SeaOtter/coat-study/swim-kick.png) · [回收](../../ArtSource/SeaOtter/coat-study/swim-recover.png) · [海豚泳](../../ArtSource/SeaOtter/coat-study/swim-fluke.png) · [插片近景](../../ArtSource/SeaOtter/coat-study/swim-cards.png)
+
+旧图 cruise 和 sleek 用同一骨骼姿势比较材质。新图 swim-kick、swim-recover、swim-fluke 分别读取三次实际解算的骨骼快照。水压、侧偏和高光位置仍由静帧脚本指定。旧姿势与新推水图的相位不同，不能拿两张图的全部差异衡量 IK 改动。
+
+[加拿大海獭物种评估](https://www.canada.ca/en/environment-climate-change/services/species-risk-public-registry/cosewic-assessments-status-reports/sea-otter-2022.html) 描述了扁平的后蹼及前肢的用途。这里把参考图用作巡航推水的美术目标。前腕略向两侧分开，手指朝后，冲刺继续用原驱动收臂。巡航伸腿末端降低脚跟，推水时展开后蹼，回收时留一点角度和宽度。推进中的蹼角会影响受力，未做全程速度、转向或跳跃回归。
+
+在 Play Mode 的 **Coat Motion → Cheek Tufts** 可以关掉脸颊插片。两张四边形跟随头骨，根部埋入脸颊，每张裁成三个毛尖。水压升高时毛尖收窄并向内贴合。主网格 7,996 个三角面，打开插片后合计 8,000。插片独立使用一个双面裁剪材质，无附加贴图，不投射阴影。它增加一次可见物体绘制，远景锯齿和转头时的边缘表现尚需观察。
+
+| 方案 | 针对本项目的判断 |
+| --- | --- |
+| 风格化着色和两项修形 | 继续负责干净的色块、方向光与身体的起伏。 |
+| [局部插片](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-cards-and-meshes-for-grooms-in-unreal-engine) | 适合近景面颊、耳后和侧颈。实验只在脸颊使用，避免全身出现锯齿轮廓。 |
+| [多层壳与轮廓鳍片](https://hhoppe.com/proj/fur/) | 若以后做干燥幼獭特写，可单独试局部短壳。整身额外八层壳会多提交 63,968 个三角面，像素成本还取决于投影面积和裁剪。按 [Unity 2022.3 手册](https://docs.unity3d.com/2022.3/Documentation/Manual/GPUInstancing.html)，常规 GPU Instancing 不支持 SkinnedMeshRenderer。 |
+| 独立发丝 | 复杂度偏高，本次没有实现。 |
 
 ## 值得保留什么
 
@@ -52,6 +69,13 @@
 
 ## 复现
 
+要更新三份动作输入，在没有其他 Unity 编辑器占用项目时执行下列命令。它复用键盘控制流程，仅在推水、回收和海豚泳驱动超过 0.98 时分别保存一份矩阵。未加研究开关的 RunForeRest 仍执行原先的回归测试。
+
+```powershell
+Unity.exe -batchmode -nographics -otterSwimStudy -projectPath . -executeMethod OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunForeRest
+Copy-Item -LiteralPath Library/OtterSkinReview/SwimStudy/kick.txt,Library/OtterSkinReview/SwimStudy/recovery.txt,Library/OtterSkinReview/SwimStudy/sprint.txt -Destination ArtSource/SeaOtter/coat-study/
+```
+
 项目根目录下运行。只需要看成品时可直接使用已提交的资源。重新导出才需要 Blender。Python 端使用 NumPy 和 Pillow。基底纹理与生成的 HLSL 应成对更新。
 
 ```powershell
@@ -61,4 +85,4 @@ python Tools/CoatStudy/fit.py --moving
 Unity.exe -batchmode -quit -projectPath . -executeMethod OtterLocomotion.EditorTools.CoatStudyReview.Render
 ```
 
-最后一条使用 Unity 2022.3.62f3，在编辑器没有占用项目时执行。它输出六张静帧。对照页中的 first.png 和 first-cruise.png 分别留自 6070d41 的 quiet.png 和 cruise.png。
+最后一条使用 Unity 2022.3.62f3，在编辑器没有占用项目时执行。它输出六张原有材质对照和新增的泳姿与插片对照。对照页中的 first.png 和 first-cruise.png 分别留自 6070d41 的 quiet.png 和 cruise.png。

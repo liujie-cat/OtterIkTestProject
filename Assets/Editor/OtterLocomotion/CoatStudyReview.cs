@@ -16,6 +16,41 @@ namespace OtterLocomotion.EditorTools
         static SkinnedMeshRenderer Model => AssetDatabase.LoadAssetAtPath<GameObject>(Folder+"CoatStudy.fbx")
             .GetComponentInChildren<SkinnedMeshRenderer>(true);
 
+        const string CardFile = Folder+"PaperTufts.mat";
+
+        // Positions in the same bind space as CoatStudy.fbx. Each cheek has one
+        // quad; the material cuts its outer edge into three asymmetric tips.
+        static Mesh Cards(Matrix4x4 bindToLocal)
+        {
+            var v=new Vector3[8];
+            var n=new Vector3[8];
+            var uv=new Vector2[8];
+            for (int k=0;k<8;k++)
+            {
+                int side=k<4 ? -1 : 1;
+                bool tip=(k&1)!=0, upper=(k&2)!=0;
+                var mm=tip ? (upper ? new Vector3(93,185,186) : new Vector3(84,130,194))
+                    : (upper ? new Vector3(75,197,249) : new Vector3(63,151,246));
+                mm.x*=side;
+                v[k]=bindToLocal.MultiplyPoint3x4(.001f*mm);
+                n[k]=bindToLocal.MultiplyVector(new Vector3(side,upper ? .03f : -.58f,tip ? -.09f : .23f)).normalized;
+                uv[k]=new Vector2(tip?1:0,upper?1:0);
+            }
+            return new Mesh {name="Cheek tips", vertices=v,normals=n,uv=uv,
+                triangles=new[]{0,1,2,2,1,3,4,6,5,6,7,5}};
+        }
+
+        static MeshRenderer CardRenderer(Material mat, Transform parent, int layer)
+        {
+            var go=new GameObject("Cheek tips"){layer=layer};
+            go.transform.SetParent(parent,false);
+            go.AddComponent<MeshFilter>();
+            var r=go.AddComponent<MeshRenderer>();
+            r.sharedMaterial=mat;
+            r.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            return r;
+        }
+
         // A one-session preview, discarded on leaving play mode.
         [MenuItem("Tools/Otter/Try Paper Coat (Play Mode)", true)]
         static bool CanTry() => EditorApplication.isPlaying && !Object.FindFirstObjectByType<CoatMotion>();
@@ -36,7 +71,16 @@ namespace OtterLocomotion.EditorTools
             for (int k=0;k<weights.Length;k++) target.SetBlendShapeWeight(k,weights[k]);
             target.bones = ordered;
             target.sharedMaterial = material;
-            target.gameObject.AddComponent<CoatMotion>().Bind(target,brain);
+            var motion=target.gameObject.AddComponent<CoatMotion>();
+            motion.Bind(target,brain);
+            int head=Array.FindIndex(ordered,b=>b.name==OtterRig.Head);
+            if (head>=0)
+            {
+                var cards=CardRenderer(AssetDatabase.LoadAssetAtPath<Material>(CardFile),ordered[head],target.gameObject.layer);
+                var mesh=Cards(model.bones[head].worldToLocalMatrix*model.transform.localToWorldMatrix);
+                cards.GetComponent<MeshFilter>().sharedMesh=mesh;
+                motion.AttachTufts(cards,mesh);
+            }
         }
 
         static Transform[] Remap(SkinnedMeshRenderer target, SkinnedMeshRenderer model)
@@ -53,7 +97,7 @@ namespace OtterLocomotion.EditorTools
         }
 
         // CPU replay for static study cards only. Runtime uses the original skinned renderer.
-        static Mesh Pose(SkinnedMeshRenderer model, string clip, Vector2 lift)
+        static Mesh Pose(SkinnedMeshRenderer model, string clip, Vector2 lift, out Matrix4x4 head)
         {
             string path = "ArtSource/SeaOtter/coat-study/"+clip+".txt";
             var matrices = File.ReadLines(path).Select(line=>line.Split(' ')).ToDictionary(cols=>cols[0],cols=>{
@@ -61,6 +105,7 @@ namespace OtterLocomotion.EditorTools
                 for (int i=0; i<16; i++) matrix[i]=float.Parse(cols[i+1],CultureInfo.InvariantCulture);
                 return matrix;
             });
+            head=matrices[OtterRig.Head];
             var source = model.sharedMesh;
             Vector3[] v=source.vertices, n=source.normals;
             var w=source.boneWeights;
@@ -126,6 +171,14 @@ namespace OtterLocomotion.EditorTools
                 mat.SetTexture("_FurBasis",AssetDatabase.LoadAssetAtPath<Texture2D>(Folder+"CoatBasis.png"));
                 AssetDatabase.CreateAsset(mat,MaterialFile);
             }
+            var tuftShader=AssetDatabase.LoadAssetAtPath<Shader>(Folder+"PaperTufts.shader");
+            if (!tuftShader || ShaderUtil.ShaderHasError(tuftShader)) throw new InvalidOperationException("Tuft shader failed");
+            var tuftMat=AssetDatabase.LoadAssetAtPath<Material>(CardFile);
+            if (!tuftMat)
+            {
+                tuftMat=new Material(tuftShader);
+                AssetDatabase.CreateAsset(tuftMat,CardFile);
+            }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
             var model=Model;
             var baseSkin=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/ArtResource/Otter/SeaOtter/sea_otter.fbx")
@@ -150,15 +203,28 @@ namespace OtterLocomotion.EditorTools
             var target=RenderTexture.GetTemporary(1200,760,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Default,4);
             var tex=new Texture2D(1200,760,TextureFormat.RGB24,false);
             cam.targetTexture=target;
+            var tuft=CardRenderer(new Material(tuftMat),null,0);
+            var tuftMesh=tuft.GetComponent<MeshFilter>();
             Vector3 centre=default;
             void Shot(string name,string pose,Vector3 from,Vector4 flow,float roll=0,bool bare=false,
-                float sweep=1,bool flat=false,bool reframe=false)
+                float sweep=1,bool flat=false,bool reframe=false,bool fringe=false,bool close=false)
             {
                 var lift=flat || bare ? Vector2.zero : CoatMotion.Lift(flow);
-                mesh.sharedMesh=Pose(model,pose,lift);
+                mesh.sharedMesh=Pose(model,pose,lift,out var head);
+                tuft.enabled=fringe;
+                if (fringe)
+                {
+                    tuftMesh.sharedMesh=Cards(head);
+                    tuft.sharedMaterial.SetVector("_Flow",flow);
+                }
                 if (reframe) centre=mesh.sharedMesh.bounds.center;
-                cam.orthographicSize=.219f;
-                cam.transform.SetPositionAndRotation(centre+from.normalized,Quaternion.LookRotation(-from,Vector3.up));
+                bool swim=name.StartsWith("swim-");
+                float rollAngle=swim && !close && name!="swim-side" ? 8f : 0f;
+                cam.orthographicSize=close ? .125f : swim && name!="swim-side" ? .185f : .219f;
+                var focus=close?head.MultiplyPoint3x4(new Vector3(-.016f,.17f,.195f)):centre;
+                cam.transform.SetPositionAndRotation(focus+from.normalized,
+                    Quaternion.LookRotation(-from,Vector3.up)*Quaternion.Euler(0,0,rollAngle));
+                if (!cam.orthographic) cam.transform.position-=cam.transform.right*.041f;
                 sun.transform.rotation=cam.transform.rotation*Quaternion.Euler(37,-29,0);
                 material.SetVector("_Flow",flow);
                 material.SetVector("_Drift",new Vector4(roll,roll*.85f,roll*.52f,sweep));
@@ -171,6 +237,7 @@ namespace OtterLocomotion.EditorTools
                 File.WriteAllBytes(output+name+".png",tex.EncodeToPNG());
                 RenderTexture.active=null;
                 Object.DestroyImmediate(mesh.sharedMesh);
+                if (fringe) Object.DestroyImmediate(tuftMesh.sharedMesh);
             }
             var front=new Vector3(-.97f,.72f,-.87f);
             var dry=new Vector4(.04f,.05f,.08f,.96f);
@@ -182,9 +249,24 @@ namespace OtterLocomotion.EditorTools
             Shot("painted-cruise","prone",side,cruise,-.53f,flat:true,reframe:true);
             Shot("cruise","prone",side,cruise,-.53f);
             Shot("sleek","prone",side,new Vector4(1,.95f,.73f,-.85f),sweep:.55f);
+            // The same coated skin, now shown at three distinct solved poses.
+            var waterline=new Vector3(-1,.012f,1.08f);
+            Shot("swim-before","prone",waterline,cruise,-.53f,reframe:true);
+            Shot("swim-kick","kick",waterline,cruise,-.53f);
+            Shot("swim-tufts","kick",waterline,cruise,-.53f,fringe:true);
+            Shot("swim-recover","recovery",waterline,cruise,-.53f);
+            Shot("swim-fluke","sprint",waterline,new Vector4(1,.95f,.73f,-.85f),sweep:.55f,reframe:true);
+            Shot("swim-side","kick",side,cruise,-.53f,reframe:true);
+            cam.orthographic=false;
+            cam.fieldOfView=23.5f;
+            Shot("swim-portrait","kick",new Vector3(-1,.012f,1.04f),cruise,-.53f,reframe:true,fringe:true);
+            cam.orthographic=true;
+            var portrait=new Vector3(-.51f,.03f,1f);
+            Shot("swim-cheek","kick",portrait,cruise,close:true);
+            Shot("swim-cards","kick",portrait,cruise,close:true,fringe:true);
             cam.targetTexture=null;
             RenderTexture.ReleaseTemporary(target);
-            if (ShaderUtil.ShaderHasError(shader)) throw new InvalidOperationException("Shader error");
+            if (ShaderUtil.ShaderHasError(shader) || ShaderUtil.ShaderHasError(tuftShader)) throw new InvalidOperationException("Shader error");
             Debug.Log("[Coat] Static study complete");
         }
     }
