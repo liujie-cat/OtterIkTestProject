@@ -1,0 +1,54 @@
+{
+  "samples": 45,
+  "heldOut": 16,
+  "seed": 5482,
+  "texture": [
+    512,
+    256
+  ],
+  "source": "procedural stylized locks, scalar contrast",
+  "projection": {
+    "0": {
+      "rmse": 0.014352645800860543,
+      "varianceRetained": 0.0
+    },
+    "1": {
+      "rmse": 0.012473375036488665,
+      "varianceRetained": 0.24472688395432318
+    },
+    "2": {
+      "rmse": 0.010502370039452978,
+      "varianceRetained": 0.4645601410841126
+    },
+    "3": {
+      "rmse": 0.009038479094800067,
+      "varianceRetained": 0.6034236775859178
+    },
+    "4": {
+      "rmse": 0.008165136396389062,
+      "varianceRetained": 0.6763594331537456
+    },
+    "6": {
+      "rmse": 0.007041855250738624,
+      "varianceRetained": 0.7592810653571105
+    },
+    "8": {
+      "rmse": 0.006456725543164887,
+      "varianceRetained": 0.7976232031697108
+    }
+  },
+  "fittedRGBA8": {
+    "rmse": 0.009408220063289063,
+    "varianceRetained": 0.5703142017910003
+  },
+  "lowerRank": {
+    "1": {
+      "rmse": 0.012519263040355973,
+      "varianceRetained": 0.23915954924801552
+    },
+    "2": {
+      "rmse": 0.010616264888081636,
+      "varianceRetained": 0.4528838210548124
+    }
+  }
+}

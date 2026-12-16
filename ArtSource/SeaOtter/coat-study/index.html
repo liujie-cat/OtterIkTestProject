@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海獭 · 剪纸毛簇对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:clamp(18px,4vw,64px);background:#f7f6ee;color:#183b40;font-family:system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1090px;margin:auto}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1{font-size:clamp(22px,3.6vw,36px);letter-spacing:.04em;margin:0 0 8px}
+small{display:block;letter-spacing:.17em;color:#467376;font-size:11px;font-weight:650;margin-bottom:6px}
+nav{border:1px solid #aec2be;border-radius:24px;gap:3px;padding:4px}
+button{font:inherit;font-size:14px;border:none;border-radius:20px;color:inherit;background:none;padding:8px 15px;cursor:pointer}
+[aria-pressed=true]{background:#193f44;color:#fff}
+figure{margin:18px 0 12px;border-radius:20px;overflow:hidden;position:relative;aspect-ratio:1200/760;--pos:44%;background:#badadd}
+img{display:block;width:100%;position:absolute;user-select:none}
+#left{clip-path:inset(0 calc(100% - var(--pos)) 0 0)}
+figure div{position:absolute;top:0;bottom:0;left:var(--pos);width:2px;background:#ffffffbc;pointer-events:none}
+figure div:after{content:'↔';font:600 18px system-ui;display:grid;place-items:center;width:36px;height:36px;position:absolute;top:50%;transform:translate(-50%,-50%);background:white;border-radius:100%;box-shadow:0 1px 8px #17313533}
+input{cursor:ew-resize;touch-action:pan-y;opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0}
+figure:focus-within{outline:3px solid #478580;outline-offset:3px}
+p{margin:0;font-size:15px;line-height:1.75}
+aside{font-size:13px;color:#507173;margin:9px 0}
+b{font-size:13px;position:absolute;top:4%;left:3%;padding:5px 10px;border-radius:16px;background:#fcfbf1dc}
+b:last-of-type{left:auto;right:3%}
+</style>
+<main>
+<header>
+<section><small>SEA OTTER &nbsp; / &nbsp; URP</small><h1>海獭的剪纸毛簇</h1></section>
+<nav aria-label="选择对照组"><button aria-pressed="true">仰漂 · 看胸腹</button><button aria-pressed="false">俯游 · 看背光</button></nav>
+</header>
+<figure>
+<img id="right" src="quiet.png" alt="仰漂时开启毛簇和柔光">
+<img id="left" src="plain.png" alt="仰漂时关闭毛簇和柔光">
+<div></div>
+<b id="a">基础着色</b><b id="b">毛簇与柔光</b>
+<input aria-label="拖动分隔线，比较两种效果" type="range" value="44" min="0" max="100">
+</figure>
+<footer><p id="note">看前爪下方和浅色腹部的边缘。几撮浅色毛尖打破了整齐的色块分界。</p><aside>拖动分隔线，或按 ← →</aside></footer>
+<aside>Unity 静态对照 · 同组使用相同骨骼姿势、灯光和镜头。基础着色使用同一实验材质，关闭毛簇与柔光。俯游组仅改变材质参数。</aside>
+</main>
+<script>
+const el=id=>document.getElementById(id), slider=document.querySelector('input');
+slider.oninput=()=>document.querySelector('figure').style.setProperty('--pos',slider.value+'%');
+const tabs=[...document.querySelectorAll('button')];
+const pairs=[
+ ['plain','quiet','基础着色','毛簇与柔光','看前爪下方和浅色腹部的边缘。几撮浅色毛尖打破了整齐的色块分界。'],
+ ['cruise','sleek','巡航','冲刺中段','看肩背和腰侧。压伏后笔触变淡，脊背上多了一段顺着游动方向延伸的光。']
+];
+tabs.forEach((button,i)=>button.onclick=()=>{
+ const [a,b,l,r,tip]=pairs[i];
+ el('left').src=a+'.png';el('right').src=b+'.png';
+ el('a').textContent=el('left').alt=l;el('b').textContent=el('right').alt=r;el('note').textContent=tip;
+ tabs.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===i)));
+ slider.value=44;slider.oninput();
+});
+</script>
+</html>
