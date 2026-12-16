@@ -71,12 +71,25 @@ Shader "Otter/Study/Paper Coat"
                 float ink=(tex.r-128.0/255.0)/1.45+dot((tex.gba*255.0-128.0)/127.0,i.mode.xyz);
                 ink*=_Mark;
                 float cover=saturate(i.mode.w);
-                // Feather just the edge of the bib using the existing palette ramp.
-                float2 colourUV=i.uv.xy;
-                float bib=smoothstep(.235,.31,colourUV.x)*(1-smoothstep(.355,.46,colourUV.x));
-                colourUV.x+=.26*ink*bib*cover;
-                float3 paint=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,colourUV).rgb;
                 float p=i.state.x;
+                float2 coat=i.uv.zw;
+                // The throat and belly share one ivory panel. A few scoops turn
+                // the clumps into its actual edge instead of spots inside it.
+                float2 colourUV=i.uv.xy;
+                float bib=smoothstep(.225,.29,colourUV.x)*(1-smoothstep(.35,.435,colourUV.x));
+                float ridge=ink*cover;
+                float outside=smoothstep(.41,.80,coat.y);
+                float trim=colourUV.x+(.08+.195*outside)*bib*(max(0,ridge)+.44*min(0,ridge));
+                float folded=.245+.143*smoothstep(.282,.343,trim);
+                colourUV.x=lerp(trim,folded,bib*cover*.76);
+                float3 paint=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,colourUV).rgb;
+                // A single curved cape in warm ochre. Turn its edge up at the
+                // hip and tuck the ends behind the shoulder instead of tiling it.
+                float arch=coat.x-.48;
+                float hem=.302-.68*arch*arch+.09*ridge;
+                float saddle=1-smoothstep(hem-.012,hem+.012,coat.y);
+                float mantle=cover*(1-smoothstep(.25,.38,colourUV.x));
+                paint*=1+mantle*lerp(float3(-.075,-.10,-.09),float3(.215,.205,.145),saddle);
                 float3 n=normalize(i.n);
                 float3 v=GetWorldSpaceNormalizeViewDir(i.world);
                 Light key=GetMainLight(i.shadow);
@@ -87,12 +100,20 @@ Shader "Otter/Study/Paper Coat"
                 float orient=dx.x*dy.y-dy.x*dx.y<0 ? -1 : 1;
                 float3 t=(ddx(i.world)*dy.y-ddy(i.world)*dx.y)*orient;
                 t=SafeNormalize((t-n*dot(t,n))*1e6);
-                float3 comb=SafeNormalize(t+.29*i.state.y*orient*cross(n,t)+(.31-.24*p)*n);
+                // In the still coat the shoulder fans down and the rear turns
+                // upward. Water combs these directions back towards the spine.
+                float fan=(.45-smoothstep(.29,.69,coat.x))*smoothstep(.03,.4,coat.y);
+                float sweep=.28*i.state.y+.63*fan*(1-p);
+                float3 comb=SafeNormalize(t+sweep*orient*cross(n,t)+(.31-.24*p+.19*ridge)*n);
                 float nl=dot(n,key.direction);
                 float day=lerp(smoothstep(-.12,.07,nl+ink*cover*.24),saturate(.5+.5*nl),.38)*key.shadowAttenuation;
                 float wash=smoothstep(.56,.85,nl+ink*cover*.36);
                 float3 lighting=lerp(float3(.54,.56,.63),float3(1,.94,.86),day);
                 lighting+=wash*float3(.15,.145,.13);
+                float cut=smoothstep(.23,.31,nl+.36*ridge);
+                float3 paper=lerp(float3(.49,.49,.57),float3(.94,.885,.84),cut*key.shadowAttenuation);
+                paper+=float3(.20,.18,.139)*smoothstep(.70,.79,nl+.28*ridge)*key.shadowAttenuation;
+                lighting=lerp(lighting,paper,.60*cover);
                 lighting*=.88+.12*smoothstep(.09,.61,dot(n,v));
                 float3 rgb=paint*lighting*lerp(1.0.xxx,key.color,.44);
                 // An asymmetrical, broad cut-paper light band. Gate off eyes and paws.
@@ -101,8 +122,10 @@ Shader "Otter/Study/Paper Coat"
                             *smoothstep(.45,.96,dot(n,h))*(.2+.8*day);
                 float crest=smoothstep(.72,.94,shine+ink*.22)*smoothstep(.7,.97,dot(n,h));
                 float back=1-smoothstep(.3,.68,i.state.z);
-                float3 locks=rgb*float3(1.16,1.11,1.05)+float3(.072,.036,.017);
-                rgb+=cover*ink*locks;
+                float3 locks=rgb*float3(1.25,1.11,.93)+float3(.075,.039,.017);
+                float ivory=smoothstep(.305,.405,colourUV.x);
+                rgb+=max(0,ridge)*locks*(1-.52*ivory);
+                rgb*=1+min(0,ridge)*float3(1.00,1.24,1.38);
                 rgb+=cover*_Sheen*float3(1,.85,.73)*((.016+.05*p)*sheen+.041*p*crest)*(.53+.47*back);
                 // The shoulder-to-tail glint has a finite lifetime and follows the coat UVs.
                 float along=(i.uv.z-lerp(-.16,1.16,_Drift.w))/.235;

@@ -21,12 +21,36 @@ namespace OtterLocomotion
         // A single pulse on acceleration, not a continuously scrolling texture.
         const float SweepSeconds = .34f;
         float sweep = 1f, loft;
+        public const string Bib = "CoatBib", Mantle = "CoatMantle";
+        [Range(0,1), Tooltip("Set to zero to keep the painted coat without changing the silhouette.")]
+        public float relief = 1f;
+        int bib = -1, mantle = -1;
         bool armed;
         bool ready;
+
+        // Both keys partition one displacement field. Fluke pressure flattens
+        // the coat promptly; the existing filtered loft delays its return.
+        public static Vector2 Lift(Vector4 flow)
+        {
+            float recovery = Mathf.Lerp(.38f,1f,Mathf.Clamp01(.5f+.5f*flow.w));
+            float bibPressure = Mathf.Lerp(flow.x,flow.y,.46f);
+            float mantlePressure = .15f*flow.x+.42f*flow.y+.43f*flow.z;
+            return recovery * new Vector2(1f-Mathf.SmoothStep(0,1,Mathf.Clamp01(bibPressure)),
+                1f-Mathf.SmoothStep(0,1,Mathf.Clamp01(mantlePressure)));
+        }
+
+        void OnDisable()
+        {
+            if (!skin) return;
+            if (bib >= 0) skin.SetBlendShapeWeight(bib,0);
+            if (mantle >= 0) skin.SetBlendShapeWeight(mantle,0);
+        }
 
         public void Bind(SkinnedMeshRenderer target, OtterLocomotionBrain owner)
         {
             skin = target;
+            bib = skin.sharedMesh.GetBlendShapeIndex(Bib);
+            mantle = skin.sharedMesh.GetBlendShapeIndex(Mantle);
             brain = owner;
             limbs = owner.GetComponent<LimbStrokeAnimator>();
             rider = owner.GetComponent<PathRider>();
@@ -81,7 +105,11 @@ namespace OtterLocomotion
             ready = true;
             loft = Mathf.Lerp(loft,1f-2f*pressure[1],1f-Mathf.Exp(-dt/.35f));
             skin.GetPropertyBlock(props);
-            props.SetVector(Flow,new Vector4(pressure[0],pressure[1],pressure[2],loft));
+            var flow = new Vector4(pressure[0],pressure[1],pressure[2],loft);
+            Vector2 lift = Lift(flow) * (100f * Mathf.Clamp01(relief));
+            if (bib >= 0) skin.SetBlendShapeWeight(bib,lift.x);
+            if (mantle >= 0) skin.SetBlendShapeWeight(mantle,lift.y);
+            props.SetVector(Flow,flow);
             props.SetVector(Drift,new Vector4(shear[0],shear[1],shear[2],sweep));
             skin.SetPropertyBlock(props);
         }

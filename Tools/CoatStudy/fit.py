@@ -5,55 +5,48 @@ import json
 import sys
 import numpy as np
 from PIL import Image
+from locks import LOCKS
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT/'Assets/ArtResource/Otter/CoatStudy'
 DOC = ROOT/'ArtSource/SeaOtter/coat-study'
 W, H = 512, 256
-rng = np.random.default_rng(5482)
 
-# Sparse cut-paper locks. A root, a curved taper and two offset tips form one
-# graphic mark. Coordinates are fixed in the coat, even when the marks bend.
-def locks():
-    # (root along the body, distance from spine, length, half width,
-    # downward sweep, signed contrast). Leave broad fields of solid colour.
-    groups=[
-        (89,31,46,6,.28,.12), (187,16,68,6,.11,.19),
-        (233,59,83,7,.13,.27), (321,37,52,5,.06,.16),
-        (134,91,39,5,.26,.18), (256,109,41,5,.02,-.12),
-        (80,121,36,6,.15,.16), (187,129,55,6,.21,.26),
-        (291,145,37,5,-.22,.14), (344,94,52,6,-.15,.18),
-        (49,197,37,5,.04,-.09), (94,211,40,6,-.16,.18),
-        (149,202,47,8,-.17,.22), (179,227,34,5,-.11,-.10),
-        (237,214,42,5,-.22,.13), (285,193,37,5,-.21,-.09),
-        (213,246,26,4,-.09,.09), (117,244,24,4,-.22,-.09)]
-    for x,y,r,b,angle,ink in groups:
-        bow=rng.uniform(-.7,.7)
-        yield x,y,r,b,angle,bow,ink
-        yield x+.12*r,y+b*1.5,r*.65,b*.57,angle-.07,bow,ink*.88
-        yield x+.29*r,y-b*1.32,r*.49,b*.45,angle+.04,bow,ink*.73
-
-marks=list(locks())
-def sample(press, shear, fluff,aligned=False):
+def sample(press, shear, fluff, aligned=False):
     field=np.zeros((H,W),dtype=np.float32)
-    for x,y,r,b,angle,bow,ink in marks:
-        x1,x2=max(0,int(x)),min(W,int(x+1.26*r)+2)
-        y1,y2=max(0,int(y-4*b-r*.35)),min(H,int(y+4*b+r*.35)+2)
+    # The larger motion lives in the shader's UVs. Keep sharp overlaps
+    # almost registered so that a small basis can carry them without ghosts.
+    stretch=1+.014*press-.008*fluff if aligned else 1+.14*press-.06*fluff
+    spread=1-.034*press+.019*fluff if aligned else 1-.33*press+.12*fluff
+    bend=.007*shear if aligned else .066*shear
+    for x,y,r,b,angle,bow,ink,edge in LOCKS:
+        x1,x2=x,min(W,x+int(1.3*r)+5)
+        margin=int(3.5*b+r*(abs(angle)+.19))
+        y1,y2=max(0,y-margin),min(H,y+margin+1)
         v,u=np.ogrid[y1:y2,x1:x2]
-        t=(u-x)/(r*(1+.035*press-.014*fluff if aligned else 1+.14*press-.06*fluff))
-        w=b*(1-.075*press+.045*fluff if aligned else 1-.33*press+.12*fluff)
-        tilt=(angle*(1-.10*press)+.012*shear if aligned else angle*(1-.48*press)+.066*shear)
-        c=(v-y-r*t*tilt)/w-bow*t*(1-t)*2
-        def tip(t,c):
-            z=np.clip(t,0,1)
-            return np.minimum(3*t,1-z**1.4-np.abs(c)**1.45+np.minimum(0,1-t)*3)
-        d=tip(t,c)
-        opacity=np.clip(.5+d*5,0,1)*np.clip(t*2.6,0,1)
+        t=(u-x)/(r*stretch)
+        w=b*spread
+        tilt=angle*(1-(.035 if aligned else .48)*press)+bend
+        c=edge*((v-y-r*t*tilt)/w-bow*t*(1-t)*4)
+
+        # Joined, asymmetric tips. The undercut is made from the same curved
+        # outline, so it stays attached to its upper sheet during a roll.
+        def sheet(t,c):
+            def tip(q,j):
+                return (1-q)*(1+.48*q)-np.abs(j)**1.48
+            d=np.maximum.reduce([
+                tip(t,(c+.13-.19*t)/.77),
+                tip(t/.75,(c-.53-.24*t)/.57),
+                tip(t/.59,(c+.73+.28*t)/.43)])
+            return np.clip(.5+d*w*.54,0,1)*np.clip(t*4,0,1)
+        top=sheet(t,c)
+        under=sheet(t-.035,c-.146)*np.clip((t-.19)*2.2,0,1)
         region=field[y1:y2,x1:x2]
-        pigment=ink*(1-.40*press+.16*fluff)*(1 if r>22 else .65)
-        if aligned:
-            pigment*=1+.19*shear*np.clip(c,-1,1)+.22*fluff*bow-.19*press
-        region+=opacity*(pigment-region*.84)
+        shade=ink*(1-.45*press+.12*fluff)
+        rim=np.clip((.45-c)*1.42,0,1)
+        pigment=shade*(.55+.45*rim+.13*shear*np.clip(c,-1,1)+.17*fluff*bow)
+        region+=under*(-shade*(.43+.11*fluff)-region)
+        region+=top*(pigment-region)
     return (.5+field).ravel()
 
 def features(controls):
@@ -84,7 +77,7 @@ def decode(k):
     return (data[0]-128/255)/1.45+.5+(features(test)@C[:,:k])@M8[:k]
 def stats(y):
     return dict(rmse=float(np.sqrt(np.mean((Y-y)**2))),varianceRetained=float(1-np.sum((Y-y)**2)/np.sum((Y-mean)**2)))
-report=dict(samples=len(X),heldOut=len(Y),seed=5482,texture=[W,H],source='procedural stylized locks, scalar contrast',
+report=dict(samples=len(X),heldOut=len(Y),testSeed=711,texture=[W,H],source='overlapping cut paper locks, scalar contrast',
             projection={k:stats(mean+((Y-mean)@B[:k].T)@B[:k]) for k in (0,1,2,3,4,6,8)},
             fittedRGBA8=stats(decode(3)), lowerRank={k:stats(decode(k)) for k in (1,2)})
 # The regression is evaluated per vertex. Interpolate the three weights over

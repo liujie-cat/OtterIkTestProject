@@ -1,54 +1,54 @@
 {
   "samples": 45,
   "heldOut": 16,
-  "seed": 5482,
+  "testSeed": 711,
   "texture": [
     512,
     256
   ],
-  "source": "procedural stylized locks, scalar contrast",
+  "source": "overlapping cut paper locks, scalar contrast",
   "projection": {
     "0": {
-      "rmse": 0.014352645800860543,
+      "rmse": 0.016210838155868417,
       "varianceRetained": 0.0
     },
     "1": {
-      "rmse": 0.012473375036488665,
-      "varianceRetained": 0.24472688395432318
+      "rmse": 0.013994903785187866,
+      "varianceRetained": 0.25470382183044193
     },
     "2": {
-      "rmse": 0.010502370039452978,
-      "varianceRetained": 0.4645601410841126
+      "rmse": 0.01264835141235589,
+      "varianceRetained": 0.39122486379253263
     },
     "3": {
-      "rmse": 0.009038479094800067,
-      "varianceRetained": 0.6034236775859178
+      "rmse": 0.01214328451119843,
+      "varianceRetained": 0.4388726968179055
     },
     "4": {
-      "rmse": 0.008165136396389062,
-      "varianceRetained": 0.6763594331537456
+      "rmse": 0.011721145129277348,
+      "varianceRetained": 0.47720774286371115
     },
     "6": {
-      "rmse": 0.007041855250738624,
-      "varianceRetained": 0.7592810653571105
+      "rmse": 0.010528410789036043,
+      "varianceRetained": 0.5781921059426596
     },
     "8": {
-      "rmse": 0.006456725543164887,
-      "varianceRetained": 0.7976232031697108
+      "rmse": 0.009980785869756115,
+      "varianceRetained": 0.6209307669566295
     }
   },
   "fittedRGBA8": {
-    "rmse": 0.009408220063289063,
-    "varianceRetained": 0.5703142017910003
+    "rmse": 0.01234994447270246,
+    "varianceRetained": 0.41961113730205446
   },
   "lowerRank": {
     "1": {
-      "rmse": 0.012519263040355973,
-      "varianceRetained": 0.23915954924801552
+      "rmse": 0.014015863400829807,
+      "varianceRetained": 0.25246974873602934
     },
     "2": {
-      "rmse": 0.010616264888081636,
-      "varianceRetained": 0.4528838210548124
+      "rmse": 0.012690635933018932,
+      "varianceRetained": 0.3871476852818605
     }
   }
 }

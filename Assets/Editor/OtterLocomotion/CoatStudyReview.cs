@@ -30,7 +30,10 @@ namespace OtterLocomotion.EditorTools
             var ordered = Remap(target, model);
             var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialFile);
             if (!material) throw new InvalidOperationException("Missing PaperCoat material.");
+            var weights = Enumerable.Range(0,target.sharedMesh.blendShapeCount)
+                .Select(target.GetBlendShapeWeight).ToArray();
             target.sharedMesh = model.sharedMesh;
+            for (int k=0;k<weights.Length;k++) target.SetBlendShapeWeight(k,weights[k]);
             target.bones = ordered;
             target.sharedMaterial = material;
             target.gameObject.AddComponent<CoatMotion>().Bind(target,brain);
@@ -39,16 +42,18 @@ namespace OtterLocomotion.EditorTools
         static Transform[] Remap(SkinnedMeshRenderer target, SkinnedMeshRenderer model)
         {
             var bones = target.bones.ToDictionary(b => b.name);
-            if (target.sharedMesh.blendShapeCount != model.sharedMesh.blendShapeCount)
+            if (target.sharedMesh.blendShapeCount+2 != model.sharedMesh.blendShapeCount
+                || model.sharedMesh.GetBlendShapeIndex(CoatMotion.Bib)<0
+                || model.sharedMesh.GetBlendShapeIndex(CoatMotion.Mantle)<0)
                 throw new InvalidOperationException("Expected the smooth SeaOtter skin.");
-            for (int k=0; k<model.sharedMesh.blendShapeCount; k++)
+            for (int k=0; k<target.sharedMesh.blendShapeCount; k++)
                 if (target.sharedMesh.GetBlendShapeName(k)!=model.sharedMesh.GetBlendShapeName(k))
                     throw new InvalidOperationException("Chest fold order changed.");
             return model.bones.Select(b => bones[b.name]).ToArray();
         }
 
         // CPU replay for static study cards only. Runtime uses the original skinned renderer.
-        static Mesh Pose(SkinnedMeshRenderer model, string clip)
+        static Mesh Pose(SkinnedMeshRenderer model, string clip, Vector2 lift)
         {
             string path = "ArtSource/SeaOtter/coat-study/"+clip+".txt";
             var matrices = File.ReadLines(path).Select(line=>line.Split(' ')).ToDictionary(cols=>cols[0],cols=>{
@@ -63,9 +68,15 @@ namespace OtterLocomotion.EditorTools
             for (int k=0; k<source.blendShapeCount; k++)
             {
                 var dv=new Vector3[v.Length];
-                float amount=matrices["shape_"+source.GetBlendShapeName(k)][0];
-                source.GetBlendShapeFrameVertices(k,0,dv,null,null);
-                for(int j=0;j<v.Length;j++) v[j]+=amount*dv[j];
+                var dn=new Vector3[v.Length];
+                var name=source.GetBlendShapeName(k);
+                float amount=name==CoatMotion.Bib ? lift.x : name==CoatMotion.Mantle ? lift.y
+                    : matrices["shape_"+name][0];
+                source.GetBlendShapeFrameVertices(k,0,dv,dn,null);
+                for(int j=0;j<v.Length;j++) {
+                    v[j]+=amount*dv[j];
+                    n[j]+=amount*dn[j];
+                }
             }
             for(int j=0;j<v.Length;j++)
             {
@@ -82,6 +93,21 @@ namespace OtterLocomotion.EditorTools
             var mesh = new Mesh {vertices=v,normals=n,uv=source.uv,uv2=source.uv2,uv3=source.uv3,triangles=source.triangles};
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        static void CheckRelief(Mesh mesh)
+        {
+            var bib=new Vector3[mesh.vertexCount];
+            var mantle=new Vector3[mesh.vertexCount];
+            mesh.GetBlendShapeFrameVertices(mesh.GetBlendShapeIndex(CoatMotion.Bib),0,bib,null,null);
+            mesh.GetBlendShapeFrameVertices(mesh.GetBlendShapeIndex(CoatMotion.Mantle),0,mantle,null,null);
+            float peak=0;
+            for(int i=0;i<mesh.vertexCount;i++)
+                peak=Mathf.Max(peak,(bib[i]+mantle[i]).magnitude);
+            if (!(peak>0) || CoatMotion.Lift(new Vector4(0,0,0,1))!=Vector2.one
+                || CoatMotion.Lift(new Vector4(1,1,1,-1))!=Vector2.zero)
+                throw new InvalidDataException("Check the imported coat keys and pressure range.");
+            Debug.Log($"[Coat] Max combined delta in mesh units {peak:G6}");
         }
 
         // Batch-only. No scene writes, live animation or frame scans.
@@ -106,7 +132,8 @@ namespace OtterLocomotion.EditorTools
                 .GetComponentInChildren<SkinnedMeshRenderer>(true);
             Remap(baseSkin, model);
             var src=model.sharedMesh;
-            Debug.Log($"[Coat] {src.vertexCount} vertices, {src.triangles.Length/3} tris, {src.uv2.Length} coat UVs, {src.uv3.Length} masks, {model.bones.Length} bones, {src.blendShapeCount} folds");
+            CheckRelief(src);
+            Debug.Log($"[Coat] {src.vertexCount} vertices, {src.triangles.Length/3} tris, {src.uv2.Length} coat UVs, {src.uv3.Length} masks, {model.bones.Length} bones, {src.blendShapeCount} shapes");
             if (src.uv2.Length!=src.vertexCount || src.uv3.Length!=src.vertexCount || src.triangles.Length!=7996*3) throw new InvalidDataException();
             var cam=new GameObject("Camera").AddComponent<Camera>();
             cam.clearFlags=CameraClearFlags.SolidColor;
@@ -123,10 +150,15 @@ namespace OtterLocomotion.EditorTools
             var target=RenderTexture.GetTemporary(1200,760,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Default,4);
             var tex=new Texture2D(1200,760,TextureFormat.RGB24,false);
             cam.targetTexture=target;
-            void Shot(string name,Vector3 from,Vector4 flow,float roll=0,bool bare=false,float sweep=1)
+            Vector3 centre=default;
+            void Shot(string name,string pose,Vector3 from,Vector4 flow,float roll=0,bool bare=false,
+                float sweep=1,bool flat=false,bool reframe=false)
             {
+                var lift=flat || bare ? Vector2.zero : CoatMotion.Lift(flow);
+                mesh.sharedMesh=Pose(model,pose,lift);
+                if (reframe) centre=mesh.sharedMesh.bounds.center;
                 cam.orthographicSize=.219f;
-                cam.transform.SetPositionAndRotation(mesh.sharedMesh.bounds.center+from.normalized,Quaternion.LookRotation(-from,Vector3.up));
+                cam.transform.SetPositionAndRotation(centre+from.normalized,Quaternion.LookRotation(-from,Vector3.up));
                 sun.transform.rotation=cam.transform.rotation*Quaternion.Euler(37,-29,0);
                 material.SetVector("_Flow",flow);
                 material.SetVector("_Drift",new Vector4(roll,roll*.85f,roll*.52f,sweep));
@@ -138,17 +170,18 @@ namespace OtterLocomotion.EditorTools
                 tex.Apply();
                 File.WriteAllBytes(output+name+".png",tex.EncodeToPNG());
                 RenderTexture.active=null;
+                Object.DestroyImmediate(mesh.sharedMesh);
             }
-            mesh.sharedMesh=Pose(model,"rest");
             var front=new Vector3(-.97f,.72f,-.87f);
             var dry=new Vector4(.04f,.05f,.08f,.96f);
-            Shot("quiet",front,dry);
-            Shot("plain",front,dry,0,true);
-            Object.DestroyImmediate(mesh.sharedMesh);
-            mesh.sharedMesh=Pose(model,"prone");
+            Shot("plain","rest",front,dry,bare:true,reframe:true);
+            Shot("painted","rest",front,dry,flat:true);
+            Shot("quiet","rest",front,dry);
             var side=new Vector3(-1,.53f,.45f);
-            Shot("cruise",side,new Vector4(.31f,.26f,.20f,.35f),-.53f);
-            Shot("sleek",side,new Vector4(1,.95f,.73f,-.85f),sweep:.55f);
+            var cruise=new Vector4(.31f,.26f,.20f,.35f);
+            Shot("painted-cruise","prone",side,cruise,-.53f,flat:true,reframe:true);
+            Shot("cruise","prone",side,cruise,-.53f);
+            Shot("sleek","prone",side,new Vector4(1,.95f,.73f,-.85f),sweep:.55f);
             cam.targetTexture=null;
             RenderTexture.ReleaseTemporary(target);
             if (ShaderUtil.ShaderHasError(shader)) throw new InvalidOperationException("Shader error");
