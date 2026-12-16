@@ -9,46 +9,46 @@
   "source": "overlapping cut paper locks, scalar contrast",
   "projection": {
     "0": {
-      "rmse": 0.0074979209913310545,
+      "rmse": 0.008638711008251492,
       "varianceRetained": 0.0
     },
     "1": {
-      "rmse": 0.003708101721863471,
-      "varianceRetained": 0.755419651688734
+      "rmse": 0.004486578730868076,
+      "varianceRetained": 0.7302678619346568
     },
     "2": {
-      "rmse": 0.002403162876668982,
-      "varianceRetained": 0.8972729791415327
+      "rmse": 0.002821157303095209,
+      "varianceRetained": 0.8933510182600991
     },
     "3": {
-      "rmse": 0.0017258310978388754,
-      "varianceRetained": 0.9470196453596322
+      "rmse": 0.002135292585825908,
+      "varianceRetained": 0.9389034210877137
     },
     "4": {
-      "rmse": 0.0011583774034988246,
-      "varianceRetained": 0.9761318677941598
+      "rmse": 0.001431907081344522,
+      "varianceRetained": 0.9725253744474237
     },
     "6": {
-      "rmse": 0.0008823540912595773,
-      "varianceRetained": 0.9861514568689138
+      "rmse": 0.0009778727639456464,
+      "varianceRetained": 0.9871865284530627
     },
     "8": {
-      "rmse": 0.0006862273856115646,
-      "varianceRetained": 0.9916236585625715
+      "rmse": 0.0008349666697782279,
+      "varianceRetained": 0.9906579887099345
     }
   },
   "fittedRGBA8": {
-    "rmse": 0.001763144867628576,
-    "varianceRetained": 0.944703928881631
+    "rmse": 0.0021964620399297125,
+    "varianceRetained": 0.9353528307975097
   },
   "lowerRank": {
     "1": {
-      "rmse": 0.003723916989164227,
-      "varianceRetained": 0.7533289040674226
+      "rmse": 0.0045145183548197755,
+      "varianceRetained": 0.7268979534191398
     },
     "2": {
-      "rmse": 0.002429208662599027,
-      "varianceRetained": 0.8950341751884325
+      "rmse": 0.0028669190046427206,
+      "varianceRetained": 0.8898630727881873
     }
   }
 }

@@ -29,17 +29,21 @@ input{cursor:ew-resize;touch-action:pan-y;opacity:0;margin:0}
 figure:focus-within{outline:3px solid #478580;outline-offset:3px}
 figure button{position:absolute;top:4%;background:#fcfbf1e6;padding:5px 13px;font-size:13px;font-weight:640}
 #a{left:3%}#b{right:3%}
+[hidden]{display:none}
+#mode button:last-child{order:-1}
+#mode button{padding-inline:12px}
 aside{color:#587575;font-size:13px;margin:8px 0}
 p{margin:0}
 @media(max-width:620px){button{padding:6px 10px;font-size:13px}figure button{padding:4px 9px;font-size:12px}.line:after{width:28px;height:28px}footer{gap:0}}
 </style>
 <main>
 <header>
-<div><small>SEA OTTER &nbsp; / &nbsp; SWIM STUDY &nbsp; 03</small><h1>水中姿态与剪纸毛簇</h1></div>
-<nav id="pose" aria-label="姿势"><button>仰漂</button><button>俯游</button></nav>
+<div><small>SEA OTTER &nbsp; / &nbsp; COAT STUDY &nbsp; 04</small><h1>从额头到肚皮的剪纸毛簇</h1></div>
+<nav id="region" aria-label="浅色毛发特写"><button>脸颊</button><button>正脸</button><button>头顶</button><button>胸腹</button><button>仰漂</button></nav>
+<nav id="pose" hidden aria-label="姿势"><button>仰漂</button><button>俯游</button></nav>
 </header>
 <section>
-<nav id="mode" aria-label="对照内容"><button>前后版本</button><button>只看形变</button><button>压伏</button><button>水中姿态</button><button>蹬水与回收</button><button>海豚泳</button><button>脸颊插片</button></nav>
+<nav id="mode" aria-label="对照内容"><button>前后版本</button><button>只看形变</button><button>压伏</button><button>水中姿态</button><button>蹬水与回收</button><button>海豚泳</button><button>脸颊插片</button><button>浅色毛簇</button></nav>
 <button id="zoom" aria-pressed="false">局部放大 ×2</button>
 </section>
 <figure>
@@ -57,7 +61,9 @@ p{margin:0}
 const el=id=>document.getElementById(id);
 const slider=document.querySelector('input'), view=document.querySelector('figure');
 const modes=[...el('mode').children], poses=[...el('pose').children];
-let pose=1,mode=3;
+const regions=[...el('region').children];
+const lightCoat=7;
+let pose=1,mode=lightCoat,region=0;
 const cards=[
  [['first','quiet','上一版','新版','前爪下方，几撮奶白色腹毛盖住深色侧腹。'],
   ['first-cruise','cruise','上一版','新版','肩上的毛簇向下散开，沿着腰背转向尾根。']],
@@ -67,7 +73,12 @@ const cards=[
  [null,['swim-before','swim-kick','旧姿势','蹬水','观察手腕与腹部留出的空隙，以及双蹼的展开。']],
  [null,['swim-kick','swim-recover','蹬水','回收','后蹼在推水时打开，随后放平，沿水流收回。']],
  [null,['swim-kick','swim-fluke','巡航蹬水','海豚泳','加速后前臂收紧，后蹼随脊柱伸展。']],
- [null,['swim-cheek','swim-cards','关闭插片','开启插片','看画面右侧耳朵下方，几撮奶白色毛尖覆盖了浅棕颈部。']]
+ [null,['swim-cheek','swim-cards','关闭插片','开启插片','看画面右侧耳朵下方，几撮奶白色毛尖覆盖了浅棕颈部。']],
+ [['before-cards','swim-cards','原版','浅色毛簇','眼角的短毛向耳根散开，脸颊的毛尖顺着胡须往后走。','42% 42%'],
+  ['before-face','coat-face','原版','浅色毛簇','额头的毛流从鼻梁向两侧展开，眼窝和口鼻留白。','46% 41%'],
+  ['before-crown','coat-crown','原版','浅色毛簇','从头顶看，毛簇沿头骨转向后颈。','35% 46%'],
+  ['before-belly','coat-belly','原版','浅色毛簇','沿前爪之间往下看，短胸毛过渡到较长的奶白色腹毛。','48% 46%'],
+  ['before-quiet','quiet','原版','浅色毛簇','看仰漂时的脸颊和前爪下方，检查浅色毛簇在全身画面中的分量。','40% 36%']]
 ];
 const captions=[
  '同姿势的两版 Unity 静帧。新版调整了毛簇、明暗分区和表层形变。',
@@ -76,7 +87,8 @@ const captions=[
  '相同材质与相机。左图为旧版材质展示用姿势，右图取自新版巡航推水段。两张快照的划水相位不同。',
  '同一次巡航中的两个实际 IK 快照。按图内标签查看完整轮廓。',
  '分别取巡航与海豚泳的骨骼姿势。毛发压力与光带位置为静帧手动设定。',
- '相同姿势与光照。每侧一张四边形，合计四个三角面。毛尖由着色器裁切。'
+ '相同姿势与光照。每侧一张四边形，合计四个三角面。毛尖由着色器裁切。',
+ '同一姿势、镜头和灯光下的 Unity 静帧。两版使用相同的网格面数和贴图尺寸。'
 ];
 function wipe(x){
  slider.value=x;
@@ -84,20 +96,25 @@ function wipe(x){
  view.querySelector('.line').hidden=x==0||x==100;
 }
 function show(){
- const [a,b,l,r,tip]=cards[mode][pose];
+ const detail=mode===lightCoat;
+ el('pose').hidden=detail;
+ el('region').hidden=!detail;
+ regions.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===region)));
+ const [a,b,l,r,tip,focus]=cards[mode][detail?region:pose];
  el('left').src=a+'.png';el('right').src=b+'.png';
  el('a').textContent=el('left').alt=l;el('b').textContent=el('right').alt=r;
  el('note').textContent=tip;el('caption').textContent=captions[mode];
  poses.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===pose)));
  modes.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===mode)));
- view.style.setProperty('--focus',mode===6?'63% 54%':pose?'54% 31%':'43% 52%');
- wipe(mode===6?62:pose?48:38);
+ view.style.setProperty('--focus',focus||(mode===6?'63% 54%':pose?'54% 31%':'43% 52%'));
+ wipe(detail?region===4?34:44:mode===6?62:pose?48:38);
 }
 slider.oninput=()=>wipe(slider.value);
 el('a').onclick=()=>wipe(slider.value==100?50:100);
 el('b').onclick=()=>wipe(slider.value==0?50:0);
+regions.forEach((t,i)=>t.onclick=()=>{region=i;show()});
 poses.forEach((t,i)=>t.onclick=()=>{pose=i;if(!pose&&mode>=2)mode=0;show()});
-modes.forEach((t,i)=>t.onclick=()=>{mode=i;if(mode>=2)pose=1;show()});
+modes.forEach((t,i)=>t.onclick=()=>{mode=i;if(mode!==lightCoat&&!cards[mode][pose])pose=1;show()});
 el('zoom').onclick=()=>{
  const large=view.classList.toggle('enlarged');
  el('zoom').textContent=large?'恢复全身':'局部放大 ×2';

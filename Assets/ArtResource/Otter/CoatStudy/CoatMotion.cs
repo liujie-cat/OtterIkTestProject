@@ -8,6 +8,7 @@ namespace OtterLocomotion
     {
         static readonly int Flow = Shader.PropertyToID("_Flow");
         static readonly int Drift = Shader.PropertyToID("_Drift");
+        static readonly int IvoryLocks = Shader.PropertyToID("_IvoryLocks");
         readonly Transform[] spine = new Transform[3];
         readonly Vector3[] previous = new Vector3[3];
         readonly Quaternion[] orientation = new Quaternion[3];
@@ -17,6 +18,10 @@ namespace OtterLocomotion
         Mesh transientCards;
         [Tooltip("Show the two optional cheek cards.")]
         public bool cheekTufts = true;
+        [Range(0,1.5f), Tooltip("Contrast of the short locks on the brow, crown and cheeks.")]
+        public float faceFur = 1f;
+        [Range(0,1.5f), Tooltip("Contrast of the pale locks from the chest down the belly.")]
+        public float bellyFur = 1f;
 
         public void AttachTufts(MeshRenderer cards, Mesh mesh)
         {
@@ -127,6 +132,7 @@ namespace OtterLocomotion
             if (bib >= 0) skin.SetBlendShapeWeight(bib,lift.x);
             if (mantle >= 0) skin.SetBlendShapeWeight(mantle,lift.y);
             props.SetVector(Flow,flow);
+            props.SetVector(IvoryLocks,new Vector4(faceFur,bellyFur,0,0));
             props.SetVector(Drift,new Vector4(shear[0],shear[1],shear[2],sweep));
             skin.SetPropertyBlock(props);
             if (tufts)

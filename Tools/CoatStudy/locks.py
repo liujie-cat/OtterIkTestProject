@@ -1,10 +1,12 @@
 """Shared art direction in the 512 by 256 mirrored coat chart.
 
-U runs from nape to tail. V runs from spine to belly. Rows are painted
+U is zero at the nape and increases toward the tail. The first 110
+columns continue forward over the head. V runs from spine to belly. Rows are painted
 from the rear forward, so nearer locks overlap the base of later ones.
 """
 # root u,v, length, half width, slope, arc (in half widths), ink, raised edge
 # The arcs turn over the hip, break down at the shoulder and sweep out under the bib.
+NAPE = 110
 LOCKS = [
     (345,  67, 44,  8, -.27,  .25, .10,  1),
     (281,  60, 68, 13,  .27,  .04, .19,  1),
@@ -24,4 +26,45 @@ LOCKS = [
     (124, 221, 62, 15, -.46,  .34, .21, -1),
     ( 91, 230, 47, 11, -.27,  .29, .12, -1),
     (152, 240, 53, 10, -.06,  .18, .13, -1),
+]
+
+# Short surface marks. Leave the body relief and the skull geometry alone.
+# The crown opens outward from the brow, the cheek fans around the ear.
+HEAD = [
+    (-16,  44, 36, 11,  .14, -.22, .16,  1),
+    (-25,  77, 49, 12,  .03, -.25, .17,  1),
+    (-36,   5, 51, 14,  .21, -.10, .16,  1),
+    (-47,  37, 49, 14,  .34,  .15, .20,  1),
+    (-54,  65, 39,  8,  .23, -.37, .16,  1),
+    (-69,  17, 47, 14,  .29, -.22, .20,  1),
+    (-83,  40, 41, 10,  .42, -.14, .18,  1),
+    (-89,  18, 32, 12,  .39,  .15, .14,  1),
+    (-86,   0, 40, 10,  .01, -.11, .13, -1),
+    (-50,  97, 29,  8, -.45,  .22, .17,  1),
+    (-64, 115, 34, 10, -.24, -.25, .20,  1),
+    (-45, 127, 51, 13,  .15,  .28, .21,  1),
+    (-65, 140, 49, 12,  .41,  .13, .23,  1),
+    (-80, 135, 36, 10, -.25, -.23, .18,  1),
+    (-72, 169, 47, 11,  .21, -.16, .18,  1),
+    (-59, 202, 56, 10, -.20, -.25, .16, -1),
+    (-30, 235, 51, 16, -.22, -.19, .18, -1),
+]
+
+# Long, tapered cream tufts under the chin, between the paws and down the belly.
+# The folded edge at v=256 is the centre line.
+BELLY = [
+    (284, 251, 48, 12, -.08,  .11, .16, -1),
+    (255, 255, 47, 11, -.04, -.13, .22, -1),
+    (250, 233, 45, 12, -.25, -.10, .19, -1),
+    (222, 247, 55, 15, -.21,  .23, .21, -1),
+    (198, 230, 49, 10, -.06, -.32, .22, -1),
+    (177, 252, 63, 16, -.11, -.07, .21, -1),
+    (135, 253, 54, 10,  .04,  .15, .18, -1),
+    (103, 241, 57, 10, -.19, -.24, .21, -1),
+    ( 78, 255, 54, 14, -.23, -.17, .21, -1),
+    ( 56, 218, 45, 12, -.28, -.26, .20, -1),
+    ( 34, 238, 58, 13, -.29, -.17, .19, -1),
+    ( 13, 255, 62, 14, -.21,  .14, .18, -1),
+    ( -7, 211, 40, 12, -.38, -.11, .16, -1),
+    ( -5, 251, 49, 15, -.44, -.21, .17, -1),
 ]

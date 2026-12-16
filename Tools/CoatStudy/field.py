@@ -5,6 +5,7 @@ import numpy as np
 import bpy
 import sys
 from mathutils import Vector
+sys.dont_write_bytecode=True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from locks import LOCKS
 
@@ -24,12 +25,18 @@ anchor=[]
 for v in mesh.vertices:
     x,y,z=(obj.matrix_world@v.co)*1000
     center=np.interp(y,[-240,-165,-85,45,105,175,250],[179,154,139,151,150,144,140])
-    u=max(0,min(1,(y+228)/498))
+    u=min(1,(y+228)/498)
     # Each flank uses the same chart. Fade the lateral response at the poles.
     t=math.atan2(abs(x),z-center)/math.pi
     sleeve=abs(mesh.attributes['armRing'].data[v.index].value)
     thigh=abs(mesh.attributes['hindRing'].data[v.index].value)
     coverage=smooth(-221,-154,y)*(1-smooth(150,230,y))*(1-smooth(4,55,max(sleeve,thigh)))
+    # Negative coverage marks the shorter facial coat. Keep the muzzle and
+    # eye sockets clear, including their border on the main face UV island.
+    eye=math.sqrt(((abs(x)-39)/18)**2+((y+304)/17)**2+((z-194)/18)**2)
+    muzzle=smooth(-335,-304,y+max(0,z-184)*.52)
+    face=muzzle*smooth(.84,1.38,eye)*(1-smooth(-224,-190,y))
+    coverage-=face
     sign=.5+.5*max(-1,min(1,x/33))
     # Clear the neck, fold loops and distal limbs. The end of the tail
     # keeps the approved silhouette even at full loft.
@@ -37,7 +44,12 @@ for v in mesh.vertices:
     anchor.append(island if not sleeve and not thigh else 0.)
     rows.append(((u,t),(coverage,sign)))
 for loop in mesh.loops:
-    field[loop.index].uv,mask[loop.index].uv=rows[loop.vertex_index]
+    chart,(amount,side)=rows[loop.vertex_index]
+    # Eye, ear, nose and mouth details use islands on the left of the atlas.
+    if amount<0 and mesh.uv_layers[0].data[loop.index].uv.x<.48:
+        amount=0.
+    field[loop.index].uv=chart
+    mask[loop.index].uv=(amount,side)
 
 # A vertex represents a whole tuft's foundation, never an individual hair.
 # Evaluate broad, overlapping envelopes; smooth before masking the fixed seams.

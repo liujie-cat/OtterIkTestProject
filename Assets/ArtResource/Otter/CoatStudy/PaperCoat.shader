@@ -6,6 +6,7 @@ Shader "Otter/Study/Paper Coat"
         [NoScaleOffset] _FurBasis("Linear mean and three signed modes", 2D) = "gray" {}
         _Mark("Lock contrast", Range(0, 2)) = 1.10
         _Sheen("Ribbon highlight", Range(0, 2)) = 0.95
+        [HideInInspector] _IvoryLocks("Face and belly contrast", Vector) = (1,1,0,0)
         _Flow("Pressure at chest, ribs and rump, fluff", Vector) = (0.08,0.06,0.04,0.75)
         _Drift("Chest, ribs and rump drift, pulse progress", Vector) = (0,0,0,0)
         [HideInInspector] _Cull("Cull", Float) = 2
@@ -28,7 +29,7 @@ Shader "Otter/Study/Paper Coat"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_FurBasis); SAMPLER(sampler_FurBasis);
             CBUFFER_START(UnityPerMaterial)
-                float4 _Flow, _Drift;
+                float4 _Flow, _Drift, _IvoryLocks;
                 float _Mark, _Sheen;
             CBUFFER_END
             struct InData {
@@ -60,17 +61,27 @@ Shader "Otter/Study/Paper Coat"
                 float s=clamp(dot(span,_Drift.xyz)*(2*a.mask.y-1),-1,1);
                 float f=clamp(_Flow.w,-1,1);
                 // Advection happens in the bind-space chart, independent of world motion.
-                float2 flow=float2(-.014*p,.019*s)*a.mask.x;
+                // Short facial fur drifts less than the mantle. The signed
+                // mask keeps the face out of the saddle and the sprint glint.
+                float2 flow=float2(-.014*p,.019*s)*max(a.mask.x,-.34*a.mask.x);
+                // Stagger the mirrored tips across the crown and chest.
+                float offset=(2*a.mask.y-1)*smoothstep(.76,.98,a.coat.y);
+                flow.x+=.009*offset*saturate(a.mask.x);
+                flow.x+=.006*(2*a.mask.y-1)*saturate(-a.mask.x);
                 o.uv=float4(a.paint,a.coat+flow);
                 o.mode=float4(CoatWeights(p,s,f),a.mask.x);
                 o.state=float4(p,s,a.coat.y,ComputeFogFactor(o.pos.z));
                 return o;
             }
             half4 frag(OutData i):SV_Target {
-                float4 tex=SAMPLE_TEXTURE2D(_FurBasis,sampler_FurBasis,i.uv.zw);
+                float2 basisUV=i.uv.zw+float2(COAT_NAPE_U,0);
+                float4 tex=SAMPLE_TEXTURE2D(_FurBasis,sampler_FurBasis,basisUV);
                 float ink=(tex.r-128.0/255.0)/1.45+dot((tex.gba*255.0-128.0)/127.0,i.mode.xyz);
-                ink*=_Mark;
+                float contrast=_Mark*lerp(1,_IvoryLocks.y,smoothstep(.305,.405,i.uv.x));
+                if (i.mode.w<0) contrast=_Mark*_IvoryLocks.x;
+                ink*=contrast;
                 float cover=saturate(i.mode.w);
+                float head=saturate(-i.mode.w);
                 float p=i.state.x;
                 float2 coat=i.uv.zw;
                 // The throat and belly share one ivory panel. A few scoops turn
@@ -124,8 +135,12 @@ Shader "Otter/Study/Paper Coat"
                 float back=1-smoothstep(.3,.68,i.state.z);
                 float3 locks=rgb*float3(1.25,1.11,.93)+float3(.075,.039,.017);
                 float ivory=smoothstep(.305,.405,colourUV.x);
-                rgb+=max(0,ridge)*locks*(1-.52*ivory);
-                rgb*=1+min(0,ridge)*float3(1.00,1.24,1.38);
+                float fleece=head+cover*ivory;
+                float stroke=ridge+ink*head;
+                // Keep a little room for cream highlights on the light coat.
+                rgb*=1-fleece*contrast*float3(.034,.046,.056);
+                rgb+=max(0,stroke)*locks*(1-.22*ivory);
+                rgb*=1+min(0,stroke)*lerp(float3(1,1.24,1.38),float3(1.12,1.38,1.58),fleece);
                 rgb+=cover*_Sheen*float3(1,.85,.73)*((.016+.05*p)*sheen+.041*p*crest)*(.53+.47*back);
                 // The shoulder-to-tail glint has a finite lifetime and follows the coat UVs.
                 float along=(i.uv.z-lerp(-.16,1.16,_Drift.w))/.235;

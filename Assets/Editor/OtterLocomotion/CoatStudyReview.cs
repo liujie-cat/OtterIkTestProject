@@ -188,6 +188,21 @@ namespace OtterLocomotion.EditorTools
             CheckRelief(src);
             Debug.Log($"[Coat] {src.vertexCount} vertices, {src.triangles.Length/3} tris, {src.uv2.Length} coat UVs, {src.uv3.Length} masks, {model.bones.Length} bones, {src.blendShapeCount} shapes");
             if (src.uv2.Length!=src.vertexCount || src.uv3.Length!=src.vertexCount || src.triangles.Length!=7996*3) throw new InvalidDataException();
+            // The signed coat UV must survive FBX import. Left-hand atlas
+            // islands contain the eyes, ear interiors, nose and mouth.
+            var paint=src.uv;
+            var chart=src.uv2;
+            var mask=src.uv3;
+            bool face=false, belly=false;
+            for (int i=0; i<mask.Length; i++)
+            {
+                if (mask[i].x<0 && paint[i].x<.48f)
+                    throw new InvalidDataException("Facial markings overlap a detail island.");
+                face |= mask[i].x<-.9f && chart[i].x<-.05f;
+                belly |= mask[i].x>.9f && chart[i].y>.95f;
+            }
+            if (!face || !belly || !mat.HasProperty("_IvoryLocks"))
+                throw new InvalidDataException("Check the head and belly coat masks.");
             var cam=new GameObject("Camera").AddComponent<Camera>();
             cam.clearFlags=CameraClearFlags.SolidColor;
             cam.backgroundColor=new Color(.73f,.855f,.867f);
@@ -264,6 +279,9 @@ namespace OtterLocomotion.EditorTools
             var portrait=new Vector3(-.51f,.03f,1f);
             Shot("swim-cheek","kick",portrait,cruise,close:true);
             Shot("swim-cards","kick",portrait,cruise,close:true,fringe:true);
+            Shot("coat-face","kick",new Vector3(0,.08f,1),cruise,close:true,fringe:true);
+            Shot("coat-crown","kick",new Vector3(-.57f,.98f,.76f),cruise,close:true,fringe:true);
+            Shot("coat-belly","rest",new Vector3(-.43f,1,-.23f),dry,reframe:true,fringe:true);
             cam.targetTexture=null;
             RenderTexture.ReleaseTemporary(target);
             if (ShaderUtil.ShaderHasError(shader) || ShaderUtil.ShaderHasError(tuftShader)) throw new InvalidOperationException("Shader error");
