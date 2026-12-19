@@ -1450,7 +1450,8 @@ namespace OtterLocomotion
         // DivePath supplies only the base elevation. The Coil dip and the transported
         // fluke wave are part of the same guide on either side of the waterline.
         private Vector3 RibbonDraft(OtterControls swim, float along = 0f, float pace = 0f) =>
-            new Vector3(water.SurfaceY + SwimDip - proneDraftBL * BodyLength + DepthBlend * DraftBias + DiveHeight(along),
+            new Vector3(water.SurfaceY + SwimDip - proneDraftBL * BodyLength + DepthBlend * DraftBias + DiveHeight(along)
+                + (1f - DepthBlend) * swim.CarryLift,
                 swim.SwimCurveDipRate + DepthBlendRate * DraftBias + (dive != null && dive.Under ? dive.Slope(along) * pace : 0f), 0f);
 
         private Vector3 GaitHeaveGuide(OtterControls swim, float dt)

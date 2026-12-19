@@ -79,6 +79,7 @@ namespace OtterLocomotion
                 ? TurnBank(brain.Demand.bankTargetDeg, track.CurveYawCurvature,
                     track.CurveYawCurvatureLimit, track.CurveTurning)
                 : -brain.Demand.bankTargetDeg;
+            if (!pathOwnsBank && brain.controls != null) wanted += brain.controls.PickupRoll;
             tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
         }
 

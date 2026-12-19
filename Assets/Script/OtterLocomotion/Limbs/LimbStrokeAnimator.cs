@@ -568,6 +568,9 @@ namespace OtterLocomotion
             public ForearmSkin forearmSkin;
             public float chestFold;
             public Vector3 palmLocal, fingersLocal;
+            public float padReach;
+            public Quaternion graspRotation;
+            public float scoop;
             /// <summary>Forepaw: the chest's turn as the water lets the paw follow it (world, ForeFollow) and the chest's
             /// rotation it was taken against, how far the paw trails it (deg), and how much of the paw is in the water (0..1).</summary>
             public Quaternion carried, chestBefore;
@@ -1271,7 +1274,36 @@ namespace OtterLocomotion
             l.pawRest = paw.localRotation;
             l.palmLocal = paw.InverseTransformDirection(n);
             l.fingersLocal = paw.InverseTransformDirection(fingers);
+            l.padReach = .9f * Vector3.Distance(paw.position, paw.GetChild(0).position);
         }
+
+        // Medial surface of the distal pad, measured on this rig relative to its reach.
+        const float PadDepth = .32f;
+
+        // Place the front of each pad on the sphere. The wrist is one pad length
+        // back along the tangent, outside the ball, with the fingers turning in.
+        private static Vector3 Grasp(ref Limb l, OtterControls controls, float reach)
+        {
+            KickAxes(l, out var joint, out var back, out var outward, out var belly);
+            Vector3 ball = controls.FloatBallPosition;
+            // Only the near paw scoops from the tail side. Unwind to a symmetric
+            // hold when the ball is centred between the shoulders.
+            float side = Vector3.Dot(ball - joint, outward) / l.length;
+            l.scoop = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-.6f, .48f, side));
+            Vector3 edge = Vector3.Slerp(outward, back, l.scoop);
+            Vector3 across = Vector3.Slerp(-.28f * back + .96f * belly, .45f * outward + .89f * belly, l.scoop);
+            across = Vector3.ProjectOnPlane(across, edge).normalized;
+            Vector3 radial = .8f * edge + .6f * across;
+            Vector3 fingers = .8f * across - .6f * edge;
+            l.graspRotation = Quaternion.LookRotation(fingers, -radial)
+                * Quaternion.Inverse(Quaternion.LookRotation(l.fingersLocal, l.palmLocal));
+            // Round the near paw's approach so the palm clears the sphere as it rotates in.
+            float room = l.scoop * controls.BallRadius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
+            return ball + radial * (controls.BallRadius + PadDepth * l.padReach + room) - fingers * l.padReach;
+        }
+
+        private static Vector3 PadPoint(in Limb l) =>
+            l.paw.position + l.paw.TransformDirection(l.fingersLocal + PadDepth * l.palmLocal) * l.padReach;
 
         // Paddling, the paws are square on the sweep and edge-on on recovery.
         // Guide each prone paw aft along its own side of the chest. Let the
@@ -1314,13 +1346,10 @@ namespace OtterLocomotion
                     // Lead with the edge of the paw along the flow; do not square it as if pushing water.
                     l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, -back + 0.2f * outward, 0f), l.fin);
                 }
-                if (brain.controls != null && brain.controls.HoldingBall)
+                if (brain.controls != null && brain.controls.isActiveAndEnabled && brain.controls.PawsBusy)
                 {
-                    Vector3 towardsBall = brain.controls.FloatBallPosition - brain.controls.BallGrip((LimbId)i);
-                    Vector3 fingers = Vector3.ProjectOnPlane(l.girdle.TransformDirection(l.forwardLocal), towardsBall);
-                    if (fingers.sqrMagnitude > 1e-8f && towardsBall.sqrMagnitude > 1e-8f)
-                        l.paw.rotation = Quaternion.LookRotation(fingers, towardsBall)
-                            * Quaternion.Inverse(Quaternion.LookRotation(l.fingersLocal, l.palmLocal));
+                    float reach = brain.controls.BallReach((LimbId)i);
+                    if (reach > 0f) l.paw.rotation = Quaternion.Slerp(l.paw.rotation, l.graspRotation, reach);
                 }
                 if (surfaceRibbon)
                 {
@@ -1332,6 +1361,13 @@ namespace OtterLocomotion
                     l.paw.rotation = l.girdle.rotation * l.dolphinPalm;
                 }
                 l.dolphinPalmReady = surfaceRibbon;
+            }
+            if (brain.controls != null && brain.controls.PawsBusy && !brain.controls.HoldingBall)
+            {
+                ref var left = ref limbs[(int)LimbId.FL];
+                ref var right = ref limbs[(int)LimbId.FR];
+                if (left.paw && right.paw && left.ik.isActiveAndEnabled && right.ik.isActiveAndEnabled)
+                    brain.controls.CheckBallContact(PadPoint(left), PadPoint(right));
             }
         }
 
@@ -1438,7 +1474,7 @@ namespace OtterLocomotion
             float turning = CurveStroke(Time.deltaTime);
             float ribbonPaddle = brain.controls != null ? brain.controls.RibbonTurnPaddle : 0f;
             float steeringFin = brain.controls != null ? brain.controls.SteeringFin : 0f;
-            bool holding = brain.controls != null && brain.controls.isActiveAndEnabled && brain.controls.HoldingBall;
+            bool holding = brain.controls != null && brain.controls.isActiveAndEnabled && brain.controls.PawsBusy;
             bool onRibbon = track != null && track.RibbonSteering;
             float aim = onRibbon ? brain.controls.RibbonSteeringError : demand.headingErrorDeg;
             float proneFollow = onRibbon ? track.RibbonPronePose : 0f;
@@ -1512,16 +1548,16 @@ namespace OtterLocomotion
                         l.brace = 0f;
                         l.waterSlip = Vector3.zero;
                         l.hasFreeWrist = false;
-                        goal = l.girdle.InverseTransformPoint(brain.controls.BallGrip((LimbId)i));
                     }
                     else goal = l.girdle.InverseTransformPoint(ForeWaterGoal(i, ref l, st, phase, ahead, aim,
                         waterTurn, l.girdle.TransformPoint(goal)));
                 }
                 // Use the same rib-relative target and corrective in a drift and in a
                 // back kick. Release each paw independently as it leads the roll.
-                float fold = fore && !holding && chestRest.enabled
+                float fold = fore && chestRest.enabled
                     ? l.supine * (1f - Mathf.Max(Mathf.Max(l.rolling, l.curving), Mathf.Max(Upright, Coiling))) : 0f;
-                l.chestFold = holding ? 0f : Mathf.MoveTowards(l.chestFold, fold, Time.deltaTime * 8f);
+                float reach = fore && holding ? brain.controls.BallReach((LimbId)i) : 0f;
+                l.chestFold = Mathf.MoveTowards(l.chestFold, fold * (1f - reach), Time.deltaTime * 8f);
                 if (l.chestFold > 0f)
                 {
                     KickAxes(l, out var pivot, out var caudal, out var lateral, out var ventral);
@@ -1535,8 +1571,16 @@ namespace OtterLocomotion
                     Vector3 heel = hip + l.length * (.81f * caudal + .31f * lateral + .37f * ventral);
                     goal = Vector3.Lerp(goal, l.girdle.InverseTransformPoint(heel), .43f * FloatRest);
                 }
+                if (reach > 0f)
+                {
+                    Vector3 wrist = Grasp(ref l, brain.controls, reach);
+                    goal = Vector3.Lerp(goal, l.girdle.InverseTransformPoint(wrist), reach);
+                }
                 Vector3 before = l.currentLocal;
                 l.currentLocal = Ease(l.currentLocal, l.currentLocal, goal, l.goalLocal, targetSmoothing, Time.deltaTime);
+                // The reach and gather already ease the target. Further lag lets the
+                // sphere slide through one paw and away from the other on a roll.
+                if (reach > 0f) l.currentLocal = Vector3.Lerp(l.currentLocal, goal, reach);
                 l.goalLocal = goal;
                 l.target.position = l.girdle.TransformPoint(l.currentLocal);
                 if (fore)
@@ -1989,9 +2033,21 @@ namespace OtterLocomotion
             if (restWeight > 0f)
                 o = Vector2.Lerp(o, new Vector2(-Mathf.Lerp(.138f, .202f, l.foreTuck) * l.length, 0f), restWeight);
             Vector3 shoulder = Shoulder(l, joint, back, belly, o);
+            float scoop = l.scoop;
             if (l.blade != null)
             {
                 Vector3 pivot = l.blade.position;
+                if (holding)
+                {
+                    Vector3 extra = l.target.position - shoulder;
+                    extra -= Vector3.ClampMagnitude(extra, .86f * l.length);
+                    // Keep the near elbow behind the ball until the pad has
+                    // rotated from underneath to the side of the sphere.
+                    Vector3 slide = Vector3.Lerp(Vector3.ClampMagnitude(extra, .35f * l.length),
+                        .58f * l.length * back, scoop * (2f - scoop));
+                    shoulder = pivot + (shoulder + slide * brain.controls.BallReach((LimbId)i) - pivot).normalized
+                        * (joint - pivot).magnitude;
+                }
                 l.blade.rotation = Quaternion.FromToRotation(joint - pivot, shoulder - pivot) * l.blade.parent.rotation * l.bladeRest;
             }
             if (l.pole != null)
@@ -2008,6 +2064,10 @@ namespace OtterLocomotion
                 Vector3 bend = dolphinTurn * (l.length * (back * p.elbowBack - belly * p.elbowUp + outward * p.elbowOut));
                 if (curving > 0f) bend = Vector3.Lerp(bend, CurveTurnAt(curve.phase) * bend, curving);
                 l.pole.position = Vector3.Lerp(l.pole.position, shoulder + bend, use);
+                if (holding)
+                    l.pole.position = Vector3.Lerp(l.pole.position,
+                        shoulder + l.length * (outward + (.8f + 2f * scoop) * back + .15f * belly),
+                        brain.controls.BallReach((LimbId)i));
                 if (!holding && l.chestFold > 0f)
                     l.pole.position = Vector3.Lerp(l.pole.position,
                         shoulder + l.length * (.90f * outward + .04f * back - .14f * belly),

@@ -990,18 +990,52 @@ namespace OtterLocomotion.EditorTools
             transitionSampled = true;
         }
 
+        static Vector3 ballStart, lastBall;
+        static float maxPickupStep, contactGap, contactAt, preContactDrift, minArmGap, maxPadError;
+        static readonly bool settledPickup = Application.isBatchMode &&
+            Environment.GetCommandLineArgs().Contains("-otterSettledPickup");
+
         static bool StepFloatBall()
         {
             if (phase == 0)
             {
-                if (Elapsed < 0.2f || !controls.HasFloatBall) return false;
+                if (Elapsed < (settledPickup ? 2f : .2f) || !controls.HasFloatBall) return false;
                 length = controls.BodyLength;
+                ballStart = lastBall = controls.FloatBallPosition;
+                maxPickupStep = contactGap = contactAt = preContactDrift = 0f;
+                minArmGap = float.PositiveInfinity;
+                maxPadError = 0f;
                 input.GrabDown = true;
                 Next(false);
                 return false;
             }
+            Vector3 position = controls.FloatBallPosition;
+            if (controls.HoldingBall)
+            {
+                // The distal pad should meet the sphere while the whole elbow-to-wrist segment stays outside.
+                foreach (var chain in ballForeChains)
+                {
+                    Vector3 elbow = chain.mid.bone.position, wrist = chain.end.bone.position;
+                    Vector3 arm = wrist - elbow;
+                    float t = Mathf.Clamp01(Vector3.Dot(position - elbow, arm) / Mathf.Max(1e-8f, arm.sqrMagnitude));
+                    float gap = Vector3.Distance(elbow + t * arm, position) / length - .082f;
+                    minArmGap = Mathf.Min(minArmGap, gap);
+                    float tip = Vector3.Distance(chain.end.bone.GetChild(0).position, position) / length;
+                    maxPadError = Mathf.Max(maxPadError, Mathf.Abs(tip - .082f));
+                }
+            }
             if (phase == 1)
             {
+                maxPickupStep = Mathf.Max(maxPickupStep, Vector3.Distance(position, lastBall) / length);
+                lastBall = position;
+                if (!controls.HoldingBall)
+                    preContactDrift = Mathf.Max(preContactDrift, Vector3.Distance(position, ballStart) / length);
+                if (controls.HoldingBall && contactAt == 0f)
+                {
+                    contactAt = Elapsed;
+                    contactGap = ballForeChains.Max(c => Vector3.Distance(c.end.bone.GetChild(0).position, ballStart)) / length;
+                    input.ThrowDown = true; // The paws have made contact, but the ball is still being gathered.
+                }
                 if (Elapsed < 0.3f) return false;
                 if (!controls.HoldingBall || !controls.Gears.Selected) return true;
                 gripError = ballForeChains.Max(c => Vector3.Distance(c.end.bone.position, controls.FloatBallPosition)) / length;
@@ -1873,10 +1907,14 @@ namespace OtterLocomotion.EditorTools
             {
                 float neutralBend = 1f / (0.85f + 0.2f * controls.gears.sprintSpeedBL * length / controls.RibbonLength);
                 pass = completed && phase == 10 && heldDolphin && blockedThrow && gripError > 0f && gripError < 0.17f
+                    && contactAt >= 0.08f && preContactDrift < 0.001f && maxPickupStep < 0.06f && contactGap < 0.105f
+                    && minArmGap > .015f && maxPadError < .024f
                     && heldSquare < 0.01f && turnBank > 43f && maxLoadedBend <= neutralBend + 0.08f
                     && wetStrokePeak > 0.08f && maxFreeBend > maxLoadedBend + 0.05f && throwHeight > 0.082f * length
                     && controls.LastBallThrowDistance > 0.3f * length && Mathf.Abs(ballLandHeight - 0.082f) < 0.001f;
-                detail = $"phase={phase}, blocked underwater={blockedThrow}, grip error={gripError:F3} BL, held square={heldSquare:F3}, "
+                detail = $"contact={contactAt:F3}s, distal pad radius={contactGap:F3} BL, min arm gap={minArmGap:F3} BL, max pad error={maxPadError:F3} BL, "
+                    + $"drift before catch={preContactDrift:F4} BL, max pickup step={maxPickupStep:F3} BL, "
+                    + $"phase={phase}, blocked underwater={blockedThrow}, grip error={gripError:F3} BL, held square={heldSquare:F3}, "
                     + $"Dolphin held={heldDolphin}, bank={turnBank:F1}°, carry/free radius={1f / maxLoadedBend:F2}/{1f / maxFreeBend:F2} BL, "
                     + $"wet free stroke={wetStrokePeak:F3}, throw speed={controls.LastBallThrowSpeed:F2} m/s, "
                     + $"peak={throwHeight / length:F3} BL, landed height={ballLandHeight:F3} BL, range={controls.LastBallThrowDistance / length:F2} BL";

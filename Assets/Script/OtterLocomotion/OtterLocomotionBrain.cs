@@ -173,7 +173,7 @@ namespace OtterLocomotion
             float dolphinWave = waveShare ?? (Intent.gait == Gait.Dolphin ? 1f : 0f);
             float prone = Mathf.Lerp(demandSettings.proneKickSpeedBL, demandSettings.dolphinKickSpeedBL, dolphinWave);
             float kickSpeed = Mathf.Lerp(prone, demandSettings.supineKickSpeedBL, supine) * length;
-            bool holding = controls != null && controls.isActiveAndEnabled && controls.HoldingBall;
+            bool holding = controls != null && controls.isActiveAndEnabled && controls.PawsBusy;
             ForepawTurn? steering = !curve && controls != null && controls.UsesForepawSteering && !postureMachine.IsFlipping
                 && (Intent.posture == OtterLocomotion.Posture.Prone || holding)
                 ? controls.SteeringAt(Intent.requestedSpeed / length, demandLayer.SteeringError(state.headingDeg, Intent.heading))

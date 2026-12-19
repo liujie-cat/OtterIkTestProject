@@ -132,7 +132,7 @@ namespace OtterLocomotion
         internal float RibbonEntryProgress => ribbonHandoff.EntryProgress;
         internal float RibbonEntryShown => Mathf.Lerp(beforeEntry, ribbonHandoff.Entry, SwimRenderProgress);
         internal int RibbonEntryId { get; private set; }
-        internal float RibbonTurnPaddle => RibbonSteering && !HoldingBall ? swimPaddle : 0f;
+        internal float RibbonTurnPaddle => RibbonSteering && !PawsBusy ? swimPaddle : 0f;
         internal float RibbonSteeringError => RibbonSteering ? swimError : 0f;
         internal Vector3 RibbonTangent => swimStepChord.normalized;
         internal Vector3 SurfaceAim => swimAim;
@@ -143,17 +143,21 @@ namespace OtterLocomotion
         {
             get
             {
-                if (HoldingBall) return 0f;
+                if (PawsBusy) return 0f;
                 float error = RibbonSteering ? RibbonSteeringError
                     : SurfaceProneCruise ? brain.HeadingError(machine.Heading) : 0f;
                 return -Mathf.Sign(error) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 30f, Mathf.Abs(error)));
             }
         }
         public bool HoldingBall => ball?.Held == true;
+        internal bool PawsBusy => HoldingBall || ball?.Reaching == true;
+        internal float PickupRoll => ball?.Roll ?? 0f;
+        internal float CarryLift => .17f * BodyLength * Mathf.SmoothStep(0f, 1f, pawLoad);
         public bool HasFloatBall => ball != null;
-        public bool CanThrowBall => HoldingBall && water != null && GripCentre.y > water.SurfaceY;
-        public Vector3 FloatBallPosition => HoldingBall ? GripCentre : ball?.Position ?? Vector3.zero;
-        public string FloatBallStatus => HoldingBall ? (CanThrowBall ? "Holding ball | LMB: throw" : "Holding ball | lift paws above water to throw") : ball?.Status;
+        public bool CanThrowBall => ball?.Gathered == true && water != null && GripCentre.y > water.SurfaceY;
+        public Vector3 FloatBallPosition => HoldingBall ? ball.CarriedPosition(GripCentre, chest.rotation) : ball?.Position ?? Vector3.zero;
+        public string FloatBallStatus => !HoldingBall ? ball?.Status : !ball.Gathered ? "Drawing ball to chest"
+            : CanThrowBall ? "Holding ball | LMB: throw" : "Holding ball | lift paws above water to throw";
         public float LastBallThrowSpeed => ball?.ThrowSpeed ?? 0f;
         public float LastBallThrowDistance => ball?.ThrowDistance ?? 0f;
         public float DolphinTurnRadiusBL => SwimCurveActive && Mathf.Abs(swimCurve.CurvatureBL) > 0.035f
@@ -268,7 +272,8 @@ namespace OtterLocomotion
             // once, at rest: the pointer's level should not bob with the strokes
             backHeight = chest != null && hip != null ? 0.5f * (chest.position.y + hip.position.y) - transform.position.y : 0f;
             if (floatBallDemo && water != null && chest != null)
-                ball = new OtterFloatBall(GripCentre + transform.forward * (0.12f * BodyLength), water.SurfaceY, BodyLength);
+                ball = new OtterFloatBall(GripCentre + (.245f * transform.right + .08f * transform.forward) * BodyLength,
+                    water.SurfaceY, BodyLength);
         }
 
         private void OnEnable()
@@ -286,10 +291,14 @@ namespace OtterLocomotion
             lastPosition = body.position;
         }
 
-        private void OnDisable() => ball?.SetVisible(false);
+        private void OnDisable()
+        {
+            ball?.CancelReach();
+            ball?.SetVisible(false);
+        }
         private void OnDestroy() => ball?.DestroyView();
         private void LateUpdate() => DrawFloatBall();
-        internal void DrawFloatBall() => ball?.Draw(HoldingBall ? GripCentre : Vector3.zero);
+        internal void DrawFloatBall() => ball?.Draw(FloatBallPosition);
 
         private void Update()
         {
@@ -357,7 +366,9 @@ namespace OtterLocomotion
             machine.Step(gears, gestureList, Time.time, PointerPoint, pointerIdle, Body(), events, jumpDown, flipDown);
             if (ball != null)
             {
-                if (grabDown && ball.TryGrab(GripCentre, 0.48f * BodyLength))
+                if (rider != null && (rider.JumpActive || rider.Maneuvering)) ball.CancelReach();
+                else if (grabDown && limbs != null && limbs.isActiveAndEnabled
+                    && ball.BeginReach(GripCentre, chest.right, transform.right, machine.Gear == Gear.Park, 0.48f * BodyLength))
                     machine.Select(Time.time, events);
                 if (throwDown && CanThrowBall && (ribbon == null || swimPointerValid))
                 {
@@ -468,7 +479,7 @@ namespace OtterLocomotion
             swimError = swimCurve.SteeringError(swimStepAim);
             float from = Mathf.Lerp(40f, Mathf.Clamp(dolphinPaddleFrom, 10f, 120f), drive);
             float reach = Mathf.Abs(swimError);
-            swimPaddling = !HoldingBall && reach >= (swimPaddling ? from - 10f : from);
+            swimPaddling = !PawsBusy && reach >= (swimPaddling ? from - 10f : from);
             swimPaddle = swimPaddling ? -Mathf.Sign(swimError) * (1f - pawLoad)
                 * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from - 10f, from + 27f, reach)) : 0f;
             swimStepSteering = SteeringAt(swimPace / length, swimError);
@@ -532,7 +543,7 @@ namespace OtterLocomotion
 
         internal ForepawTurn SteeringAt(float paceBL, float signedError)
         {
-            float assist = !HoldingBall && limbs != null && Mathf.Abs(signedError) > 3f
+            float assist = !PawsBusy && limbs != null && Mathf.Abs(signedError) > 3f
                 && (!(CanSteerDolphinSwim || CanSteerProneSwim) || RibbonTurnPaddle != 0f)
                 ? limbs.EffectiveForeStroke(signedError > 0f ? LimbId.FL : LimbId.FR) : 0f;
             return new ForepawTurn(paceBL, assist, pawLoad, forepawTurnGain);
@@ -544,16 +555,17 @@ namespace OtterLocomotion
             {
                 if (chest == null) return transform.position;
                 float length = BodyLength;
-                Vector3 point = chest.position + length * (0.05f * chest.up + 0.19f * chest.forward);
-                if (water == null) return point;
-                float height = point.y - water.SurfaceY;
-                float chestHeight = chest.position.y - water.SurfaceY;
-                return point + Vector3.up * (0.13f * length * Mathf.Clamp01((chestHeight / length + 0.19f) / 0.18f)
-                    * Mathf.Clamp01(1f - height / (0.15f * length)));
+                return chest.position + length * (0.015f * chest.up + 0.248f * chest.forward);
             }
         }
 
-        internal Vector3 BallGrip(LimbId paw) => GripCentre + chest.right * (OtterRig.Side(paw) * 0.065f * BodyLength);
+        internal float BallReach(LimbId paw) => ball.ReachWeight(paw);
+        internal float BallRadius => ball.Radius;
+
+        internal void CheckBallContact(Vector3 left, Vector3 right)
+        {
+            if (ball?.Reaching == true) ball.CheckContact(left, right, GripCentre, chest.rotation);
+        }
 
         private Vector3 SurfacePointerAim()
         {
