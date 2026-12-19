@@ -84,6 +84,8 @@ namespace OtterLocomotion
         // each joint at rest, in the chest's space
         private Quaternion[] restRotation;
         private Vector3[] restPosition;
+        private Vector3[] posedPosition;
+        private Quaternion[] posedTurn;
         // where the neck points, in the space of the chest as it would lie level, from its rest line (+Y, along the spine)
         private Vector3 look = Vector3.up;
         // stood up, the turn from the chest's space to that of the chest lying level
@@ -138,6 +140,8 @@ namespace OtterLocomotion
             Matrix4x4 chestBind = bind[Array.IndexOf(bones, chest)];
             restRotation = new Quaternion[joints.Length];
             restPosition = new Vector3[joints.Length];
+            posedPosition = new Vector3[joints.Length];
+            posedTurn = new Quaternion[joints.Length];
             for (int i = 0; i < joints.Length; i++)
             {
                 Matrix4x4 rest = chestBind * bind[Array.IndexOf(bones, joints[i])].inverse;
@@ -257,10 +261,43 @@ namespace OtterLocomotion
                 float portion = (float)i / (joints.Length - 1);
                 Vector3 cushion = Vector3.up * (.06f + .63f * portion)
                     + Vector3.forward * (.135f * portion);
-                joints[i].SetPositionAndRotation(chest.TransformPoint(at + cushion * neckSlide), chest.rotation * turn * restRotation[i]);
-                if (i == joints.Length - 1 && ribbonPose > 0f)
-                    LookPoint = Vector3.Lerp(LookPoint, joints[i].position + (chest.rotation * turn * Vector3.up) * wayReach, ribbonPose);
+                posedPosition[i] = chest.TransformPoint(at + cushion * neckSlide);
+                posedTurn[i] = chest.rotation * turn;
                 before = turn;
+            }
+            if (controls != null && controls.HoldingBall) ClearHeldBall();
+            for (int i = 0; i < joints.Length; i++)
+                joints[i].SetPositionAndRotation(posedPosition[i], posedTurn[i] * restRotation[i]);
+            int last = joints.Length - 1;
+            if (ribbonPose > 0f)
+                LookPoint = Vector3.Lerp(LookPoint, posedPosition[last] + (posedTurn[last] * Vector3.up) * wayReach, ribbonPose);
+        }
+
+        // A tight dive can aim the throat through the ball. Rotate the posed
+        // chain as one about its base, keeping its lengths and the swim path.
+        private void ClearHeldBall()
+        {
+            Vector3 pivot = posedPosition[0];
+            Vector3 toBall = controls.FloatBallPosition - pivot;
+            Vector3 toHead = posedPosition[joints.Length - 1] - pivot;
+            float clearance = controls.BallRadius + .13f * controls.BodyLength;
+            float distance = (toHead - toBall).magnitude;
+            float margin = .04f * controls.BodyLength;
+            if (distance >= clearance + margin) return;
+            // Ease into the limit, with a continuous slope at both ends.
+            float soft = Mathf.Max(0f, distance - clearance + margin);
+            clearance += soft * soft / (4f * margin);
+            float divisor = 2f * toHead.magnitude * toBall.magnitude;
+            if (divisor < 1e-8f) return;
+            float cosine = (toHead.sqrMagnitude + toBall.sqrMagnitude - clearance * clearance) / divisor;
+            float limit = Mathf.Acos(Mathf.Clamp(cosine, -1f, 1f)) * Mathf.Rad2Deg;
+            Vector3 axis = Vector3.Cross(toBall, toHead);
+            if (axis.sqrMagnitude < 1e-10f) axis = -chest.right;
+            Quaternion lift = Quaternion.AngleAxis(limit - Vector3.Angle(toBall, toHead), axis);
+            for (int i = 0; i < joints.Length; i++)
+            {
+                posedPosition[i] = pivot + lift * (posedPosition[i] - pivot);
+                posedTurn[i] = lift * posedTurn[i];
             }
         }
 

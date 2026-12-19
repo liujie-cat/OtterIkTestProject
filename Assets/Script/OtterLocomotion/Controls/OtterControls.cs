@@ -272,7 +272,8 @@ namespace OtterLocomotion
             // once, at rest: the pointer's level should not bob with the strokes
             backHeight = chest != null && hip != null ? 0.5f * (chest.position.y + hip.position.y) - transform.position.y : 0f;
             if (floatBallDemo && water != null && chest != null)
-                ball = new OtterFloatBall(GripCentre + (.245f * transform.right + .08f * transform.forward) * BodyLength,
+                ball = new OtterFloatBall(chest.position + (.015f * chest.up + .248f * chest.forward
+                    + .245f * transform.right + .08f * transform.forward) * BodyLength,
                     water.SurfaceY, BodyLength);
         }
 
@@ -555,11 +556,15 @@ namespace OtterLocomotion
             {
                 if (chest == null) return transform.position;
                 float length = BodyLength;
-                return chest.position + length * (0.015f * chest.up + 0.248f * chest.forward);
+                // Move off the sternum as it rolls out from under the ball.
+                float roll = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.8f, .18f, chest.forward.y));
+                return chest.position + length * (.032f * chest.up + (.276f + .0075f * roll) * chest.forward);
             }
         }
 
         internal float BallReach(LimbId paw) => ball.ReachWeight(paw);
+        internal float Cradle => ball.Cradle;
+        internal float SupportSide => ball.SupportSide;
         internal float BallRadius => ball.Radius;
 
         internal void CheckBallContact(Vector3 left, Vector3 right)

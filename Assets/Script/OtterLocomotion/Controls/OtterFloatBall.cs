@@ -12,12 +12,14 @@ namespace OtterLocomotion
         readonly float radius;
         Vector3 position, velocity, launch;
         Phase phase;
-        float started, stagger, lean;
+        float started, lean;
         Vector3 pickupOffset;
 
         internal bool Held => phase == Phase.Held;
         internal bool Reaching => phase == Phase.Reaching;
         internal bool Gathered => Held && Time.time - started >= GatherTime;
+        internal float Cradle => Held ? TrajectoryBridge.Fade(Time.time - started, GatherTime).x : 0f;
+        internal float SupportSide { get; private set; }
         internal float Roll => lean * (Reaching ? Mathf.SmoothStep(0f, 1f, (Time.time - started) / 0.13f)
             : Held ? 1f - Mathf.SmoothStep(0f, 1f, (Time.time - started) / GatherTime) : 0f);
         internal Vector3 Position => position;
@@ -56,7 +58,7 @@ namespace OtterLocomotion
                 return false;
             }
             // A lateral catch leads with the near paw. A centred catch is symmetric.
-            stagger = Mathf.Clamp(Vector3.Dot(position - grip, right) / radius, -1f, 1f) * 0.24f;
+            SupportSide = Mathf.Clamp(Vector3.Dot(position - grip, right) / radius, -1f, 1f);
             lean = parked ? -34f * Mathf.Clamp(Vector3.Dot(position - grip, bodyRight) / (2f * radius), -1f, 1f) : 0f;
             started = Time.time;
             phase = Phase.Reaching;
@@ -67,7 +69,7 @@ namespace OtterLocomotion
         internal float ReachWeight(LimbId paw)
         {
             if (!Reaching) return Held ? 1f : 0f;
-            float delay = Mathf.Max(0f, -OtterRig.Side(paw) * stagger);
+            float delay = .24f * Mathf.Max(0f, -OtterRig.Side(paw) * SupportSide);
             return Mathf.SmoothStep(0f, 1f, ((Time.time - started) / ReachTime - delay) / (1f - delay));
         }
 
@@ -82,7 +84,7 @@ namespace OtterLocomotion
         internal void CheckContact(Vector3 left, Vector3 right, Vector3 grip, Quaternion chestRotation)
         {
             if (!Reaching || Time.time - started < ReachTime) return;
-            float tolerance = .2f * radius;
+            float tolerance = .10f * radius;
             if (Mathf.Abs(Vector3.Distance(position, left) - radius) > tolerance
                 || Mathf.Abs(Vector3.Distance(position, right) - radius) > tolerance)
                 return;
@@ -95,9 +97,9 @@ namespace OtterLocomotion
         internal Vector3 CarriedPosition(Vector3 grip, Quaternion chestRotation)
         {
             if (Gathered) return grip;
-            float t = TrajectoryBridge.Fade(Time.time - started, GatherTime).x;
+            float t = Cradle;
             // Clear the near elbow on the way in. Local +Z points out of the chest.
-            float arc = .18f * Mathf.Min(radius, Mathf.Abs(pickupOffset.x)) * (4f * t * (1f - t));
+            float arc = .10f * Mathf.Min(radius, Mathf.Abs(pickupOffset.x)) * (4f * t * (1f - t));
             return grip + chestRotation * (pickupOffset * (1f - t) + Vector3.forward * arc);
         }
 

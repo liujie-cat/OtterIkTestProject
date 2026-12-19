@@ -730,7 +730,9 @@ namespace OtterLocomotion.EditorTools
             // The old pose stayed fixed while the drive and hind kick ramped up.
             if (strokeAnimator.Fluke > 0f && strokeAnimator.Fluke <= .65f)
                 earlyTuck = Mathf.Max(earlyTuck, Mathf.Min(WristAft(0), WristAft(1)));
-            if (controls.Gears.Gait != Gait.Dolphin || Elapsed < 1.4f) return false;
+            // Gear selection can precede the first rendered frame of dolphin drive.
+            // Measure steady drift only after the same handoff sampled above.
+            if (controls.Gears.Gait != Gait.Dolphin || Elapsed < 1.4f || (sprintRestSamples == 0 && strokeAnimator.Fluke < .98f)) return false;
             ReadForeRest(true);
             return sprintRestSamples >= 30;
         }
@@ -992,8 +994,53 @@ namespace OtterLocomotion.EditorTools
 
         static Vector3 ballStart, lastBall;
         static float maxPickupStep, contactGap, contactAt, preContactDrift, minArmGap, maxPadError;
+        static readonly Quaternion[] lastGripPalms = new Quaternion[2];
+        static Transform gripHead;
+        static float minHeadGap;
+        static float caughtAt, maxGripPalmStep, maxGripWrist, maxGripElbow, minGripElbow;
+        static bool sampledCradle, cradleLine;
         static readonly bool settledPickup = Application.isBatchMode &&
             Environment.GetCommandLineArgs().Contains("-otterSettledPickup");
+
+        // Work in the chest frame so that a bank, roll or dive does not look like a bent wrist.
+        static void MeasureGrip(bool start)
+        {
+            if (start)
+            {
+                maxGripPalmStep = maxGripWrist = maxGripElbow = 0f;
+                minGripElbow = 180f;
+                caughtAt = float.PositiveInfinity;
+                sampledCradle = false;
+                cradleLine = true;
+            }
+            if (controls.HoldingBall) caughtAt = Mathf.Min(caughtAt, Time.time);
+            for (int i = 0; i < ballForeChains.Length; i++)
+            {
+                var chain = ballForeChains[i];
+                var chest = OtterRig.Girdle(chain.root.bone);
+                var palm = Quaternion.Inverse(chest.rotation) * chain.end.bone.rotation;
+                if (!start)
+                {
+                    maxGripPalmStep = Mathf.Max(maxGripPalmStep, Quaternion.Angle(lastGripPalms[i], palm));
+                    Vector3 upper = chain.mid.bone.position - chain.root.bone.position;
+                    Vector3 lower = chain.end.bone.position - chain.mid.bone.position;
+                    Vector3 paw = chain.end.bone.GetChild(0).position - chain.end.bone.position;
+                    float elbow = Vector3.Angle(-upper, lower);
+                    minGripElbow = Mathf.Min(minGripElbow, elbow);
+                    maxGripElbow = Mathf.Max(maxGripElbow, elbow);
+                    maxGripWrist = Mathf.Max(maxGripWrist, Vector3.Angle(lower, paw));
+                    if (Time.time - caughtAt > .27f)
+                    {
+                        // Side view: upper arm slopes caudally, forearm rises, paw tips up further.
+                        float Slope(Vector3 v) => Mathf.Atan2(Vector3.Dot(v, chest.up), Vector3.Dot(v, chest.forward)) * Mathf.Rad2Deg;
+                        sampledCradle = true;
+                        cradleLine &= Slope(upper) < -15f && Slope(lower) > 5f && Slope(paw) > Slope(lower) + 8f
+                            && elbow > 85f && elbow < 140f;
+                    }
+                }
+                lastGripPalms[i] = palm;
+            }
+        }
 
         static bool StepFloatBall()
         {
@@ -1002,6 +1049,9 @@ namespace OtterLocomotion.EditorTools
                 if (Elapsed < (settledPickup ? 2f : .2f) || !controls.HasFloatBall) return false;
                 length = controls.BodyLength;
                 ballStart = lastBall = controls.FloatBallPosition;
+                gripHead = OtterRig.FindActiveBone(controls.transform, OtterRig.Head);
+                minHeadGap = float.PositiveInfinity;
+                MeasureGrip(true);
                 maxPickupStep = contactGap = contactAt = preContactDrift = 0f;
                 minArmGap = float.PositiveInfinity;
                 maxPadError = 0f;
@@ -1010,8 +1060,10 @@ namespace OtterLocomotion.EditorTools
                 return false;
             }
             Vector3 position = controls.FloatBallPosition;
+            if (phase == 1 || controls.HoldingBall) MeasureGrip(false);
             if (controls.HoldingBall)
             {
+                minHeadGap = Mathf.Min(minHeadGap, Vector3.Distance(position, gripHead.position) / length - .082f);
                 // The distal pad should meet the sphere while the whole elbow-to-wrist segment stays outside.
                 foreach (var chain in ballForeChains)
                 {
@@ -1908,11 +1960,14 @@ namespace OtterLocomotion.EditorTools
                 float neutralBend = 1f / (0.85f + 0.2f * controls.gears.sprintSpeedBL * length / controls.RibbonLength);
                 pass = completed && phase == 10 && heldDolphin && blockedThrow && gripError > 0f && gripError < 0.17f
                     && contactAt >= 0.08f && preContactDrift < 0.001f && maxPickupStep < 0.06f && contactGap < 0.105f
-                    && minArmGap > .015f && maxPadError < .024f
+                    && minArmGap > .015f && maxPadError < .024f && minHeadGap >= .129f
+                    && sampledCradle && cradleLine && maxGripPalmStep < 50f && maxGripWrist < 66f
+                    && minGripElbow > 44f && maxGripElbow < 160f
                     && heldSquare < 0.01f && turnBank > 43f && maxLoadedBend <= neutralBend + 0.08f
                     && wetStrokePeak > 0.08f && maxFreeBend > maxLoadedBend + 0.05f && throwHeight > 0.082f * length
                     && controls.LastBallThrowDistance > 0.3f * length && Mathf.Abs(ballLandHeight - 0.082f) < 0.001f;
                 detail = $"contact={contactAt:F3}s, distal pad radius={contactGap:F3} BL, min arm gap={minArmGap:F3} BL, max pad error={maxPadError:F3} BL, "
+                    + $"cradle={sampledCradle && cradleLine}, elbow={minGripElbow:F1}..{maxGripElbow:F1}°, wrist={maxGripWrist:F1}°, palm step={maxGripPalmStep:F1}°, head joint gap={minHeadGap:F3} BL, "
                     + $"drift before catch={preContactDrift:F4} BL, max pickup step={maxPickupStep:F3} BL, "
                     + $"phase={phase}, blocked underwater={blockedThrow}, grip error={gripError:F3} BL, held square={heldSquare:F3}, "
                     + $"Dolphin held={heldDolphin}, bank={turnBank:F1}°, carry/free radius={1f / maxLoadedBend:F2}/{1f / maxFreeBend:F2} BL, "
