@@ -1,0 +1,3 @@
+version,name,vertices,triangles,stride,vertexBytes,indexBytes,submeshes,materials,bones,blendShapes
+Pearl,SeaOtter,9770,7494,80,781600,44964,1,1,40,2
+Satin,SeaOtter,4011,7494,64,256704,44964,1,1,40,2

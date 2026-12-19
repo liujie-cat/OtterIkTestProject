@@ -30,6 +30,25 @@ namespace OtterLocomotion.EditorTools
                     $"dive {curved:F3} m, surface {surface:F3} m");
             }
 
+            var settings = new DiveSettings();
+            var guide = new DivePath();
+            const float floor = 1.25f, ahead = 0.24f, dt = 0.02f;
+            guide.Step(settings, true, false, 0.04f, 0f, floor, dt);
+            float before = guide.Depth, weight = guide.Weight;
+            float predicted = guide.Height(ahead);
+            bool immutable = guide.Depth == before && guide.Weight == weight && guide.DivingOrSurfacing;
+            guide.Step(settings, true, false, ahead, 0f, floor, dt);
+            Check("穿过潜水波峰的预览与实走共用曲率规则", immutable && Mathf.Abs(guide.Height(0f) - predicted) < 1e-4f,
+                $"preview {predicted:F4} m, travelled {guide.Height(0f):F4} m, immutable {immutable}");
+            for (int i = 0; i < 160; i++) guide.Step(settings, true, true, 0.03f, 0f, floor, dt);
+            float maxDepth = floor - settings.floorClearance;
+            float future = -guide.Height(ahead);
+            Check("持续下潜时预览在底部减平", guide.Depth > settings.depth && guide.Depth < maxDepth + 0.012f
+                && Mathf.Abs(future - guide.Depth) < 0.005f, $"depth {guide.Depth:F3} m, future {future:F3} m, limit {maxDepth:F3} m");
+            guide.Join(-0.62f, 0.15f);
+            Check("水下接回深度曲线不等于重新入水", guide.Under && !guide.DivingOrSurfacing && guide.Depth == 0.62f
+                && guide.Height(0.02f) > guide.Height(0f), $"exit depth {guide.Depth:F3} m, 2 cm ahead {guide.Height(0.02f):F3} m");
+
             MethodInfo handoff = typeof(LimbStrokeAnimator).GetMethod("NextUnderwaterPaddleSide", BindingFlags.Public | BindingFlags.Static);
             Check("水下转向前掌使用互斥换边", handoff != null, handoff == null ? "NextUnderwaterPaddleSide is missing" : "handoff rule is available");
             if (handoff != null)

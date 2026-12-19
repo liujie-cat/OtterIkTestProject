@@ -168,10 +168,10 @@ namespace OtterLocomotion
 
             float supine = postureMachine.SupineFraction;
             float riseRate = Mathf.Lerp(demandSettings.speedRiseRateBL, postureSettings.supineRiseRateBL, supine) * length;
-            bool curve = controls != null && controls.SurfaceCurveSteering;
-            float? waveShare = curve ? controls.SurfaceDolphinDrive : (float?)null;
-            float surfacingWave = waveShare ?? (Intent.gait == Gait.Dolphin ? 1f : 0f);
-            float prone = Mathf.Lerp(demandSettings.proneKickSpeedBL, demandSettings.dolphinKickSpeedBL, surfacingWave);
+            bool curve = controls != null && controls.RibbonSteering;
+            float? waveShare = curve ? controls.RibbonDolphinDrive : (float?)null;
+            float dolphinWave = waveShare ?? (Intent.gait == Gait.Dolphin ? 1f : 0f);
+            float prone = Mathf.Lerp(demandSettings.proneKickSpeedBL, demandSettings.dolphinKickSpeedBL, dolphinWave);
             float kickSpeed = Mathf.Lerp(prone, demandSettings.supineKickSpeedBL, supine) * length;
             bool holding = controls != null && controls.isActiveAndEnabled && controls.HoldingBall;
             ForepawTurn? steering = !curve && controls != null && controls.UsesForepawSteering && !postureMachine.IsFlipping
@@ -180,19 +180,20 @@ namespace OtterLocomotion
                 : (ForepawTurn?)null;
             var demand = demandLayer.Step(demandSettings, Intent, state, Parameters, riseRate, kickSpeed,
                 2f * rhythmSettings.hindFullForce, dt, curve
-                    ? Mathf.Lerp(controls.SwimCurveBaseYawRate, controls.SwimCurveYawRate, surfacingWave) : (float?)null,
+                    ? Mathf.Lerp(controls.SwimCurveBaseYawRate, controls.SwimCurveYawRate, dolphinWave) : (float?)null,
                 curve ? (float?)controls.SwimCurveBankDeg : null, steering);
 
             if (!HasLimbGeometry) return;
             float speedTargetBL = demand.speedTarget / length;
-            float? cruiseAim = curve ? controls.SurfaceSteeringError
+            float? cruiseAim = curve ? controls.RibbonSteeringError
                 : controls != null && controls.SurfaceProneCruise ? HeadingError(controls.Gears.Heading) : (float?)null;
             actuators.Build(actuatorSettings, geometry, centerOfMass, postureMachine.RollDeg, postureMachine.SupineFraction, Parameters.mass, speedTargetBL,
-                demand.yawRateTarget, curve || Intent.gait == Gait.ProneTogether, holding, cruiseAim, 1f - surfacingWave);
+                demand.yawRateTarget, curve || Intent.gait == Gait.ProneTogether, holding, cruiseAim, 1f - dolphinWave);
             allocator.Solve(allocatorSettings, actuators, demand, Parameters);
             rhythm.Step(rhythmSettings, allocator, Intent.gait, demand.yawRateTarget, Mathf.Max(demand.speedTarget, state.surge) / length, dt,
-                curve ? controls.SurfaceTurnPaddle : 0f,
-                cruiseAim.HasValue ? Mathf.Max(0f, state.surge) / length : (float?)null, waveShare);
+                curve ? controls.RibbonTurnPaddle : 0f,
+                cruiseAim.HasValue ? Mathf.Max(0f, state.surge) / length : (float?)null, waveShare,
+                curve ? 1f - controls.DivePath.Weight : 1f);
         }
 
         internal float HeadingError(Vector3 heading) => demandLayer.SteeringError(State.headingDeg, heading);

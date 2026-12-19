@@ -36,7 +36,7 @@ namespace OtterLocomotion
         public float kickStrideBL = 0.6f;
         [Tooltip("How long the push of a kick on the belly lasts (s), however long its stride, within hindTogether's power fraction: a slower beat draws the foot up more slowly and glides, its web still sweeping back faster than the body moves on.")]
         public float kickPushTime = 0.065f;
-        [Tooltip("Cadence multiplier for ordinary prone surface swimming. Stretches both push and recovery; the chest bob and spine wave follow the same kick phase.")]
+        [Tooltip("Cadence multiplier for ordinary prone surface swimming. Stretches both push and recovery; the lumbar kick bend follows the same phase.")]
         [Range(0.4f, 1f)] public float surfaceProneKickCadence = 0.75f;
         [Tooltip("Hind feet beating as one fluke in the dolphin wave: a slow, long beat the whole body swims along, once for each stride (dolphinStrideBL) at the speed it is asked for, within these rates, however hard it pushes.")]
         public RhythmProfile dolphin = new RhythmProfile(0.4f, 1.6f, 0.25f, 3f);
@@ -125,8 +125,8 @@ namespace OtterLocomotion
         /// <summary>Both hind feet were at rest when a kick came, so they kick it together whatever the gait.</summary>
         private bool kickFromRest, dolphin, belly;
         private float turnRate, speed;
-        private float cruiseForeBeat, waveShare;
-        private bool surfacePair;
+        private float cruiseForeBeat, waveShare, surfaceCadenceShare;
+        private bool ribbonPair;
 
         public void Reset()
         {
@@ -167,17 +167,19 @@ namespace OtterLocomotion
         /// <param name="yawRateTarget">Turn rate the body is asked for (deg/s), which paces the forepaws.</param>
         /// <param name="speedBL">Speed the body is asked for, or swims at when faster (body lengths/s), which paces the
         /// kicks on the belly and the fluke by their strides: the wave runs on through the water while the body gathers way.</param>
-        /// <param name="dolphinPaddle">Signed outside-paw catch on a large surface ribbon turn.</param>
-        /// <param name="surfaceCruisePace">Actual surface prone cruise speed, used to pace the catch once a sweep has been requested.</param>
-        /// <param name="surfaceWaveShare">Drive crossfade for the two surface gaits' shared hind beat.</param>
+        /// <param name="dolphinPaddle">Signed outside-paw catch on a large ribbon turn.</param>
+        /// <param name="ribbonPace">Actual ribbon speed, used to pace the catch once a sweep has been requested.</param>
+        /// <param name="ribbonWaveShare">Drive crossfade for the two ribbon gaits' shared hind beat.</param>
+        /// <param name="surfaceCadence">Share of the relaxed surface cadence. Depth changes tuning, not the stroke phase.</param>
         public void Step(RhythmSettings s, ControlAllocator allocation, Gait gait, float yawRateTarget, float speedBL, float dt,
-            float dolphinPaddle = 0f, float? surfaceCruisePace = null, float? surfaceWaveShare = null)
+            float dolphinPaddle = 0f, float? ribbonPace = null, float? ribbonWaveShare = null, float surfaceCadence = 1f)
         {
             turnRate = Mathf.Abs(yawRateTarget);
             speed = speedBL;
-            surfacePair = surfaceWaveShare.HasValue;
-            waveShare = surfaceWaveShare.GetValueOrDefault();
-            cruiseForeBeat = surfaceCruisePace is float pace ? (1f - waveShare) * (0.66f + 0.27f * pace) : 0f;
+            ribbonPair = ribbonWaveShare.HasValue;
+            waveShare = ribbonWaveShare.GetValueOrDefault();
+            surfaceCadenceShare = surfaceCadence;
+            cruiseForeBeat = ribbonPace is float pace ? (1f - waveShare) * (0.66f + 0.27f * pace) : 0f;
             ref var hindL = ref limbs[(int)LimbId.HL];
             ref var hindR = ref limbs[(int)LimbId.HR];
             // parked, the kick's pair recovers together and comes to rest together
@@ -243,20 +245,20 @@ namespace OtterLocomotion
                 var profile = Profile(s, i);
                 float rate = Rate(s, i, l.drive);
                 if (limbs[Partner(i)].active)
-                    rate += (SurfaceHind(i) ? Mathf.Lerp(s.hindTogether.coupling, s.dolphin.coupling, waveShare) : profile.coupling)
+                    rate += (RibbonHind(i) ? Mathf.Lerp(s.hindTogether.coupling, s.dolphin.coupling, waveShare) : profile.coupling)
                         * Wrap(stepPhase[Partner(i)] - stepPhase[i] - PartnerLead(i));
-                rate = Mathf.Max(0.2f * (SurfaceHind(i) ? Mathf.Lerp(s.hindTogether.minHz, s.dolphin.minHz, waveShare) : profile.minHz), rate);
+                rate = Mathf.Max(0.2f * (RibbonHind(i) ? Mathf.Lerp(s.hindTogether.minHz, s.dolphin.minHz, waveShare) : profile.minHz), rate);
 
                 // a fresh demand hurries the recovery; not the fluke's, which keeps to the wave the body swims along
                 float window = (1f - l.powerFraction) * s.resetWindow;
                 bool freshKick = l.kick > 0f && !l.kicking;
-                if (!l.parking && !startedNow[i] && (SurfaceHind(i) ? waveShare < 1f : !Fluking(i))
+                if (!l.parking && !startedNow[i] && (RibbonHind(i) ? waveShare < 1f : !Fluking(i))
                     && l.phase >= l.powerFraction && l.phase >= 1f - window &&
                     (freshKick || l.targetDrive > l.strokeDrive + s.resetDriveJump || Vector2.Angle(l.targetDirection, l.direction) > s.resetAngleDeg))
                 {
                     float hurry = window / Mathf.Max(1e-3f, s.resetTime);
-                    if (SurfaceHind(i) && !freshKick) hurry *= SurfaceProneCadence(s);
-                    rate = Mathf.Lerp(Mathf.Max(rate, hurry), rate, SurfaceHind(i) ? waveShare : 0f);
+                    if (RibbonHind(i) && !freshKick) hurry *= ProneCadence(s);
+                    rate = Mathf.Lerp(Mathf.Max(rate, hurry), rate, RibbonHind(i) ? waveShare : 0f);
                 }
                 l.phase += rate * dt;
                 l.rate = rate;
@@ -284,7 +286,7 @@ namespace OtterLocomotion
 
         private bool Fluking(int limb) => dolphin && !OtterRig.IsFore((LimbId)limb);
         private bool KickingOnBelly(int limb) => belly && !OtterRig.IsFore((LimbId)limb);
-        private bool SurfaceHind(int limb) => surfacePair && !OtterRig.IsFore((LimbId)limb);
+        private bool RibbonHind(int limb) => ribbonPair && !OtterRig.IsFore((LimbId)limb);
 
         /// <summary>Stroke rate (cycles/s) at a drive: a hind foot's by how hard it pushes, or on the belly and in the
         /// dolphin wave once for each stride the body swims; a forepaw's by how fast the body is asked to turn.</summary>
@@ -293,8 +295,8 @@ namespace OtterLocomotion
             var profile = Profile(s, limb);
             if (OtterRig.IsFore((LimbId)limb))
                 return Mathf.Clamp(Mathf.Max(cruiseForeBeat, turnRate / Mathf.Max(1f, s.foreTurnPerStroke)), profile.minHz, profile.maxHz);
-            if (SurfaceHind(limb))
-                return Mathf.Lerp(KickRate(s) * (limbs[limb].kick > 0f ? 1f : SurfaceProneCadence(s)), FlukeRate(s), waveShare);
+            if (RibbonHind(limb))
+                return Mathf.Lerp(KickRate(s) * (limbs[limb].kick > 0f ? 1f : ProneCadence(s)), FlukeRate(s), waveShare);
             if (Fluking(limb)) return FlukeRate(s);
             if (KickingOnBelly(limb)) return KickRate(s);
             return Mathf.Lerp(profile.minHz, profile.maxHz, drive);
@@ -302,13 +304,13 @@ namespace OtterLocomotion
 
         private float KickRate(RhythmSettings s) =>
             Mathf.Clamp(speed / Mathf.Max(0.05f, s.kickStrideBL), s.hindTogether.minHz, s.hindTogether.maxHz);
-        private static float SurfaceProneCadence(RhythmSettings s) => Mathf.Clamp(s.surfaceProneKickCadence, 0.4f, 1f);
+        private float ProneCadence(RhythmSettings s) => Mathf.Lerp(1f, Mathf.Clamp(s.surfaceProneKickCadence, 0.4f, 1f), surfaceCadenceShare);
         private float FlukeRate(RhythmSettings s) =>
             Mathf.Clamp(speed / Mathf.Max(0.1f, s.dolphinStrideBL), s.dolphin.minHz, s.dolphin.maxHz);
 
         private float PowerFraction(RhythmSettings s, int limb)
         {
-            if (SurfaceHind(limb))
+            if (RibbonHind(limb))
                 // Use the unscaled rate for the phase split, so the gentler tempo
                 // gives the fins more time to open in power as well as to fold.
                 return Mathf.Lerp(Mathf.Min(s.hindTogether.powerFraction, s.kickPushTime * KickRate(s)), s.dolphin.powerFraction, waveShare);

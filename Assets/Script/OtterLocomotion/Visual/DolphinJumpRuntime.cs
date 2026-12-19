@@ -226,10 +226,7 @@ namespace OtterLocomotion
             if (diveRecovery) return true;
             diveRecovery = true;
             if (planner.TryCreateRecoveryBranchCandidate(path, out var candidate, forceDive: true) && CommitIfClear(candidate))
-            {
-                body.velocity = body.angularVelocity = Vector3.zero;
                 return true;
-            }
             diveRecovery = false;
             return false;
         }

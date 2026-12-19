@@ -806,8 +806,6 @@ MonoBehaviour:
     dolphinAfter: 1.5
     dolphinUntil: 0.4
     jumpGrace: 0.6
-    wideTurn: 60
-    backInWave: 20
     diveSpeedBL: 1
     standDelay: 0.3
     aimFade: 0.6
@@ -927,7 +925,6 @@ MonoBehaviour:
   middle: -0.035
   rise: 0.065
   proneDraftBL: 0.055
-  proneBobBL: 0.009
   hipsCrest: 0.4
   holdFrequency: 4
   holdDamping: 1

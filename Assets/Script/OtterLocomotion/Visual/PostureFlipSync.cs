@@ -72,7 +72,7 @@ namespace OtterLocomotion
             // Keep the outgoing tilt through the gap between physics owners.
             // Evaluate fades it by station with the rest of the old pose.
             bool returningProne = track != null && track.CanJoinProneRibbon && brain.controls?.CanSteerProneSwim == true;
-            if (returningProne || track != null && track.SurfaceCurveSteering && track.SurfaceBankAt(0) < 0.999f) return;
+            if (returningProne || track != null && track.RibbonSteering && track.SurfaceBankAt(0) < 0.999f) return;
             bool pathOwnsBank = track != null && (track.HasJumpWave || track.SwimCurveBanked || track.TurnoverOwnsBank);
             float swim = pathOwnsBank ? 0f : track != null ? 1f - track.JumpPose : 1f;
             float wanted = pathOwnsBank ? 0f : track != null

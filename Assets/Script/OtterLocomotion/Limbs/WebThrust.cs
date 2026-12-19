@@ -79,7 +79,7 @@ namespace OtterLocomotion
         private OtterControls controls;
         private Transform chest, hips;
         private Vector3 impulse;
-        private Vector2 surfaceImpulse; // Along the ribbon and vertical; no second steering impulse.
+        private Vector2 ribbonImpulse; // Along the ribbon and vertical; no second steering impulse.
         private bool started;
         private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
         private float previousRaised, lead, unread;
@@ -88,7 +88,7 @@ namespace OtterLocomotion
 
         // Preserve the wet-flow calibration when the new pose turns fully square.
         private float PhaseSet => animator != null && animator.isActiveAndEnabled && animator.flipper.enabled
-            && track != null && track.SurfaceCurveSteering
+            && track != null && track.RibbonSteering
             ? 0.9f * track.ProneRibbonPose * animator.flipper.surfaceSet : 0f;
 
         /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
@@ -145,7 +145,7 @@ namespace OtterLocomotion
         private void OnDisable()
         {
             impulse = Vector3.zero;
-            surfaceImpulse = Vector2.zero;
+            ribbonImpulse = Vector2.zero;
         }
 
         private void Setup()
@@ -213,7 +213,11 @@ namespace OtterLocomotion
             float diving = controls != null && controls.isActiveAndEnabled ? controls.DivePath.Weight : 0f;
             float lying = track != null && track.isActiveAndEnabled ? track.Held : 0f;
             float trailing = track != null && track.isActiveAndEnabled ? track.HipsOnManeuver : 0f;
-            float ribbon = track != null && track.isActiveAndEnabled ? track.ProneRibbonPose : 0f;
+            PathPoint hip = default;
+            bool onRibbon = track != null && track.RibbonSteering;
+            bool hasHipStation = onRibbon && track.TryHipSweep(0f, out hip, out _);
+            float legacyDiveShare = hasHipStation ? 0f : diving;
+            float ribbon = onRibbon ? Mathf.Max(track.ProneRibbonPose, hasHipStation ? diving : 0f) : 0f;
             float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), ribbon);
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
@@ -230,16 +234,19 @@ namespace OtterLocomotion
             // taking the hips round after the chest, over the crest, down the plunge and up the rise, pitching them with
             // its slope where they are and drawing them in, up and down off the chest, which would whip the webs through
             // the water the faster the faster the body swims on: the strokes, the wave and the turns are still their own
-            // the dive's way goes on in the physics' steps, from where they have the body, and the body is shown on
-            // from that between them (lead): read there, the way holds still under the shown body from frame to frame
-            var dive = controls != null && controls.isActiveAndEnabled ? controls.DivePath : null;
+            // Only the legacy depth track needs a separate projection. With a
+            // ribbon station, the actual hip transform is the carry instead.
+            var dive = legacyDiveShare > 1e-3f ? controls.DivePath : null;
             lead = Vector3.Dot(pivot - body.position, heading);
             float alongHips = dive != null && hips != null && chest != null ? Vector3.Dot(hips.position - chest.position, heading) : 0f;
             Vector3 wayOff = dive != null ? alongHips * heading + Vector3.up * (dive.Height(alongHips + lead) - dive.Height(lead)) : Vector3.zero;
-            Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips + lead)).normalized : heading;
+            Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips + lead)).normalized : Vector3.zero;
             Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero;
-            Vector3 carried = Vector3.Lerp(diving * (wayOff - swing * previousWayOff), hipsOff - swing * previousHipsOff, hipsLying);
-            Quaternion bent = previousHipsWay == Vector3.zero ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), diving * (1f - trailing));
+            bool carryDepth = dive != null && previousHipsWay != Vector3.zero;
+            Vector3 depthCarry = carryDepth ? legacyDiveShare * (wayOff - swing * previousWayOff) : Vector3.zero;
+            Vector3 carried = Vector3.Lerp(depthCarry, hipsOff - swing * previousHipsOff, hipsLying);
+            Quaternion bent = carryDepth ? Quaternion.Slerp(Quaternion.identity,
+                Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), legacyDiveShare * (1f - trailing)) : Quaternion.identity;
             Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
             // The ribbon hips carry the foot in world space. Root yaw was applied above, so only
             // the residual hip turn belongs here; otherwise a sharp turn is counted as a kick.
@@ -249,8 +256,8 @@ namespace OtterLocomotion
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave)) * (1f - ribbon);
             float standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
-            float cruiseShare = routeOwned || controls == null ? 0f : controls.SurfaceCurveSteering
-                ? 1f - controls.SurfaceDolphinDrive : controls.SurfaceProneCruise ? 1f : 0f;
+            float cruiseShare = routeOwned || controls == null ? 0f : onRibbon
+                ? track.ProneRibbonPose : controls.SurfaceProneCruise ? 1f : 0f;
             cruisePushBlend = Mathf.MoveTowards(cruisePushBlend, cruiseShare, dt / 0.15f);
             // The short phase-set kick sheds flow around its edges at high sweep
             // speeds. Keep the higher speed limit and boost for the legacy hinge.
@@ -302,7 +309,8 @@ namespace OtterLocomotion
                 w.previous = p;
                 w.previousAnkle = ankle;
                 w.frames = Mathf.Min(w.frames + 1, 3);
-                w.push = wetResume * Vector3.Dot(f, Way(w, heading));
+                Vector3 way = hasHipStation ? Vector3.Slerp(heading, hip.Ahead, diving) : Way(w, heading);
+                w.push = wetResume * Vector3.Dot(f, way);
                 if (w.push > 0f) w.push *= kickGain;
                 // A feathering web lets the flow slip during its recovery. Keep
                 // hull resistance in WaterDrag rather than braking a second time
@@ -368,6 +376,7 @@ namespace OtterLocomotion
         private Vector3 Way(Web w, Vector3 heading)
         {
             if (controls == null || !controls.isActiveAndEnabled || chest == null || w.hip == null) return heading;
+            if (controls.DivePath.Weight <= 0f) return heading;
             return controls.DivePath.Tangent(heading, Vector3.Dot(w.hip.position - chest.position, heading) + lead);
         }
 
@@ -387,23 +396,23 @@ namespace OtterLocomotion
             if (track != null && track.JumpActive)
             {
                 impulse = Vector3.zero;
-                surfaceImpulse = Vector2.zero;
+                ribbonImpulse = Vector2.zero;
                 return;
             }
             // the frames' pushes since the last physics step, each counted once: averaged over the frames and held for
             // the step, one frame's push between steps would count 1.2 times and two frames' 0.6 times at 60 frames a
             // second, and a kick in step with that would push harder or softer every time
             Vector3 force = impulse;
-            if (track != null && track.SurfaceCurveSteering && controls != null)
+            if (track != null && track.RibbonSteering && controls != null)
             {
                 // The last pose measured how hard the webs pushed, not a competing horizontal heading.
                 Vector3 heading = Vector3.ProjectOnPlane(body.rotation * Vector3.forward, Vector3.up).normalized;
-                Vector3 tangent = controls.SurfaceTangent != Vector3.zero ? controls.SurfaceTangent : heading;
+                Vector3 tangent = controls.RibbonTangent != Vector3.zero ? controls.RibbonTangent : heading;
                 // Deliver a short carry of the sampled kick over physics ticks. Otherwise
                 // two render samples can dump a whole burst into one tick and none into the next.
-                surfaceImpulse += new Vector2(Vector3.Dot(impulse, heading), impulse.y);
-                Vector2 deliveredImpulse = surfaceImpulse * (1f - Mathf.Exp(-Time.fixedDeltaTime / 0.065f));
-                surfaceImpulse -= deliveredImpulse;
+                ribbonImpulse += new Vector2(Vector3.Dot(impulse, heading), impulse.y);
+                Vector2 deliveredImpulse = ribbonImpulse * (1f - Mathf.Exp(-Time.fixedDeltaTime / 0.065f));
+                ribbonImpulse -= deliveredImpulse;
                 float paid = deliveredImpulse.x;
                 float set = PhaseSet;
                 if (paid > 0f && set > 0f)
@@ -417,9 +426,9 @@ namespace OtterLocomotion
                     float delivered = Mathf.Min(paid, 8f * length * body.mass * Time.fixedDeltaTime * room);
                     paid = Mathf.Lerp(paid, delivered, Mathf.Clamp01(set / 0.9f));
                 }
-                force = Vector3.up * deliveredImpulse.y + tangent * ((1f - track.SurfaceDolphinDrive) * paid);
+                force = Vector3.up * deliveredImpulse.y + tangent * ((1f - track.RibbonDolphinDrive) * paid);
             }
-            else surfaceImpulse = Vector2.zero;
+            else ribbonImpulse = Vector2.zero;
             body.AddForce(force, ForceMode.Impulse);
             impulse = Vector3.zero;
         }
@@ -427,7 +436,7 @@ namespace OtterLocomotion
         internal void DiscardMotion()
         {
             impulse = Vector3.zero;
-            surfaceImpulse = Vector2.zero;
+            ribbonImpulse = Vector2.zero;
             unread = 0f;
             foreach (var web in webs)
             {

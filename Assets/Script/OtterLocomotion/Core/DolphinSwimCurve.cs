@@ -20,9 +20,9 @@ namespace OtterLocomotion
         public float BankLimit => 35f + 15f * load - 7f * assist;
     }
 
-    // The surface route is shared by both gaits. Retarget its drive without
+    // The ribbon is shared by both gaits and depths. Retarget its drive without
     // restarting the route or its blend velocity, even on a rapid reversal.
-    internal struct SurfaceTrajectoryHandoff
+    internal struct SwimTrajectoryHandoff
     {
         private const float EntryTime = 0.24f;
         private const float Response = 19f;

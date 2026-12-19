@@ -638,8 +638,9 @@ namespace OtterLocomotion.EditorTools
             PathPoint present = f.path.Present;
             float progress = f.Progress;
             float oldEnd = f.Planner.RecoveryEnd;
+            Vector3 incoming = f.body.velocity;
             f.Input(GestureKind.DivePress, GestureKind.DiveHoldBegin);
-            f.Step();
+            f.Presolve();
             Require(f.controls.Gears.Diving,
                 "Space pressed during surfacing did not select the rising-to-diving recovery");
             Require(f.path.Past.SequenceEqual(past) && f.path.Present.Equals(present) && f.Progress == progress,
@@ -650,6 +651,7 @@ namespace OtterLocomotion.EditorTools
                 "surfacing-to-dive retarget did not replace the future suffix with a descending endpoint");
             Require(!f.controls.DivePath.Under,
                 "surfacing-to-dive retarget joined DivePath before the replacement Screw endpoint");
+            FinishBranchStep(f, progress, incoming);
             for (int i = 0; i < 500 && f.Active; i++) f.Step();
             PathPoint endpoint = f.path.Present;
             float expectedPitch = Mathf.Asin(Mathf.Clamp(endpoint.Ahead.y, -1f, 1f));
@@ -658,7 +660,7 @@ namespace OtterLocomotion.EditorTools
                 && Mathf.Abs(f.controls.DivePath.Height(0f) - (f.body.position.y - Surface - f.rider.middle)) < 0.02f
                 && Mathf.Abs(joinedPitch - expectedPitch) < 0.01f,
                 "rising-to-diving Screw did not hand off continuously to DivePath");
-            return "Past stayed exact and the replaced suffix joined DivePath continuously";
+            return "Past stayed exact, the branch kept swimming on the same tick, and DivePath joined continuously";
         }
 
         static string DiveTapDuringSurfacing()
@@ -672,8 +674,9 @@ namespace OtterLocomotion.EditorTools
             PathPoint present = f.path.Present;
             float progress = f.Progress;
             float oldEnd = f.Planner.RecoveryEnd;
+            Vector3 incoming = f.body.velocity;
             f.Input(GestureKind.DivePress, GestureKind.DiveRelease);
-            f.Step();
+            f.Presolve();
             bool diveRec = (bool)f.Jump.GetType().GetProperty("DiveRecovery", Instance).GetValue(f.Jump);
             Require(diveRec && f.controls.Gears.Diving && !f.controls.Gears.Descending,
                 $"light Space tap during surfacing did not select level cruise dive (diveRec={diveRec}, diving={f.controls.Gears.Diving}, desc={f.controls.Gears.Descending})");
@@ -683,6 +686,7 @@ namespace OtterLocomotion.EditorTools
                 && f.water.Depth(f.Planner.RecoveryTarget.position) > 0.25f * f.length
                 && f.Planner.RecoveryTarget.position.y < present.position.y - 0.1f,
                 "light Space tap did not replace the future suffix with an underwater cruise endpoint");
+            FinishBranchStep(f, progress, incoming);
             for (int i = 0; i < 500 && f.Active; i++) f.Step();
             PathPoint endpoint = f.path.Present;
             float expectedPitch = Mathf.Asin(Mathf.Clamp(endpoint.Ahead.y, -1f, 1f));
@@ -692,6 +696,15 @@ namespace OtterLocomotion.EditorTools
                 && Mathf.Abs(joinedPitch - expectedPitch) < 0.01f,
                 "light Space tap dive did not hand off continuously to DivePath");
             return $"tapped dive switched without hold (Descending=False) and joined DivePath at depth {f.water.Depth(endpoint.position) / f.length:F2} BL";
+        }
+
+        static void FinishBranchStep(Fixture f, float progress, Vector3 incoming)
+        {
+            Require(Vector3.Dot(f.body.velocity, incoming.normalized) > 0.8f * incoming.magnitude,
+                "committing a dive branch stopped or reversed the current motion");
+            Physics.Simulate(f.dt);
+            Call(f.rider, "FinishJumpStep");
+            Require(f.Progress > progress, "the cleared dive branch did not advance in the same solver tick");
         }
 
         static string RibbonWhipCoilAndBank()
@@ -1769,7 +1782,7 @@ namespace OtterLocomotion.EditorTools
             Require(f.controls.Gears.Diving && f.controls.Gears.Gait != Gait.Dolphin, "first ordinary input did not request a dive off-gait");
             for (int i = 0; i < 65; i++)
             {
-                if (i == 0) Call(f.controls, "StepDive");
+                if (i == 0) Call(f.controls, "StepDive", f.dt);
                 else f.controls.DivePath.Step(f.controls.dive, true, false, releasePace * f.dt, 0f, 8f, f.dt);
                 f.body.velocity = new Vector3(0f, f.body.velocity.y, releasePace);
                 Vector3 position = f.body.position;

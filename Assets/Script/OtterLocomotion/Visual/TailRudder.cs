@@ -407,12 +407,10 @@ namespace OtterLocomotion
                 for (int i = 0; i < k; i++)
                 {
                     float station = distance + 0.5f * length[i];
-                    Vector2 stroke = track.TailStrokeDelta(previous, station);
+                    float roll = track.TailTurnDelta(previous, station);
                     Transform bone = bones[knot[i]];
                     Vector3 forward = (bone.position - End(i + 1)).normalized;
-                    Vector3 across = Vector3.Cross(bones[0].parent.TransformDirection(upLocal), forward);
-                    bone.rotation = Quaternion.AngleAxis(stroke.y, forward)
-                        * Quaternion.AngleAxis(stroke.x, across) * bone.rotation;
+                    bone.rotation = Quaternion.AngleAxis(roll, forward) * bone.rotation;
                     distance += length[i];
                     previous = station;
                 }

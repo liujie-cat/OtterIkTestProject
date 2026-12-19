@@ -1495,6 +1495,7 @@ namespace OtterLocomotion
         {
             public Vector3 basePos;
             public float baseYaw, basePitch;
+            public float pitchRate, guidePitchRate, guideTravel;
             public float turn;      // rad / BL (+ = right)
             public int side;        // hysteresis turn side (-1, 0, +1)
             public float bank;      // rad (+ = right / inside shoulder down)
@@ -1519,6 +1520,7 @@ namespace OtterLocomotion
             RibbonState initial = priorState.HasValue
                 ? priorState.Value
                 : RibbonCurve.StateFromPoint(start, jump.body, jump.water, jump.settings.reentryDepthBL, diveMode);
+            if (initial.diveMode != diveMode) RibbonCurve.BeginDepthGuide(ref initial, start, jump.body);
             initial.diveMode = diveMode;
             if (initial.diveMode) initial.reachedDepth = true;
 
@@ -1557,6 +1559,7 @@ namespace OtterLocomotion
             const float MaxBankDeg = 35f;
             const float PlungePitchRate = 0.51f;
             const float RisePitchRate = 1.75f;
+            const float DepthGuideBridgeBL = 0.12f;
             const float BulgeLengthBL = 2.55f;
             const float BulgeTriggerDeg = 76f;
             const int MaxSteps = 400;
@@ -1566,6 +1569,7 @@ namespace OtterLocomotion
             readonly double[] arcS;
             readonly Vector3[] pos, ahead, turn, turnChange;
             readonly float[] worldRoll;
+            readonly TrajectoryBridge[] centreline, bank;
             readonly RibbonState[] states;
             readonly float weight, semanticRoll;
 
@@ -1575,7 +1579,7 @@ namespace OtterLocomotion
 
             RibbonCurve(double startRouteS, PathPoint start, double[] arcS, Vector3[] pos, Vector3[] ahead,
                 float[] worldRoll, Vector3[] turn, Vector3[] turnChange, RibbonState[] states,
-                double reentryLocalS, bool diveMode)
+                TrajectoryBridge[] centreline, TrajectoryBridge[] bank, double reentryLocalS, bool diveMode)
             {
                 this.startRouteS = startRouteS;
                 this.start = start;
@@ -1586,6 +1590,8 @@ namespace OtterLocomotion
                 this.turn = turn;
                 this.turnChange = turnChange;
                 this.states = states;
+                this.centreline = centreline;
+                this.bank = bank;
                 weight = start.weight;
                 semanticRoll = start.roll;
                 Length = arcS[arcS.Length - 1];
@@ -1595,7 +1601,7 @@ namespace OtterLocomotion
 
             public RibbonCurve Shifted(double shift) => new RibbonCurve(
                 startRouteS + shift, start, arcS, pos, ahead, worldRoll, turn, turnChange, states,
-                ReentryLocalS, DiveMode);
+                centreline, bank, ReentryLocalS, DiveMode);
 
             public static RibbonState StateFromPoint(PathPoint p, float body, float waterY, float reentryDepthBL, bool diveMode)
             {
@@ -1609,6 +1615,7 @@ namespace OtterLocomotion
                     basePos = p.position,
                     baseYaw = yaw,
                     basePitch = pitch,
+                    guideTravel = DepthGuideBridgeBL,
                     turn = Mathf.Clamp((float)YawRate(p) * body, -1f / TurnRadiusBaseBL, 1f / TurnRadiusBaseBL),
                     side = 0,
                     bank = Mathf.Clamp(-roll, -45f * Mathf.Deg2Rad, 45f * Mathf.Deg2Rad),
@@ -1624,6 +1631,13 @@ namespace OtterLocomotion
 
             public RibbonState StateAt(double routeS) => StateAtLocal(routeS - startRouteS);
 
+            public static void BeginDepthGuide(ref RibbonState state, PathPoint start, float body)
+            {
+                state.guidePitchRate = state.coilActive ? state.pitchRate
+                    : body * (float)PitchRate(start, Horizontal(start.Ahead, Vector3.forward), PitchOf(start));
+                state.guideTravel = 0f;
+            }
+
             internal RibbonState StateAtLocal(double s)
             {
                 if (s <= 0.0 || states.Length == 1) return states[0];
@@ -1637,6 +1651,8 @@ namespace OtterLocomotion
                 st.basePos = Vector3.Lerp(a.basePos, b.basePos, t);
                 st.baseYaw = WrapAngleRad(a.baseYaw + WrapAngleRad(b.baseYaw - a.baseYaw) * t);
                 st.basePitch = Mathf.Lerp(a.basePitch, b.basePitch, t);
+                st.pitchRate = Mathf.Lerp(a.pitchRate, b.pitchRate, t);
+                st.guideTravel = Mathf.Lerp(a.guideTravel, b.guideTravel, t);
                 st.turn = Mathf.Lerp(a.turn, b.turn, t);
                 st.bank = Mathf.Lerp(a.bank, b.bank, t);
                 st.side = t >= 0.5f ? b.side : a.side;
@@ -1674,18 +1690,22 @@ namespace OtterLocomotion
                 float surfaceDepthBL = SurfaceMarginM / body;
                 float diveDepthBL = Mathf.Max(jump.settings.reentryDepthBL + 0.05f, jump.diveDepthMeters / body);
 
-                // Absorb any microscopic floating-point offset at k=0 so pos[0] == start.position exactly.
+                // Integrate and fit local displacements, so world position rounding
+                // does not get divided by a small arc step twice when solving bend.
                 RibbonState st = initial;
-                Vector3 initialPos = RibbonPosition(st, body);
-                Vector3 posCorrection = start.position - initialPos;
-                if (posCorrection.sqrMagnitude < 1e-4f)
-                    st.basePos += posCorrection;
+                st.bank = -(float)WorldRollRad(start);
+                Vector3 coilOffset = RibbonOffset(st, body);
+                Vector3 baseOffset = st.basePos - start.position;
+                if ((baseOffset + coilOffset).sqrMagnitude < 1e-4f) baseOffset = -coilOffset;
+                st.basePos = start.position + baseOffset;
+                float surfaceOffset = waterY - start.position.y;
+                float depthOffset = jump.DepthY - start.position.y;
 
                 var stateList = new List<RibbonState>(220);
                 var posList = new List<Vector3>(220);
                 var arcList = new List<double>(220);
                 stateList.Add(st);
-                posList.Add(start.position);
+                posList.Add(Vector3.zero);
                 arcList.Add(0.0);
 
                 float turnAlpha = 1f - Mathf.Exp(-TurnDamp * BaseStepBL);
@@ -1693,7 +1713,7 @@ namespace OtterLocomotion
                 float bankAlpha = 1f - Mathf.Exp(-BankDamp * BaseStepBL);
                 float maxBankRadTarget = MaxBankDeg * Mathf.Deg2Rad;
                 bool passedReentry = !needReentry || start.Ahead.y >= 0f;
-                Vector3 prevPos = start.position;
+                Vector3 prevPos = Vector3.zero;
                 double totalArc = 0.0;
 
                 for (int k = 1; k <= MaxSteps; k++)
@@ -1734,7 +1754,7 @@ namespace OtterLocomotion
                     float prevYaw = st.baseYaw;
                     st.baseYaw = WrapAngleRad(st.baseYaw + st.turn * BaseStepBL);
 
-                    float baseDepthBL = (waterY - st.basePos.y) / body;
+                    float baseDepthBL = (surfaceOffset - baseOffset.y) / body;
                     if (baseDepthBL >= jump.settings.reentryDepthBL - 1e-4f)
                         st.reachedDepth = true;
                     float plungeStopBL = (1f - Mathf.Cos(Mathf.Min(0f, st.basePitch))) / PlungePitchRate;
@@ -1743,8 +1763,8 @@ namespace OtterLocomotion
                     float targetDepthBL = st.diveMode
                         ? diveDepthBL
                         : (mustDip ? jump.settings.reentryDepthBL + 0.03f : surfaceDepthBL);
-                    float targetY = waterY - targetDepthBL * body;
-                    float dyBL = (targetY - st.basePos.y) / body;
+                    float targetY = surfaceOffset - targetDepthBL * body;
+                    float dyBL = (targetY - baseOffset.y) / body;
                     float wantPitch = Mathf.Atan(Mathf.Clamp(dyBL * 2.8f, -0.75f, 0.65f));
                     float riseBlend = Mathf.SmoothStep(0f, 1f, (st.basePitch + 0.04f) / 0.08f);
                     float maxPitchRate = !st.diveMode ? Mathf.Lerp(PlungePitchRate, RisePitchRate, riseBlend) : RisePitchRate;
@@ -1761,7 +1781,7 @@ namespace OtterLocomotion
                     {
                         // Smooth continuous surface-flare envelope: rides constant curvature brakeRate
                         // into pitch = 0 at waterY - SurfaceMarginM without overshooting or chattering.
-                        float roomBL = Mathf.Max(0f, (targetY - st.basePos.y) / body);
+                        float roomBL = Mathf.Max(0f, (targetY - baseOffset.y) / body);
                         float brakeRate = Mathf.Max(0.5f, 0.80f * maxPitchRate);
                         float maxSafePitch = Mathf.Acos(Mathf.Clamp(1f - brakeRate * roomBL, -1f, 1f));
                         if (wantPitch > maxSafePitch) wantPitch = maxSafePitch;
@@ -1774,20 +1794,31 @@ namespace OtterLocomotion
                     {
                         pitchDelta = Mathf.Clamp((wantPitch - st.basePitch) * pitchAlpha, -maxPitchDelta, maxPitchDelta);
                     }
+                    if (st.guideTravel < DepthGuideBridgeBL)
+                    {
+                        // A new depth guide may call for the opposite curvature.
+                        // Integrate the inherited rate before building the positions;
+                        // an interpolator alone cannot repair that turn inside one knot.
+                        float share = TrajectoryBridge.Fade(st.guideTravel + 0.5f * BaseStepBL, DepthGuideBridgeBL).x;
+                        pitchDelta = Mathf.Lerp(st.guidePitchRate * BaseStepBL, pitchDelta, share);
+                        st.guideTravel += BaseStepBL;
+                    }
+                    st.pitchRate = pitchDelta / BaseStepBL;
                     st.basePitch += pitchDelta;
 
                     float midYaw = prevYaw + 0.5f * st.turn * BaseStepBL;
                     float midPitch = 0.5f * (prevPitch + st.basePitch);
                     float planar = BaseStepBL * Mathf.Cos(midPitch);
-                    st.basePos += new Vector3(
+                    baseOffset += new Vector3(
                         Mathf.Sin(midYaw) * planar,
                         Mathf.Sin(midPitch) * BaseStepBL,
                         Mathf.Cos(midYaw) * planar) * body;
+                    st.basePos = start.position + baseOffset;
 
                     float targetBank = maxBankRadTarget * Mathf.Clamp(st.turn * turnRadiusBL, -1f, 1f);
                     st.bank += (targetBank - st.bank) * bankAlpha;
 
-                    Vector3 nextPos = RibbonPosition(st, body);
+                    Vector3 nextPos = baseOffset + RibbonOffset(st, body);
                     double ds = Vector3.Distance(prevPos, nextPos);
                     if (ds < 1e-6) continue;
                     totalArc += ds;
@@ -1797,14 +1828,14 @@ namespace OtterLocomotion
 
                     if (!passedReentry)
                     {
-                        if (st.diveMode ? nextPos.y <= jump.DepthY : nextPos.y >= prevPos.y && prevPos.y <= jump.DepthY)
+                        if (st.diveMode ? nextPos.y <= depthOffset : nextPos.y >= prevPos.y && prevPos.y <= depthOffset)
                             passedReentry = true;
                     }
                     prevPos = nextPos;
 
                     if (k >= 12 && passedReentry && !st.coilActive && totalArc >= minLengthMeters)
                     {
-                        float depthErrBL = Mathf.Abs(targetY - st.basePos.y) / body;
+                        float depthErrBL = Mathf.Abs(targetY - baseOffset.y) / body;
                         float yawErr = Mathf.Abs(WrapAngleRad(aimYaw - st.baseYaw));
                         float pitchRateNow = Mathf.Abs(pitchDelta) / BaseStepBL;
                         if (depthErrBL < 0.004f
@@ -1831,6 +1862,11 @@ namespace OtterLocomotion
                 aheadArr[0] = start.Ahead;
                 for (int i = 1; i < count - 1; i++)
                 {
+                    if (!stateArr[i - 1].coilActive && !stateArr[i].coilActive && !stateArr[i + 1].coilActive)
+                    {
+                        aheadArr[i] = BaseDirection(stateArr[i]);
+                        continue;
+                    }
                     float ds0 = (float)(arcArr[i] - arcArr[i - 1]);
                     float ds1 = (float)(arcArr[i + 1] - arcArr[i]);
                     Vector3 d0 = (posArr[i] - posArr[i - 1]) / ds0;
@@ -1838,11 +1874,14 @@ namespace OtterLocomotion
                     Vector3 t = (ds1 * d0 + ds0 * d1) / (ds0 + ds1);
                     aheadArr[i] = t.sqrMagnitude > 1e-10f ? t.normalized : aheadArr[i - 1];
                 }
+                int last = count - 1;
+                aheadArr[last] = stateArr[last].coilActive || stateArr[last - 1].coilActive
+                    ? (posArr[last] - posArr[last - 1]).normalized : BaseDirection(stateArr[last]);
+
+                Vector3 BaseDirection(RibbonState pose)
                 {
-                    Vector3 lastDir = posArr[count - 1] - posArr[count - 2];
-                    Vector3 lastChord = lastDir.sqrMagnitude > 1e-10f ? lastDir.normalized : aheadArr[count - 2];
-                    Vector3 endTan = 2f * Vector3.Dot(lastChord, aheadArr[count - 2]) * lastChord - aheadArr[count - 2];
-                    aheadArr[count - 1] = endTan.sqrMagnitude > 1e-10f ? endTan.normalized : lastChord;
+                    float planar = Mathf.Cos(pose.basePitch);
+                    return new Vector3(planar * Mathf.Sin(pose.baseYaw), Mathf.Sin(pose.basePitch), planar * Mathf.Cos(pose.baseYaw));
                 }
 
                 float maxCurv = 0f;
@@ -1902,16 +1941,45 @@ namespace OtterLocomotion
                 for (int i = 0; i < count; i++)
                 {
                     if (i == 0)
-                        turnChangeArr[i] = (turnArr[1] - turnArr[0]) / (float)(arcArr[1] - arcArr[0]);
+                        turnChangeArr[i] = start.turnChange;
                     else if (i == count - 1)
                         turnChangeArr[i] = (turnArr[i] - turnArr[i - 1]) / (float)(arcArr[i] - arcArr[i - 1]);
                     else
                         turnChangeArr[i] = (turnArr[i + 1] - turnArr[i - 1]) / (float)(arcArr[i + 1] - arcArr[i - 1]);
                 }
 
+                // The rendered pose must be the derivative of the same curve that moves
+                // the chest. A tangent-only cubic matched the waterline frame at s=0
+                // but discarded its incoming curvature and bank rate immediately after.
+                var centreline = new TrajectoryBridge[count - 1];
+                var bank = new TrajectoryBridge[count - 1];
+                for (int i = 0; i < centreline.Length; i++)
+                {
+                    float ds = (float)(arcArr[i + 1] - arcArr[i]);
+                    centreline[i] = new TrajectoryBridge(ds, Vector3.zero, aheadArr[i], bendArr[i],
+                        posArr[i + 1] - posArr[i], aheadArr[i + 1], bendArr[i + 1]);
+                    // Check inside this actual curve, before accepting the bulge.
+                    // If it cannot fit the curvature budget the caller tries a
+                    // smaller Coil, not a discontinuous frame or a clipped turn.
+                    for (int probe = 1; probe < 4; probe++)
+                    {
+                        centreline[i].Sample(ds * (0.25f * probe), out _, out Vector3 d, out Vector3 dd);
+                        float speed2 = d.sqrMagnitude;
+                        if (speed2 < 0.95f || Vector3.Cross(d, dd).sqrMagnitude > limit * limit * speed2 * speed2 * speed2)
+                            return false;
+                    }
+                    float startRate = RollRate(i), endRate = RollRate(i + 1);
+                    bank[i] = new TrajectoryBridge(ds,
+                        Vector3.zero, Vector3.right * startRate, Vector3.zero,
+                        Vector3.right * (rollArr[i + 1] - rollArr[i]), Vector3.right * endRate, Vector3.zero);
+                }
+
+                float RollRate(int i) => Vector3.Dot(turnArr[i], aheadArr[i])
+                    - (float)YawRate(aheadArr[i], bendArr[i]) * aheadArr[i].y;
+
                 double reentryLocalS = 0.0;
                 var candidateCurve = new RibbonCurve(startRouteS, start, arcArr, posArr, aheadArr, rollArr, turnArr,
-                    turnChangeArr, stateArr, 0.0, initial.diveMode);
+                    turnChangeArr, stateArr, centreline, bank, 0.0, initial.diveMode);
                 if (needReentry && aheadArr[0].y < 0f && start.position.y > jump.DepthY)
                 {
                     bool found = false;
@@ -1919,7 +1987,7 @@ namespace OtterLocomotion
                     {
                         for (int i = 1; i < count - 1; i++)
                         {
-                            if (posArr[i].y <= jump.DepthY)
+                            if (posArr[i].y <= depthOffset)
                             {
                                 double lo = arcArr[i - 1], hi = arcArr[i];
                                 for (int iter = 0; iter < 30; iter++)
@@ -1960,7 +2028,7 @@ namespace OtterLocomotion
                 }
 
                 curve = new RibbonCurve(startRouteS, start, arcArr, posArr, aheadArr, rollArr, turnArr,
-                    turnChangeArr, stateArr, reentryLocalS, initial.diveMode);
+                    turnChangeArr, stateArr, centreline, bank, reentryLocalS, initial.diveMode);
                 return true;
             }
 
@@ -1979,7 +2047,7 @@ namespace OtterLocomotion
                 {
                     return new PathPoint
                     {
-                        position = pos[last],
+                        position = start.position + pos[last],
                         frame = Quaternion.LookRotation(ahead[last], Vector3.up)
                             * Quaternion.AngleAxis(worldRoll[last] * Mathf.Rad2Deg, Vector3.forward),
                         turn = turn[last],
@@ -1994,26 +2062,19 @@ namespace OtterLocomotion
 
                 int i = Bracket(s);
                 float ds = (float)(arcS[i + 1] - arcS[i]);
-                float u = ds > 1e-9f ? Mathf.Clamp01((float)((s - arcS[i]) / ds)) : 0f;
-                float u2 = u * u, u3 = u2 * u;
-
-                Vector3 p0v = pos[i], p1v = pos[i + 1];
-                Vector3 delta = p1v - p0v;
-                Vector3 m0 = ahead[i] * ds, m1 = ahead[i + 1] * ds;
-                // Evaluate relative to p0v so constant coordinates (e.g. x = 80m) suffer zero ULP drift.
-                Vector3 position = p0v + (-2f * u3 + 3f * u2) * delta
-                    + (u3 - 2f * u2 + u) * m0
-                    + (u3 - u2) * m1;
-                Vector3 dp = (-6f * u2 + 6f * u) * delta
-                    + (3f * u2 - 4f * u + 1f) * m0
-                    + (3f * u2 - 2f * u) * m1;
-                Vector3 tangent = dp.sqrMagnitude > 1e-10f ? dp.normalized : Vector3.Slerp(ahead[i], ahead[i + 1], u).normalized;
-                float r = Mathf.Lerp(worldRoll[i], worldRoll[i + 1], u);
+                float at = (float)(s - arcS[i]), u = at / ds;
+                centreline[i].Sample(at, out Vector3 offset, out Vector3 velocity, out Vector3 accel);
+                bank[i].Sample(at, out Vector3 rollOffset, out Vector3 rollRate, out _);
+                float pace = Mathf.Max(1e-5f, velocity.magnitude);
+                Vector3 tangent = velocity / pace;
+                Vector3 bend = Vector3.ProjectOnPlane(accel, tangent) / (pace * pace);
+                float twist = rollRate.x / pace + (float)YawRate(tangent, bend) * tangent.y;
                 return new PathPoint
                 {
-                    position = position,
-                    frame = Quaternion.LookRotation(tangent, Vector3.up) * Quaternion.AngleAxis(r * Mathf.Rad2Deg, Vector3.forward),
-                    turn = Vector3.Lerp(turn[i], turn[i + 1], u),
+                    position = start.position + (pos[i] + offset),
+                    frame = Quaternion.LookRotation(tangent, Vector3.up)
+                        * Quaternion.AngleAxis((worldRoll[i] + rollOffset.x) * Mathf.Rad2Deg, Vector3.forward),
+                    turn = Vector3.Cross(tangent, bend) + twist * tangent,
                     turnChange = Vector3.Lerp(turnChange[i], turnChange[i + 1], u),
                     weight = weight,
                     roll = semanticRoll,
@@ -2035,7 +2096,7 @@ namespace OtterLocomotion
                 return lo;
             }
 
-            static Vector3 RibbonPosition(in RibbonState st, float body)
+            static Vector3 RibbonOffset(in RibbonState st, float body)
             {
                 float sinY = Mathf.Sin(st.baseYaw), cosY = Mathf.Cos(st.baseYaw);
                 Vector3 fwd = new Vector3(sinY, 0f, cosY);
@@ -2052,7 +2113,7 @@ namespace OtterLocomotion
                     offRight = st.coilSign * st.coilAmp * env * Mathf.Cos(sweep);
                     offUp = -st.coilAmp * env * Mathf.Sin(sweep);
                 }
-                return st.basePos + (right * offRight + up * offUp) * body;
+                return (right * offRight + up * offUp) * body;
             }
 
             static float WrapAngleRad(float angle)

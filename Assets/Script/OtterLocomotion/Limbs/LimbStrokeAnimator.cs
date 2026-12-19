@@ -1280,7 +1280,7 @@ namespace OtterLocomotion
         {
             if (!isActiveAndEnabled || brain == null || !brain.HasLimbGeometry) return;
             float inward = chestRest.inward * Mathf.Deg2Rad;
-            bool surfaceRibbon = track != null && track.SurfaceCurveSteering;
+            bool surfaceRibbon = track != null && track.RibbonSteering;
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1398,8 +1398,8 @@ namespace OtterLocomotion
             if (brain == null || !brain.HasLimbGeometry) return;
             float goal = fluke.enabled && brain.Intent.gait == Gait.Dolphin ? 1f - brain.Posture.SupineFraction : 0f;
             var controls = brain.controls;
-            Fluke = fluke.enabled && controls != null && controls.SurfaceCurveSteering && track?.HasJumpWave != true
-                ? controls.SurfaceDolphinDriveShown * (1f - brain.Posture.SupineFraction)
+            Fluke = fluke.enabled && controls != null && controls.RibbonSteering && track?.HasJumpWave != true
+                ? controls.RibbonDolphinDriveShown * (1f - brain.Posture.SupineFraction)
                 : Mathf.Lerp(Fluke, goal, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, fluke.blendTime)));
             // the hind feet keep one beat when they kick together; the left one's unless it is resting
             var a = brain.Rhythm.limbs[(int)LimbId.HL];
@@ -1436,15 +1436,16 @@ namespace OtterLocomotion
             treadPhase = Mathf.Repeat(treadPhase + TreadRate * Time.deltaTime, 1f);
             Roll();
             float turning = CurveStroke(Time.deltaTime);
-            float surfacePaddle = brain.controls != null ? brain.controls.SurfaceTurnPaddle : 0f;
+            float ribbonPaddle = brain.controls != null ? brain.controls.RibbonTurnPaddle : 0f;
             float steeringFin = brain.controls != null ? brain.controls.SteeringFin : 0f;
             bool holding = brain.controls != null && brain.controls.isActiveAndEnabled && brain.controls.HoldingBall;
-            float aim = brain.controls != null && brain.controls.SwimCurveActive ? brain.controls.SurfaceSteeringError : demand.headingErrorDeg;
-            float proneFollow = track != null && track.SurfaceCurveSteering ? track.ProneRibbonPose : 0f;
+            bool onRibbon = track != null && track.RibbonSteering;
+            float aim = onRibbon ? brain.controls.RibbonSteeringError : demand.headingErrorDeg;
+            float proneFollow = onRibbon ? track.RibbonPronePose : 0f;
             bool waterTurn = water != null && !holding && Upright < 0.25f && brain.Posture.Current == Posture.Prone
                 && !brain.Posture.IsFlipping && (brain.Intent.gait == Gait.ProneTogether || brain.Intent.gait == Gait.Dolphin)
                 && (track == null || !track.OnPostureManeuver && !track.HasJumpWave)
-                && (dive == null || !dive.DivingOrSurfacing);
+                && (onRibbon || dive == null || !dive.DivingOrSurfacing);
             if (holding) brain.controls.DrawFloatBall();
             SelectUnderwaterPaddle();
             for (int i = 0; i < OtterRig.LimbCount; i++)
@@ -1464,7 +1465,7 @@ namespace OtterLocomotion
                     // A fourth-power ease-out finishes most of the fold at half drive.
                     float left = 1f - Mathf.Max(Fluke, tuck);
                     l.foreTuck = chestRest.sprintTuck * (1f - left * left * left * left);
-                    float follow = st.active && !st.parking ? Mathf.Clamp01(OtterRig.Side((LimbId)i) * surfacePaddle) : 0f;
+                    float follow = st.active && !st.parking ? Mathf.Clamp01(OtterRig.Side((LimbId)i) * ribbonPaddle) : 0f;
                     l.surfaceFollow = Mathf.Lerp(l.surfaceFollow, Mathf.Max(follow, proneFollow), grow);
                     l.curve = Mathf.Lerp(l.curve, CurveSize(i, turning), grow);
                     // taken up as the paw reaches from rest for the catch through a recovery, and let go as it folds
@@ -2382,13 +2383,13 @@ namespace OtterLocomotion
             if (!st.active || st.parking) return 0f;
             if (!OtterRig.IsFore((LimbId)i))
                 return Mathf.Lerp(hindKick.Amplitude(st.drive), backKick.Amplitude(st.drive), brain.Posture.SupineFraction);
-            if (dive != null && dive.Weight > 1e-3f && OtterRig.Side((LimbId)i) != underwaterPaddleSide) return 0f;
+            if (LegacyDivePaddling && OtterRig.Side((LimbId)i) != underwaterPaddleSide) return 0f;
             return forePaddle.Amplitude(st.drive) * (1f - Upright) * (1f - Coiling);
         }
 
         private void SelectUnderwaterPaddle()
         {
-            if (dive == null || dive.Weight <= 1e-3f)
+            if (!LegacyDivePaddling)
             {
                 underwaterPaddleSide = 0;
                 return;
@@ -2401,6 +2402,8 @@ namespace OtterLocomotion
             underwaterPaddleSide = NextUnderwaterPaddleSide(
                 underwaterPaddleSide, wanted, limbs[(int)LimbId.FL].size, limbs[(int)LimbId.FR].size);
         }
+
+        private bool LegacyDivePaddling => dive != null && dive.Weight > 1e-3f && track?.RibbonSteering != true;
 
         /// <summary>Chooses one underwater steering oar. A requested side waits until the opposite paw has folded,
         /// so reversing a turn never shows two paws paddling opposite corrections together.</summary>
@@ -2439,7 +2442,7 @@ namespace OtterLocomotion
             {
                 // In Dolphin the pose starts tucked on the chest. Reach from that rest to
                 // the normal paddle arc; adding the tuck offset to the arc would hide the catch.
-                if (HasBellyRest(l) || track?.SurfaceCurveSteering == true || brain.Intent.gait == Gait.Dolphin)
+                if (HasBellyRest(l) || track?.RibbonSteering == true || brain.Intent.gait == Gait.Dolphin)
                     rest = l.girdle.TransformPoint(RestLocal(i, l));
                 Vector3 wrist = PaddleWrist(l, st, phase, l.size, Quaternion.identity, out Vector3 shoulder);
                 Vector3 bent = FollowSurfacePaddle(l, shoulder, wrist, out dolphinTurn);
@@ -2534,14 +2537,14 @@ namespace OtterLocomotion
         private Vector3 FollowSurfacePaddle(in Limb l, Vector3 shoulder, Vector3 wrist, out Quaternion turn)
         {
             turn = Quaternion.identity;
-            if (l.surfaceFollow < 1e-3f || track == null || !track.TrySurfaceSwimPose(0f, out var chest)) return wrist;
+            if (l.surfaceFollow < 1e-3f || track == null || !track.TryRibbonPose(0f, out var chest)) return wrist;
             KickAxes(l, out _, out var back, out _, out _);
             // The catch reaches into the route ahead; the back half of the sweep rides
             // the already swum route. Apply its bend relative to straight ahead, not the
             // chest's full displacement, so the IK still works within the arm's reach.
             Vector3 offset = wrist - l.girdle.position;
             float along = Mathf.Clamp(Vector3.Dot(offset, -back), -l.length, l.length);
-            if (!track.TrySurfaceSwimPose(along, out var sample)) return wrist;
+            if (!track.TryRibbonPose(along, out var sample)) return wrist;
             float share = 0.72f * l.surfaceFollow;
             Quaternion change = sample.frame * Quaternion.Inverse(chest.frame);
             turn = Quaternion.Slerp(Quaternion.identity, Quaternion.RotateTowards(Quaternion.identity, change, 28f), share);
@@ -2741,6 +2744,8 @@ namespace OtterLocomotion
             Vector3 forward = brain.State.forward;
             ref var fore = ref limbs[(int)LimbId.FL];
             if (dive == null || dive.Weight <= 0f || !fore.valid) return forward;
+            if (track != null && track.RibbonSteering && track.TryHipSweep(0f, out var hip, out _))
+                return Vector3.Slerp(forward, hip.Ahead * forward.magnitude, dive.Weight);
             Vector3 level = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
             return dive.Tangent(level, Vector3.Dot(l.girdle.position - fore.girdle.position, level)) * forward.magnitude;
         }

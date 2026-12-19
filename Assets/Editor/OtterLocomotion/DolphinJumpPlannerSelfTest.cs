@@ -109,6 +109,8 @@ namespace OtterLocomotion.EditorTools
             }
 
             var api = new Api();
+            Check("trajectory bridge preserves boundary state and supports interruption", TrajectoryBridgeBoundaries);
+            Check("ribbon water entry and wet retarget inherit the actual frame rate", RibbonEntryBridge);
             Check("exact apex and normalized geometry scale in body lengths", () => ExactApex(api));
             Check("low, default and high apex adjust span without changing apex or entry angle", () => HeightRange(api));
             Check("one apex and strict stage order", () => ApexAndStages(api));
@@ -2006,6 +2008,105 @@ namespace OtterLocomotion.EditorTools
                 && path.Travelled == travelled && planner.RecoveryEnd == end && SameBits(planner.RecoveryTarget, target)
                 && SameBits(planner.SteeringHeading, headingBefore), "rejected recovery attempt changed committed state");
             return "evaluated an infeasible steered target and retained all path and planner state";
+        }
+
+        static string TrajectoryBridgeBoundaries()
+        {
+            const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            Type bridge = typeof(DolphinJumpPlanner).Assembly.GetType("OtterLocomotion.TrajectoryBridge", throwOnError: true);
+            MethodInfo sampleAt = bridge.GetMethod("Sample", Instance);
+            MethodInfo carry = bridge.GetMethod("Carry", BindingFlags.Static | BindingFlags.NonPublic);
+            const float span = 0.71f;
+            var entry = new Vector3(0.1f, -0.3f, 0.27f);
+            var velocity = new Vector3(0.43f, -1.2f, 0.12f);
+            var acceleration = new Vector3(-0.29f, 0.9f, 0.37f);
+            var exit = new Vector3(-0.37f, 0.04f, 0.32f);
+            var exitVelocity = new Vector3(0.1f, 0.2f, 0.3f);
+            var exitAccel = new Vector3(0.8f, 0.1f, 0.5f);
+            object sample = Create(span, entry, velocity, acceleration, exit, exitVelocity, exitAccel);
+            Match(sample, 0f, entry, velocity, acceleration);
+            Match(sample, span, exit, exitVelocity, exitAccel);
+
+            var (retarget, speed, bend) = At(sample, 0.23f);
+            object reverse = Create(0.88f, retarget, speed, bend, entry, Vector3.zero, Vector3.zero);
+            Match(reverse, 0f, retarget, speed, bend);
+            Match(reverse, 0.88f, entry, Vector3.zero, Vector3.zero);
+
+            var start = new Vector3(entry.x, velocity.x, acceleration.x);
+            Require(Vector3.Distance(Carry(0f), start) < 1e-5f && Carry(span) == Vector3.zero && Carry(2f * span) == Vector3.zero,
+                "offset and its derivatives must disappear at the target");
+            return "matched value, rate and bend at arbitrary 3D endpoints and at an in-flight retarget";
+
+            Vector3 Carry(float t) => (Vector3)carry.Invoke(null, new object[] { t, span, start });
+
+            object Create(params object[] args) => Activator.CreateInstance(bridge, Instance, null, args, null);
+
+            (Vector3, Vector3, Vector3) At(object curve, float t)
+            {
+                object[] args = { t, Vector3.zero, Vector3.zero, Vector3.zero };
+                sampleAt.Invoke(curve, args);
+                return ((Vector3)args[1], (Vector3)args[2], (Vector3)args[3]);
+            }
+
+            void Match(object curve, float at, Vector3 value, Vector3 rate, Vector3 second)
+            {
+                var (p, v, a) = At(curve, at);
+                Require(Vector3.Distance(p, value) < 2e-5f && Vector3.Distance(v, rate) < 2e-5f
+                    && Vector3.Distance(a, second) < 2e-4f, $"boundary jet mismatch at {at} ({p}, {v}, {a})");
+            }
+        }
+
+        static string RibbonEntryBridge()
+        {
+            float entryError = 0f, retargetError = 0f, curvature = 0f;
+            int retargets = 0;
+            var settings = new DolphinJumpSettings();
+            MethodInfo ribbonBegin = typeof(DolphinJumpPlanner).GetMethod("TryCreateRibbonBeginCandidate", BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (float size in new[] { 0.44f, 1.4f })
+            foreach (float degrees in new[] { -155f, 0f, 155f })
+            {
+                const float surface = 1.3f;
+                float h = 0.0003f * size;
+                var path = NewPath(new Vector3(0.15f, surface - 0.18f * size, 0.12f));
+                var planner = new DolphinJumpPlanner(settings, size, 0.37f);
+                object[] args = { path, path.Present, surface, size, false, 1f, null };
+                Require((bool)ribbonBegin.Invoke(planner, args)
+                    && planner.TryCommitCandidate(path, (DolphinJumpPlanner.RouteCandidate)args[6]), "production ribbon fixture did not launch");
+                Vector3 aim = Quaternion.AngleAxis(degrees, Vector3.up) * Vector3.forward;
+                if (degrees != 0f)
+                {
+                    path.Advance(planner.AirborneEnd - 0.025f * size);
+                    Require(planner.TryCreateSteerCandidate(path, aim, 0.02f, out var steer)
+                        && planner.TryCommitCandidate(path, steer), "production ribbon did not preview entry steering");
+                }
+                float crossing = planner.AirborneEnd - planner.RouteProgress;
+                PathPoint wet = path.Sample(crossing), dry = path.Sample(crossing - h), under = path.Sample(crossing + h);
+                Require(Mathf.Abs(wet.position.y - surface) < 0.0001f && dry.position.y > surface
+                    && under.position.y < surface, "the bridge changed the actual descending waterline");
+                entryError = Mathf.Max(entryError, Vector3.Distance(FrameRate(dry, wet, h), FrameRate(wet, under, h)) * size);
+                path.Advance(crossing + 0.20f * size);
+                var oldPast = new List<PathPoint>(path.Past);
+                Vector3 reverse = Quaternion.AngleAxis(degrees < 0f ? 155f : -155f, Vector3.up) * Vector3.forward;
+                if (planner.TryCreateSteerCandidate(path, reverse, 0.02f, out var change))
+                {
+                    retargets++;
+                    PathPoint now = path.Present;
+                    retargetError = Mathf.Max(retargetError, Vector3.Distance(now.turn, FrameRate(now, change.Sample(h), h)) * size);
+                    Require(planner.TryCommitCandidate(path, change) && SameBits(oldPast, path.Past), "retarget rewrote history");
+                }
+                for (float s = 0f; s < path.FutureLength; s += 0.003f * size)
+                    curvature = Mathf.Max(curvature, path.Sample(s).Curvature * size);
+            }
+            Require(entryError < 0.06f, $"actual frame-rate jump at entry {entryError:F3} rad/BL");
+            Require(retargets >= 2 && retargetError < 0.08f, $"actual frame-rate error on {retargets} wet retargets: {retargetError:F3} rad/BL");
+            Require(curvature < 1.06f / settings.minRadiusBL, $"between-knot curvature exceeded radius ({curvature:F3} rad/BL)");
+            return $"actual frame-rate gaps: waterline {entryError:F4}, wet retarget {retargetError:F4} rad/BL; peak bend {curvature:F3} rad/BL";
+
+            Vector3 FrameRate(PathPoint a, PathPoint b, float h)
+            {
+                Quaternion q = b.frame * Quaternion.Inverse(a.frame);
+                return new Vector3(q.x, q.y, q.z) * (2f * (q.w < 0f ? -1f : 1f) / h);
+            }
         }
 
         static string DenseInterpolation(Api api)

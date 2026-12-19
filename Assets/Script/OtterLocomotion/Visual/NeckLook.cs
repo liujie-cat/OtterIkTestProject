@@ -98,8 +98,10 @@ namespace OtterLocomotion
         private Quaternion ribbonChest;
         private Quaternion[] ribbonTurns;
         private Quaternion[] ribbonRoute;
+        private Vector3[] ribbonAngularRate;
         private float[] ribbonStations;
         private const float RibbonForecastTurnRate = 520f;
+        private const float RibbonHandoffTurnAccel = 11000f;
         // Chest bind axes: +Y is ahead, -Z is dorsal. Route frames use +Z and +Y.
         private static readonly Quaternion ChestToRoute = Quaternion.Inverse(Quaternion.LookRotation(Vector3.up, Vector3.back));
 
@@ -154,6 +156,7 @@ namespace OtterLocomotion
             }
             ribbonTurns = new Quaternion[joints.Length];
             ribbonRoute = new Quaternion[joints.Length];
+            ribbonAngularRate = new Vector3[joints.Length];
             ribbonStations = new float[joints.Length];
             float at = chest.TransformVector(restPosition[0]).magnitude;
             for (int i = 0; i < joints.Length - 1; i++)
@@ -172,7 +175,7 @@ namespace OtterLocomotion
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
             bool ribbon = SampleRibbonNeck(dt);
-            ribbonPose = Mathf.MoveTowards(ribbonPose, ribbon ? track.SurfaceNeckWeight : 0f, 8f * dt);
+            ribbonPose = Mathf.MoveTowards(ribbonPose, ribbon ? track.RibbonNeckWeight : 0f, 8f * dt);
             Vector3 heading = controls != null ? controls.Gears.Heading : transform.forward;
             LookPoint = neck + heading * reach;
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
@@ -199,7 +202,10 @@ namespace OtterLocomotion
 
             OnBack = Mathf.SmoothStep(0f, 1f, 0.5f + 0.5f * Vector3.Dot(level * Vector3.forward, Vector3.up));
             Vector3 front = Direction(Mathf.Clamp(side, -maxSide, maxSide), Mathf.Clamp(dip, -maxUp, maxDown), sideFirst: true);
-            float idleBreath = idle != null ? idle.HeadBreath : 0f;
+            // Curl over the breast at rest. Feed this through the same damped
+            // heading and neck chain so paddling and diving release it smoothly.
+            float idleBreath = idle != null && idle.isActiveAndEnabled
+                ? idle.HeadBreath + 46f * idle.PoseWeight : 0f;
             Vector3 back = Direction(Mathf.Clamp(glance * side, -maxSide, maxSide), bellyCurl + idleBreath, sideFirst: false);
             look = Vector3.Slerp(look, Vector3.Slerp(front, back, OnBack * (1f - coiling)), 1f - Mathf.Exp(-followSpeed * dt));
 
@@ -213,7 +219,10 @@ namespace OtterLocomotion
                 full = Quaternion.AngleAxis(yaw, Quaternion.Inverse(chest.rotation) * Vector3.up) * full;
             }
             Quaternion head = full;
-            float wave = track != null && track.isActiveAndEnabled ? track.Riding : 0f;
+            // The air-seeking correction is for surface breathing. While diving
+            // it must not turn the neck away from the sampled route.
+            float wave = (track != null && track.isActiveAndEnabled ? track.Riding : 0f)
+                * (1f - Mathf.SmoothStep(0f, 1f, diving));
             if (ribbonPose < 1f && wave > 1e-3f && water != null && noseRest != Vector3.zero)
             {
                 // Newton steps on each, from where they were last frame
@@ -231,6 +240,13 @@ namespace OtterLocomotion
                 full = Pitched(full, wave * bob);
             }
             else bob = tilt = 0f;
+            // The throat is wider than the radius of a tightly curled neck.
+            // Let its centreline travel forward as it folds, in chest bind
+            // units. Ease off before rejoining a sampled trajectory.
+            float fold = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(42f, 123f,
+                Vector3.Angle(Vector3.up, full * Vector3.up)));
+            float neckSlide = (restPosition[joints.Length - 1] - restPosition[0]).magnitude
+                * fold * Mathf.Lerp(.67f, 1f, OnBack) * (1f - ribbonPose) * (1f - wave) * (1f - coiling);
             Quaternion before = Quaternion.identity;
             Vector3 at = restPosition[0];
             for (int i = 0; i < joints.Length; i++)
@@ -238,7 +254,10 @@ namespace OtterLocomotion
                 if (i > 0) at += before * (restPosition[i] - restPosition[i - 1]);
                 Quaternion turn = i == joints.Length - 1 ? head : Neck(full, (i + 1f) / joints.Length);
                 if (ribbonPose > 0f) turn = Quaternion.Slerp(turn, ribbonTurns[i], ribbonPose);
-                joints[i].SetPositionAndRotation(chest.TransformPoint(at), chest.rotation * turn * restRotation[i]);
+                float portion = (float)i / (joints.Length - 1);
+                Vector3 cushion = Vector3.up * (.06f + .63f * portion)
+                    + Vector3.forward * (.135f * portion);
+                joints[i].SetPositionAndRotation(chest.TransformPoint(at + cushion * neckSlide), chest.rotation * turn * restRotation[i]);
                 if (i == joints.Length - 1 && ribbonPose > 0f)
                     LookPoint = Vector3.Lerp(LookPoint, joints[i].position + (chest.rotation * turn * Vector3.up) * wayReach, ribbonPose);
                 before = turn;
@@ -249,31 +268,48 @@ namespace OtterLocomotion
         {
             if (track == null || !track.isActiveAndEnabled) return false;
             int headIndex = joints.Length - 1;
-            if (!track.TrySurfaceSwimFrame(ribbonStations[headIndex], out Quaternion headFrame)) return false;
+            if (!track.TryRibbonFrame(ribbonStations[headIndex], out Quaternion headFrame)) return false;
             Vector3 aim = controls != null ? controls.SurfaceAim : Vector3.zero;
             Vector3 ahead = Vector3.ProjectOnPlane(headFrame * Vector3.forward, Vector3.up);
             float residual = aim != Vector3.zero && ahead.sqrMagnitude > 1e-6f
                 ? Vector3.SignedAngle(ahead, aim, Vector3.up) : 0f;
             // Near directly behind, the same side lock as the path prevents +180/-180 gaze flips.
-            if (controls != null && Mathf.Abs(residual) > 135f && Mathf.Abs(controls.SurfaceSteeringError) > 90f)
-                residual = Mathf.Abs(residual) * Mathf.Sign(controls.SurfaceSteeringError);
+            if (controls != null && Mathf.Abs(residual) > 135f && Mathf.Abs(controls.RibbonSteeringError) > 90f)
+                residual = Mathf.Abs(residual) * Mathf.Sign(controls.RibbonSteeringError);
             gazeYaw = Mathf.Lerp(gazeYaw, Mathf.Clamp(residual, -surfaceGlance, surfaceGlance), 1f - Mathf.Exp(-9f * dt));
             Quaternion toChest = Quaternion.Inverse(chest.rotation);
+            float handoff = track.SurfaceNeckHandoff;
+            float follow = 1f - Mathf.Exp(-24f * dt);
             for (int i = 0; i < joints.Length; i++)
             {
                 Quaternion frame = headFrame;
-                if (i != headIndex && !track.TrySurfaceSwimFrame(ribbonStations[i], out frame)) return false;
+                if (i != headIndex && !track.TryRibbonFrame(ribbonStations[i], out frame)) return false;
                 // Each segment uses the frame halfway along it. Rotate the bind-pose
                 // offsets instead of stretching the bones onto individual path samples.
                 // Smooth changes to the untravelled forecast, separately from the gaze.
                 ribbonRoute[i] = ribbonPose > 0f
-                    ? Quaternion.Slerp(ribbonRoute[i], frame, 1f - Mathf.Exp(-24f * dt)) : frame;
+                    ? Quaternion.Slerp(ribbonRoute[i], frame, follow) : frame;
                 float glanceShare = i == headIndex ? 1f : 0.3f * i / Mathf.Max(1, headIndex - 1);
                 Quaternion world = ribbonRoute[i] * Quaternion.AngleAxis(gazeYaw * glanceShare, Vector3.up) * ChestToRoute;
                 // A mouse reversal can change the untraversed preview at once. Bound only
                 // that catch-up in world space, so steady turns do not pick up a second lag.
                 if (ribbonPose > 0f)
-                    world = Quaternion.RotateTowards(ribbonChest * ribbonTurns[i], world, RibbonForecastTurnRate * dt);
+                {
+                    Quaternion before = ribbonChest * ribbonTurns[i];
+                    world = Quaternion.RotateTowards(before, world, RibbonForecastTurnRate * dt);
+                    (world * Quaternion.Inverse(before)).ToAngleAxis(out float angle, out Vector3 axis);
+                    Vector3 rate = axis * (Mathf.DeltaAngle(0f, angle) / dt);
+                    // A simultaneous pointer reversal and wave exit can reverse
+                    // the neck's angular velocity abruptly despite the speed cap.
+                    // Carry that velocity briefly without narrowing the gaze.
+                    if (handoff > 0f)
+                    {
+                        rate = Vector3.Lerp(rate, Vector3.MoveTowards(ribbonAngularRate[i], rate, RibbonHandoffTurnAccel * dt), handoff);
+                        world = Quaternion.AngleAxis(rate.magnitude * dt, rate) * before;
+                    }
+                    ribbonAngularRate[i] = rate;
+                }
+                else ribbonAngularRate[i] = Vector3.zero;
                 ribbonTurns[i] = toChest * world;
             }
             ribbonChest = chest.rotation;

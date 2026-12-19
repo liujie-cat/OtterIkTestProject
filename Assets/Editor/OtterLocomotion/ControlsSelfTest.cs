@@ -258,7 +258,10 @@ namespace OtterLocomotion.EditorTools
             s.point = Head + Quaternion.Euler(0f, 170f, 0f) * Vector3.forward;
             s.Run(0.2f, go: true);
             Check("a surface whip holds the Dolphin gait and keeps E eligible",
-                s.gears.Gait == Gait.Dolphin && !s.gears.WideTurn && s.gears.JumpEligible, s);
+                s.gears.Gait == Gait.Dolphin && s.gears.JumpEligible, s);
+            s.Run(0.2f, go: true, dive: true);
+            Check("a submerged whip holds the same gait but cannot jump",
+                s.gears.Diving && s.gears.Gait == Gait.Dolphin && !s.gears.JumpEligible, s);
 
             var right = new DolphinSwimCurve();
             var left = new DolphinSwimCurve();
