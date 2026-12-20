@@ -91,7 +91,7 @@ namespace OtterLocomotion
         /// <param name="fullStroke">Surge force (N) that asks the kicking limbs for full stroke strength.</param>
         public LocomotionDemand Step(DemandSettings s, in LocomotionIntent intent, in BodyState body, in BodyParameters p,
             float speedRiseRate, float kickSpeed, float fullStroke, float dt, float? curveYawRate = null, float? curveBank = null,
-            ForepawTurn? swimSteering = null)
+            ForepawTurn? swimSteering = null, RigCurvature rig = default)
         {
             // heading -> yaw rate target; near-reversals keep the direction already chosen instead of dithering
             float headingTarget = Mathf.Atan2(intent.heading.x, intent.heading.z) * Mathf.Rad2Deg;
@@ -108,13 +108,26 @@ namespace OtterLocomotion
                 float pace = u / Mathf.Max(1e-3f, p.bodyLength);
                 float travel = Mathf.SmoothStep(0f, 1f, pace / 0.4f);
                 // Keep the existing pivot when barely moving; once swimming, limit heading change per body length.
-                float maxYaw = steer.CurvatureLimit * pace * Mathf.Rad2Deg;
+                float maxYaw = steer.Limit(error) * pace * Mathf.Rad2Deg;
                 float ribbonYaw = steer.Response * error * pace;
                 rTarget = Mathf.Lerp(rTarget, Mathf.Clamp(ribbonYaw, -maxYaw, maxYaw), travel);
                 rLimit = Mathf.Lerp(rLimit, maxYaw, travel);
                 float fraction = maxYaw > 1e-3f ? Mathf.Clamp(rTarget / maxYaw, -1f, 1f) : 0f;
                 curveBank = Mathf.Lerp(Mathf.Clamp(s.pivotBankPerYawRate * rTarget, -s.fullBankDeg, s.fullBankDeg),
                     steer.BankLimit * fraction, travel);
+            }
+
+            else if (rig.Valid && !curveYawRate.HasValue)
+            {
+                // Alternate backstroke uses a yaw demand, not the distance-driven ribbon.
+                // Preserve the pivot at rest, then convert rad/m to deg/s at measured surge.
+                float pace = u / Mathf.Max(1e-3f, p.bodyLength);
+                float pivot = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 1.35f, pace));
+                float cap = rig.ForTurn(error) * u * Mathf.Rad2Deg;
+                // CarryHeadingTurn rotates the history with the root for the pivot share.
+                // That rotation does not bend the spine, even with almost no forward travel.
+                rLimit = Mathf.Min(rLimit, cap + pivot * s.pivotYawRateMax);
+                rTarget = Mathf.Clamp(rTarget, -rLimit, rLimit);
             }
 
             // speed target: requested, slewed; never push forward while deliberately slowing

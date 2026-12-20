@@ -43,6 +43,13 @@ namespace OtterLocomotion.Testing
         public float diveDepth = 0.5f;
         [Tooltip("The bench tries the bulge (coilShape) unless told otherwise; the game swims round the circle.")]
         public ManeuverSettings maneuver = new ManeuverSettings { coilShape = CoilShape.Bulge };
+        [Header("Rig preview (the cube has no skeleton)")]
+        public RigTurnSettings rigTurn = new RigTurnSettings { mode = RigTurnMode.Observe };
+        [Tooltip("Rest chord lengths in body lengths, hips to chest. Defaults measured on OtterDemo.")]
+        public float[] chordsBL = { 0.0933f, 0.1815f, 0.1799f };
+        [Range(0f, 1f)] public float legExtension = 0.5f;
+        private float[] chords;
+        public RigCurvature SuggestedBend { get; private set; }
         [Tooltip("Seeds the maneuvers' sides and sizes.")]
         public int seed = 1;
 
@@ -217,7 +224,15 @@ namespace OtterLocomotion.Testing
             target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
             bool had = planner.Way(path, out Quaternion wasFrame, out Vector3 wasTurn, out Vector3 wasChange);
             planner.settings = maneuver;
-            planner.Plan(path, target, aim, bodyLength, aheadBL * bodyLength, 0f);
+            SuggestedBend = default;
+            if (rigTurn != null && rigTurn.mode != RigTurnMode.Off && chordsBL != null)
+            {
+                if (chords == null || chords.Length != chordsBL.Length) chords = new float[chordsBL.Length];
+                for (int i = 0; i < chords.Length; i++) chords[i] = bodyLength * chordsBL[i];
+                SuggestedBend = RigCurvature.Solve(rigTurn, chords, null, Vector2.one * legExtension, speedBL, supine ? 1f : 0f);
+            }
+            planner.Plan(path, target, aim, bodyLength, aheadBL * bodyLength, 0f,
+                rig: rigTurn?.mode == RigTurnMode.Apply ? SuggestedBend : default);
             if (had)
             {
                 planner.Way(path, out Quaternion nowFrame, out Vector3 nowTurn, out Vector3 nowChange);
@@ -512,8 +527,11 @@ namespace OtterLocomotion.Testing
                 $"走过的点移动：{Drift * 1000f:F3} mm、转动 {DriftTurn:F3}°（最多 {WorstDrift * 1000f:F3} mm、{WorstDriftTurn:F3}°）\n" +
                 $"接头：朝向差 {SeamTurn:F3}°（最多 {WorstSeamTurn:F3}）  转速差 {SeamBend:F3}/m（最多 {WorstSeamBend:F3}）  转速变化差 {SeamChange:F2}/m²（最多 {WorstSeamChange:F2}）\n" +
                 $"最急的弯：身后 {BendBehind:F1}/m（最多 {WorstBend:F1}）  身前 {BendAhead:F1}/m  上限 {1f / Mathf.Max(1e-3f, maneuver.minRadiusBL * bodyLength):F1}/m";
-            GUI.Box(new Rect(10f, 10f, 640f, 140f), GUIContent.none);
-            GUI.Label(new Rect(18f, 14f, 630f, 136f), text);
+            var bend = SuggestedBend;
+            if (bend.Valid)
+                text += $"\n模拟骨架 {rigTurn.mode}   左转 ≤ {bend.limit.x:F2}/m（关节 {bend.leftJoint}）   右转 ≤ {bend.limit.y:F2}/m（关节 {bend.rightJoint}）";
+            GUI.Box(new Rect(10f, 10f, 640f, 164f), GUIContent.none);
+            GUI.Label(new Rect(18f, 14f, 630f, 158f), text);
         }
     }
 }

@@ -32,6 +32,8 @@ namespace OtterLocomotion.EditorTools
                 }
             }
 
+            CheckRigCurvature(Check);
+
             // a half turn level, back to belly, turning round: a half loop about the body's side, head down first
             {
                 PathPoint from = At(Vector3.zero, Frame(0f, 0f, true));
@@ -547,6 +549,64 @@ namespace OtterLocomotion.EditorTools
         }
 
         // facing a heading (deg, from +Z toward +X) pitched down (deg), on the belly or the back
+        static void CheckRigCurvature(System.Action<string, bool, string> check)
+        {
+            const float angle = 20f * Mathf.Deg2Rad;
+            float equal = RigCurvature.ChordLimit(0.1f, 0.1f, 20f);
+            float k = RigCurvature.ChordLimit(0.04f, 0.08f, 20f);
+            float angleBack = Mathf.Asin(0.02f * k) + Mathf.Asin(0.04f * k);
+            check("chord inversion and scaling", Mathf.Abs(equal - 20f * Mathf.Sin(angle * 0.5f)) < 1e-5f
+                && Mathf.Abs(angleBack - angle) < 1e-5f
+                && Mathf.Abs(2f * RigCurvature.ChordLimit(0.08f, 0.16f, 20f) - k) < 1e-5f, $"k={k}");
+
+            var settings = new RigTurnSettings { bendDegrees = new[] { new Vector2(8, 25), new Vector2(25, 12) } };
+            float[] lengths = { 0.06f, 0.08f, 0.08f };
+            RigCurvature Solve(float speed, float reach, float up = 0f) =>
+                RigCurvature.Solve(settings, lengths, null, Vector2.one * reach, speed, up);
+            var folded = Solve(0.6f, 0f);
+            var extended = Solve(0.6f, 1f);
+            var fast = Solve(2f, 1f);
+            var back = Solve(0.6f, 0f, 1f);
+            check("directional joints and supine reversal", folded.leftJoint == 1 && folded.rightJoint == 2
+                && back.rightJoint == 1 && back.leftJoint == 2, $"{folded.limit} / {back.limit}");
+            check("reach and speed widen the arc independently", folded.limit.x > extended.limit.x
+                && extended.limit.x > fast.limit.x, $"{folded.limit} / {extended.limit} / {fast.limit}");
+            check("missing profile falls back", !RigCurvature.Solve(settings, new float[3], null, default, 0f, 0f).Valid
+                && !RigCurvature.Solve(settings, new float[2], null, default, 0f, 0f).Valid
+                && float.IsPositiveInfinity(default(RigCurvature).ForTurn(1f)), "invalid spans");
+            var blocked = RigCurvature.Solve(settings, lengths, new[] { 9f, 0f }, default, 0f, 0f);
+            check("pitch can exhaust one side only", blocked.Valid && blocked.limit.x == 0f && blocked.limit.y > 0f, $"{blocked.limit}");
+
+            var steering = new ForepawTurn(1f, 1f, 0f, 1f, fast, 0.66f);
+            var curve = new DolphinSwimCurve();
+            curve.Seed(Vector3.forward, 0f, 0f);
+            for (int i = 0; i < 50; i++) curve.Step(Vector3.left, 0.02f, 0f, steering);
+            check("ribbon converts rad/m to rad/ribbon length", Mathf.Abs(steering.Limit(-1f) - fast.limit.x * 0.66f) < 1e-5f
+                && curve.CurvatureBL >= -steering.Limit(-1f) && curve.CurvatureBL < 0f, $"{curve.CurvatureBL}");
+            curve.Seed(Vector3.forward, 0f, 0f);
+            curve.Step(Vector3.left, 0.2f, 0f, new ForepawTurn(1f, 1f, 0f, 1f, blocked));
+            check("zero bend keeps finite straight ribbon", curve.Heading == Vector3.forward && curve.BankDeg == 0f, $"{curve.Heading}");
+
+            foreach (float yaw in new[] { -145f, 90f, 145f })
+            {
+                var path = new SwimPath(1f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                Quaternion target = Frame(yaw, 0f, false);
+                var planner = new ManeuverPlanner(1);
+                planner.Plan(path, target, target * Vector3.forward, Length, 0.2f, rig: folded);
+                var s = planner.Screw;
+                float peak = Mathf.Abs(s.TurnAt(0.5f * s.Length).y);
+                check($"bounded turn {yaw} degrees hits aim", peak <= folded.ForTurn(yaw) + 1e-4f
+                    && Turned(target, s.FrameAt(s.Length)) < 0.01f, $"peak={peak} / {folded.ForTurn(yaw)}");
+            }
+            var straight = new SwimPath(1f);
+            straight.Reset(Vector3.zero, Quaternion.identity);
+            var stop = new ManeuverPlanner(1);
+            stop.Plan(straight, Frame(-90f, 0f, false), Vector3.left, Length, 0.2f, rig: blocked);
+            check("blocked steering has finite planning horizon", stop.Screw.Length <= 12f * Length
+                && Mathf.Abs(stop.Screw.Angle) < 1e-4f, $"length={stop.Screw.Length}");
+        }
+
         static Quaternion Frame(float heading, float pitch, bool supine)
         {
             Quaternion facing = Quaternion.Euler(pitch, heading, 0f);

@@ -155,7 +155,8 @@ namespace OtterLocomotion
         /// screw's end; a bulge begun now kept below surface and above floor (world heights, m).
         /// </summary>
         public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead,
-            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity, bool cruiseFlip = false)
+            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity, bool cruiseFlip = false,
+            RigCurvature rig = default)
         {
             this.surface = surface;
             this.floor = floor;
@@ -177,13 +178,42 @@ namespace OtterLocomotion
             supine = up;
             // the base way under a coil keeps lying as the body did when the coil began
             if (coil.On) target = PathPoint.Facing(target * Vector3.forward, baseSupine, target);
-            if (!turning && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn) BeginTurn(from, target, bodyLength);
+            bool starting = !turning && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn;
+            if (starting) BeginTurn();
 
             float entry = settings.entryBL * bodyLength, least = settings.minLengthBL * bodyLength;
             Vector3 side = turning ? keepSide : Vector3.zero;
             Screw probe = Screw.Solve(from, target, least, entry, side, tieBreak, settings.sideFreedom);
             float bendRadius = settings.minRadiusBL * bodyLength + (coil.On ? 2f * coil.radius : 0f);
             float bends = Screw.ShortestLength(probe.Angle, probe.Axis, from.Ahead, bendRadius), length;
+            // Project the tangent change onto horizontal steering. Pitch and roll
+            // alone consume no lateral budget. Coils retain their own clearance.
+            if (rig.Valid && !coil.On && !cruiseFlip)
+            {
+                Vector3 right = Vector3.Cross(Vector3.up, from.Ahead).normalized;
+                float yaw = Vector3.Dot(Vector3.Cross(probe.SignedAxis, from.Ahead), right);
+                float k = rig.ForTurn(yaw);
+                // A blocked side must not allocate an arbitrarily long future. Plan only
+                // the reachable part of the turn, reconsidering the original aim next tick.
+                float horizon = 12f * bodyLength;
+                float needed = Screw.ShortestLength(probe.Angle * yaw, Vector3.up, Vector3.forward, 1f);
+                if (needed > horizon * k)
+                {
+                    target = Quaternion.AngleAxis(probe.Angle * Mathf.Rad2Deg * (horizon * k / needed), probe.Axis) * from.frame;
+                    probe = Screw.Solve(from, target, least, entry, side, tieBreak, settings.sideFreedom);
+                    bends = k == 0f ? 0f : horizon;
+                }
+                else if (k > 0f) bends = Mathf.Max(bends, needed / k);
+            }
+            if (starting)
+            {
+                float initial = coil.On
+                    ? Screw.ShortestLength(probe.Angle, probe.Axis, from.Ahead, settings.minRadiusBL * bodyLength)
+                    : bends;
+                endAt = along + Size * Mathf.Max(least, initial);
+                fittedTo = target;
+                fitted = true;
+            }
             bool turned = Quaternion.Angle(fittedTo, target) > settings.refitAngle;
             if (turning)
             {
@@ -359,17 +389,12 @@ namespace OtterLocomotion
 
         // a turn further than bigTurn: its side and size drawn, ending as far on as it needs to bend no tighter than
         // minRadius
-        private void BeginTurn(PathPoint from, Quaternion target, float bodyLength)
+        private void BeginTurn()
         {
             turning = true;
             keepSide = Vector3.zero;
             tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
-            float least = settings.minLengthBL * bodyLength;
-            Screw alone = Screw.Solve(from, target, least, settings.entryBL * bodyLength, Vector3.zero, tieBreak, settings.sideFreedom);
-            endAt = along + Size * Mathf.Max(least, Screw.ShortestLength(alone.Angle, alone.Axis, from.Ahead, settings.minRadiusBL * bodyLength));
-            fittedTo = target;
-            fitted = true;
         }
 
         // how far along the screw last planned the path's present is, gone on a distance along the path since (m)

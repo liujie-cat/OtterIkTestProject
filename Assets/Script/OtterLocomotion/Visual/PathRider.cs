@@ -76,6 +76,7 @@ namespace OtterLocomotion
         [Header("Maneuvers")]
         [Tooltip("How the way is planned through a maneuver: rolling over between the back and the belly swimming at the surface.")]
         public ManeuverSettings maneuver = new ManeuverSettings { doneWithin = 1f };
+        public RigTurnSettings rigTurn = new RigTurnSettings();
         [Tooltip("How far the chest swims into a maneuver (body lengths) while the body comes to lie along its way, and over how much of the roll and pitch still to come at its end (deg) it lets go.")]
         public float lieInBL = 0.3f;
         public float letGoDeg = 20f;
@@ -191,7 +192,36 @@ namespace OtterLocomotion
         public bool Maneuvering => maneuvering;
         internal bool CurveTurning => !JumpActive && maneuvering && planner != null && planner.Turning;
         internal float CurveYawCurvature => path == null ? 0f : Vector3.Dot(path.Present.turn, Vector3.up);
-        internal float CurveYawCurvatureLimit => 1f / Mathf.Max(1e-4f, maneuver.minRadiusBL * BodyLength);
+        internal float CurveYawCurvatureLimit => Mathf.Min(1f / Mathf.Max(1e-4f, maneuver.minRadiusBL * BodyLength),
+            planner != null && !planner.Coil.On ? AppliedBend.ForTurn(CurveYawCurvature) : float.PositiveInfinity);
+
+        public RigCurvature SuggestedBend { get; private set; }
+        internal RigCurvature AppliedBend => rigTurn?.mode == RigTurnMode.Apply ? SuggestedBend : default;
+        private float[] segmentLengths, extraPitch;
+        private Vector2 hindReach;
+        private float bendSpeed;
+
+        // One snapshot per physics tick, shared by planning, actual steering and sweep previews.
+        // Blend the two legs to keep alternating kicks from steering the body left and right.
+        private void MeasureBend(float dt)
+        {
+            if (segmentLengths == null || rigTurn == null || rigTurn.mode == RigTurnMode.Off)
+            {
+                SuggestedBend = default;
+                return;
+            }
+            float alpha = 1f - Mathf.Exp(-dt / 0.22f);
+            var reach = new Vector2(animator.HindExtension(LimbId.HL), animator.HindExtension(LimbId.HR));
+            hindReach = Vector2.Lerp(hindReach, Vector2.Lerp(reach, new Vector2(reach.y, reach.x), 0.3f), alpha);
+            bendSpeed = Mathf.Lerp(bendSpeed, Flat(body.velocity).magnitude / BodyLength, alpha);
+            for (int i = 0; i < extraPitch.Length; i++)
+            {
+                float kick = SurfaceStrokePose ? SurfaceKickPitch(i + 2) - SurfaceKickPitch(i + 1) : 0f;
+                float pitch = Mathf.Abs(composer.AddedPitch(i + 2) + kick);
+                extraPitch[i] = Mathf.Lerp(extraPitch[i], pitch, alpha);
+            }
+            SuggestedBend = RigCurvature.Solve(rigTurn, segmentLengths, extraPitch, hindReach, bendSpeed, brain.Posture.SupineFraction);
+        }
 
         /// <summary>How far the body lies along a maneuver's way that swings round a roll's coil (0..1): coming to lie
         /// along it as the maneuver begins and letting go as it ends.</summary>
@@ -554,6 +584,8 @@ namespace OtterLocomotion
             restBody = Quaternion.LookRotation(root.InverseTransformDirection(Heading), root.InverseTransformDirection(Vector3.up));
             Vector3 line = restBody * Vector3.forward, up = restBody * Vector3.up;
             restSegment = new Vector3[n];
+            segmentLengths = new float[n - 1];
+            extraPitch = new float[n - 2];
             restSegmentFrame = new Quaternion[n];
             restOff = new Vector3[n];
             laidAt = new float[n];
@@ -567,6 +599,7 @@ namespace OtterLocomotion
             for (int i = n - 2; i >= 0; i--)
             {
                 restSegment[i] = Quaternion.Inverse(shadows[i + 1].rotation) * (shadows[i].position - shadows[i + 1].position);
+                segmentLengths[i] = restSegment[i].magnitude;
                 restSegmentFrame[i] = Quaternion.Inverse(Quaternion.LookRotation(-restSegment[i], up));
                 fromChest += restSegment[i];
                 if (i == lumbarJoint) lumbarAlong = Vector3.Dot(fromChest, line);
@@ -593,6 +626,10 @@ namespace OtterLocomotion
 
         private void OnDisable()
         {
+            SuggestedBend = default;
+            hindReach = Vector2.zero;
+            bendSpeed = 0f;
+            if (extraPitch != null) System.Array.Clear(extraPitch, 0, extraPitch.Length);
             if (jumpControls != null) jumpControls.Control -= OnControl;
             if (jumpSteps != null) StopCoroutine(jumpSteps);
             jumpSteps = null;
@@ -728,7 +765,14 @@ namespace OtterLocomotion
             }
             if (!fresh && !curve && !leavingTurnover)
             {
-                Quaternion carry = CarryHeadingTurn(Flat(centreFrame * Vector3.forward), Heading, step, turnRadiusBL * BodyLength);
+                Vector3 current = Flat(centreFrame * Vector3.forward);
+                float radius = turnRadiusBL * BodyLength;
+                if (SwimControls != null && SwimControls.SwimBend.Valid)
+                {
+                    float k = SwimControls.SwimBend.ForTurn(Vector3.Cross(current, Heading).y);
+                    radius = Mathf.Max(radius, 1f / Mathf.Max(1e-6f, k));
+                }
+                Quaternion carry = CarryHeadingTurn(current, Heading, step, radius);
                 if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
                 {
                     Vector3 pivot = path.Present.position;
@@ -1035,7 +1079,7 @@ namespace OtterLocomotion
             planner.settings = maneuver;
             float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
             float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
-            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor, cruiseFlip);
+            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor, cruiseFlip, AppliedBend);
             if (planBeforeAdvance) path.Advance(pace * dt);
             coiled |= planner.Coil.On;
             // Finishing the roll's coil does not finish its pitch return. A surface flip
@@ -1345,6 +1389,7 @@ namespace OtterLocomotion
             }
             if (water == null) return;
             float dt = Time.fixedDeltaTime;
+            MeasureBend(dt);
             HandOver(dt);
             bool wasFollowingJumpWave = blendingJumpHeave && followingJumpWave;
             if (blendingJumpHeave) PrepareRecoveryHandoff();

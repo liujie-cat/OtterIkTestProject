@@ -1,0 +1,123 @@
+using System;
+using System.IO;
+using System.Text;
+using OtterLocomotion.Testing;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace OtterLocomotion.EditorTools
+{
+    // Run each entry point from a fresh OtterDemo. Same gear presses and world aim,
+    // with separate simulations so the second run never consumes the first run's poses.
+    public static class RigTurnPlayModeSelfTest
+    {
+        const string State = "Otter.RigTurn.Test";
+        sealed class Input : OtterControls.IInput
+        {
+            public int frame;
+            public bool Go => frame is >= 10 and < 14 or >= 38 and < 42 or >= 480 and < 484 or >= 980;
+            public bool Dive => false;
+            public bool Back => false;
+            public Vector2 ScreenPosition { get; set; }
+        }
+
+        static Input keys;
+        static OtterControls controls;
+        static PathRider rider;
+        static AdvancedTwoBoneIK[] chains;
+        static Vector3 forward, origin;
+        static StringBuilder csv;
+        static float minLimit, maxLimit;
+
+        public static void Run() => Enter(RigTurnMode.Apply);
+        public static void RunObserve() => Enter(RigTurnMode.Observe);
+
+        static void Enter(RigTurnMode mode)
+        {
+            EditorSceneManager.OpenScene(OtterTestSceneSetup.ScenePath);
+            SessionState.SetInt(State, (int)mode);
+            EditorApplication.EnterPlaymode();
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Start()
+        {
+            int mode = SessionState.GetInt(State, -1);
+            if (mode < 0) return;
+            SessionState.EraseInt(State);
+            Time.captureFramerate = 50;
+            controls = UnityEngine.Object.FindFirstObjectByType<OtterControls>();
+            controls.InputOverride = keys = new Input();
+            rider = controls.GetComponent<PathRider>();
+            rider.rigTurn.mode = (RigTurnMode)mode;
+            chains = OtterRig.FindLimbChains(controls.transform);
+            forward = controls.transform.forward;
+            origin = controls.transform.position;
+            minLimit = float.PositiveInfinity;
+            maxLimit = 0f;
+            csv = new StringBuilder("frame,gait,aim,yaw,x,z,left,right,ribbonK,kneeL,kneeR,lumbar,chest\n");
+            new GameObject("Rig turn test").AddComponent<MotionLabTick>().tick = Step;
+        }
+
+        static float Knee(LimbId limb)
+        {
+            var ik = chains[(int)limb];
+            Vector3 mid = ik.mid.bone.position;
+            return Vector3.Angle(ik.root.bone.position - mid, ik.end.bone.position - mid);
+        }
+
+        static void Step()
+        {
+            if (Time.frameCount < 4) return;
+            try
+            {
+                int f = keys.frame;
+                float angle = f < 155 ? 0 : f < 305 ? 90 : f < 460 ? -72 : f < 650 ? 0 :
+                    f < 805 ? -94 : f < 964 ? 72 : f < 1140 ? 0 : f < 1280 ? 130 : -32;
+                Vector3 aim = Quaternion.AngleAxis(angle, Vector3.up) * forward;
+                keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.HeadPoint + 2f * controls.BodyLength * aim);
+                var bend = rider.SuggestedBend;
+                Vector3 pos = Quaternion.Inverse(Quaternion.LookRotation(forward)) * (controls.transform.position - origin);
+                float yaw = Vector3.SignedAngle(forward, controls.transform.forward, Vector3.up);
+                var nodes = rider.composer.decoupler.shadowNodes;
+                float Swing(int i) => Mathf.Asin(Mathf.Clamp(nodes[i].InverseTransformDirection(nodes[i + 1].forward).x, -1f, 1f)) * Mathf.Rad2Deg;
+                float k = 1f / (controls.DolphinTurnRadiusBL * controls.RibbonLength);
+                var gait = controls.Gears.Gait;
+                csv.AppendLine(FormattableString.Invariant($"{f},{gait},{angle},{yaw},{pos.x},{pos.z},{bend.limit.x},{bend.limit.y},{k},{Knee(LimbId.HL)},{Knee(LimbId.HR)},{Swing(1)},{Swing(2)}"));
+                if (f >= 90)
+                {
+                    if (!bend.Valid || !(bend.limit.x > 0f && bend.limit.y > 0f) || !float.IsFinite(yaw))
+                        throw new Exception($"Invalid bend or heading at frame {f}.");
+                    minLimit = Mathf.Min(minLimit, bend.limit.x);
+                    maxLimit = Mathf.Max(maxLimit, bend.limit.x);
+                }
+                if (f is 304 or 459 or 804 or 963 or 1279 or 1439)
+                {
+                    var expected = f < 480 ? Gait.SupineAlternate : f < 980 ? Gait.ProneTogether : Gait.Dolphin;
+                    if (gait != expected || Mathf.Abs(Mathf.DeltaAngle(yaw, angle)) > 15f)
+                        throw new Exception($"Frame {f} reached {yaw:F1}° in {gait}, expected {angle}° in {expected}.");
+                }
+                if (++keys.frame < 1440) return;
+                if (maxLimit - minLimit < 0.25f) throw new Exception("No appreciable change in the rig limit across gaits.");
+                Directory.CreateDirectory("Logs");
+                File.WriteAllText($"Logs/RigTurn-{rider.rigTurn.mode}.csv", csv.ToString());
+                Debug.Log($"[RigTurn] GREEN {rider.rigTurn.mode}  {minLimit:F2}..{maxLimit:F2}/m");
+                Finish(0);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                Finish(1);
+            }
+        }
+
+        static void Finish(int code)
+        {
+            controls.InputOverride = null;
+            Time.captureFramerate = 0;
+            if (Application.isBatchMode) EditorApplication.Exit(code);
+            else EditorApplication.ExitPlaymode();
+        }
+    }
+}

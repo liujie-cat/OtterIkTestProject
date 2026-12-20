@@ -483,7 +483,7 @@ namespace OtterLocomotion
             swimPaddling = !PawsBusy && reach >= (swimPaddling ? from - 10f : from);
             swimPaddle = swimPaddling ? -Mathf.Sign(swimError) * (1f - pawLoad)
                 * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from - 10f, from + 27f, reach)) : 0f;
-            swimStepSteering = SteeringAt(swimPace / length, swimError);
+            swimStepSteering = SteeringAt(swimPace / length, swimError, length);
             swimStepChord = length * Flat(swimCurve.Step(swimStepAim, swimStepBL, swimStepRoomBL, swimStepSteering));
             if (drive < 1f && swimStepChord.sqrMagnitude > 1e-12f)
             {
@@ -542,12 +542,16 @@ namespace OtterLocomotion
         internal bool UsesForepawSteering => isActiveAndEnabled && machine.Gear != Gear.Park && !machine.Braking
             && (rider == null || !rider.JumpActive && !rider.Maneuvering) && !divePath.DivingOrSurfacing;
 
-        internal ForepawTurn SteeringAt(float paceBL, float signedError)
+        internal RigCurvature SwimBend => UsesForepawSteering && rider != null && rider.isActiveAndEnabled
+            && brain != null && !brain.Posture.IsFlipping ? rider.AppliedBend : default;
+
+        internal ForepawTurn SteeringAt(float paceBL, float signedError, float metresPerBL = 0f)
         {
             float assist = !PawsBusy && limbs != null && Mathf.Abs(signedError) > 3f
                 && (!(CanSteerDolphinSwim || CanSteerProneSwim) || RibbonTurnPaddle != 0f)
                 ? limbs.EffectiveForeStroke(signedError > 0f ? LimbId.FL : LimbId.FR) : 0f;
-            return new ForepawTurn(paceBL, assist, pawLoad, forepawTurnGain);
+            return new ForepawTurn(paceBL, assist, pawLoad, forepawTurnGain, SwimBend,
+                metresPerBL > 0f ? metresPerBL : BodyLength);
         }
 
         private Vector3 GripCentre

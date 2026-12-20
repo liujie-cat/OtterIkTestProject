@@ -181,7 +181,8 @@ namespace OtterLocomotion
             var demand = demandLayer.Step(demandSettings, Intent, state, Parameters, riseRate, kickSpeed,
                 2f * rhythmSettings.hindFullForce, dt, curve
                     ? Mathf.Lerp(controls.SwimCurveBaseYawRate, controls.SwimCurveYawRate, dolphinWave) : (float?)null,
-                curve ? (float?)controls.SwimCurveBankDeg : null, steering);
+                curve ? (float?)controls.SwimCurveBankDeg : null, steering,
+                controls != null ? controls.SwimBend : default);
 
             if (!HasLimbGeometry) return;
             float speedTargetBL = demand.speedTarget / length;

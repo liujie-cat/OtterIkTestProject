@@ -1,40 +1,51 @@
 # 从脊柱活动范围反推游动曲率
 
-设计草案，基于 `feat/dolphin-jump` 的 `e775d18`。本次只记录方案，Unity 的默认运动保持原样。
+基线是 `feat/dolphin-jump` 的 `e775d18`。这版实现水平转向。鼠标决定目标朝向，控制器按可用曲率决定每米能转多少。保持速度和泳姿相同，后腿收拢时可用曲率更大，腿伸展时走更宽的弧线。若原规划器给出的弯已经够宽，就沿用它。
 
-同样一次鼠标反打，海獭在收腿和蹬满时，腰部还能向内弯多少？先用实机动作测出差异，再决定是否让规划器为特定泳姿放宽转弯半径。鼠标仍决定最终朝向，曲率限制只影响完成转向所需的路程。
+## 在 Unity 里看
 
-## 从哪里取数据
+在 OtterDemo 的 Play Mode 里选中带 [PathRider](../../Assets/Script/OtterLocomotion/Visual/PathRider.cs) 的对象，展开 **Maneuvers → Rig Turn**。Inspector 顶部显示世界左转、右转的建议最大曲率和最小半径，以及限制它们的关节。J1 从髋侧第一个内关节开始。下方的实际侧弯读数取自渲染骨架的相邻影子节点。
 
-- [PathRider](../../Assets/Script/OtterLocomotion/Visual/PathRider.cs) 已保存静息骨段 `restSegment` 和侧向偏移 `restOff`。它从胸到髋按骨长在路径上找点。用同一套长度和局部坐标系测量弯曲，换模型时重新读取。
-- [SpineComposer](../../Assets/Script/OtterLocomotion/Visual/SpineComposer.cs) 合成路径基础姿态和附加动作。分别记录两者对相邻骨段相对转角的贡献，扣除静息姿态。把轴向扭转与改变前进方向的弯曲分开，避免把仰俯翻滚算成急转。
-- 对每个关节分别标定左弯、右弯、背屈和腹屈的可用角度。给瞄准、蹬水和摆腰留出余量。只扣除附加动作已占用的角度，避免把前一帧路径弯曲重复扣掉。缺少标定时沿用原设置并标记数据缺失。
-- [LimbStrokeAnimator](../../Assets/Script/OtterLocomotion/Limbs/LimbStrokeAnimator.cs) 在游动时通过 `FreeKnees(true)` 解除后膝的欧拉角限制。用完整蹬腿周期检查内侧脚是否被挤回、脚蹼是否穿身。膝关节 Inspector 数值不能直接当作躯干的转向上限。
+| Mode | 用途 |
+|---|---|
+| Apply | 实机默认值。将约束传给转向和路径预览 |
+| Observe | 计算并显示建议值，保留原控制器 |
+| Off | 关闭反推 |
 
-## 先估算，再用实际姿态验证
+[PathLab](../../Assets/Script/OtterLocomotion/Testing/PathLab.cs) 的方块没有骨架，默认 Observe。**Rig preview** 采用 OtterDemo 的实测骨长比例。设为 Apply，保持同一档位和目标，拖动 **Leg Extension** 比较蜷身和舒展，也可以把左右限角设成不同值再翻身。这里用模拟伸展量，实机直接读取已求解的双腿。
 
-对一个平面圆弧，设某关节两边的骨段弦长为 `a`、`b`（米），该方向剩余的弯曲角为 `θ`（弧度）。设 `κ` 为曲率的绝对值（每米）。当静息链笔直且没有横向偏移时，两弦之间需要的转角为
+## 计算
+
+[求解器](../../Assets/Script/OtterLocomotion/Core/RigCurvature.cs) 以静息骨段为弦。相邻两段长 `a`、`b` 米，可用偏转角 `θ` 以弧度计。两段弦组成三角形，其外接圆给出平面圆弧模型下的最大曲率。
 
 ```text
-Δ(κ) = asin(κ a / 2) + asin(κ b / 2)
-Δ(κ) ≤ θ             0 ≤ κ ≤ 2 / max(a, b)
+κ = 2 sin(θ) / sqrt(a² + b² + 2ab cos(θ))
+a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 ```
 
-在这个区间内对每个关节二分求解，取全链最小的上限。若两段等长为 `L`，可直接用 `κ_max = 2 sin(θ / 2) / L`。例如两段各 0.10 m、剩余角度 20° 时，最小半径约 0.288 m。这个例子只用于校验计算。
+1. 从胸到髋量取静息骨长。当前模型按髋到胸排列约为 0.04088、0.07955、0.07884 m。两个内关节默认左右各 26°、30°，参考旧版转向实测的弯曲范围选定。这些是可调动画参数，没有按真实动物的解剖极限标定。更换骨架时按内关节数配置 **Bend Degrees**，X 为解剖左，Y 为解剖右。仰泳交换世界左右。
+2. [SpineComposer](../../Assets/Script/OtterLocomotion/Visual/SpineComposer.cs) 提供路径以外的相对俯仰，加上水面蹬水波的俯仰差。用 `sqrt(max(0, θ² - pitch²))` 估计可用侧弯。这个角度分配是近似值。轴向滚转和上一帧路径的偏航不重复扣除。
+3. [LimbStrokeAnimator](../../Assets/Script/OtterLocomotion/Limbs/LimbStrokeAnimator.cs) 读取髋至踝的实际距离除以两段腿长之和，映射 0.64–0.98 到 0–1。内侧腿占 70%，对侧占 30%。速度、伸展和额外俯仰按 0.22 秒时间常数平滑。默认给瞄准和胸段切线留 38%，伸腿再留最多 13%，从慢游到冲刺逐步多留 12%，俯泳多留 7%。各项都可调。
+4. 对每一侧取全链最紧的曲率。链长和配置数量不符或没有有效骨段时回退。有效的零角度会禁止该方向新增路径弯曲。缓入的已有曲率仍自然衰减。
+5. [俯泳和冲刺](../../Assets/Script/OtterLocomotion/Core/DolphinSwimCurve.cs) 在选定反打方向后取原划水能力与骨架上限的较小值。轨迹的单位身长约为 0.661 m，身体控制器约为 0.438 m，两者从每米分别换算。[仰泳](../../Assets/Script/OtterLocomotion/Core/DemandLayer.cs) 按实际前进速度把曲率换成转速，低速保留随身体整体旋转的部分。[机动规划器](../../Assets/Script/OtterLocomotion/Core/ManeuverPlanner.cs) 将切线变化投影到水平侧向，与原半径共同决定所需路程。极小曲率下每次最多预看 12 个身长的受限弧段，下一次再追踪原目标。
 
-先分别求左右两侧的上限。剩余角度为零时，该方向不能再增加弯曲，避免对零取倒数。零长度辅助骨跳过，整条链缺失时回退。初版只对水平游动估算。翻身、下潜及出水会混合多个轴，必须按局部坐标复核。
+约束作用于水平基础曲线。已提交的翻滚回环、下潜纵剖面、出水飞行仍由各自的规划器处理。胸段跟随切线、附加波动、滚转及入弯惯性都会影响最终画面。建议半径无法保证每一帧的局部关节角或脚蹼碰撞都符合限制。
 
-真实骨架有静息偏移，水面胸段还会跟随路径切线。将候选曲线按 `PathRider` 的实际规则铺回骨架，检查入弯、弯顶和出弯各关节的余量。记录最先超限的关节、方向和动作相位。圆弧估算只给出起点，尤其要检查鼠标反打后旧弯还留在腰部的几帧。
+## 可复现实测
 
-## 如何逐步接入
+用 Unity 批处理对同一工程分别执行以下入口，使用 `-batchmode -nographics -executeMethod`，由测试自主退出。两次 Play Mode 各 1,440 帧，50 帧/秒，按相同的按键和世界方向重新模拟。[Motion Lab](motion-lab.md) 的姿态回放可辅助看外观，对照规划器需要重新跑输入。
 
-1. 先在 [PathLab](../../Assets/Script/OtterLocomotion/Testing/PathLab.cs) 只读显示原计划曲率、建议上限和限制关节。量化仰泳、俯泳、冲刺时哪些动作真的受限。
-2. 经对照确认后，给 [ManeuverPlanner](../../Assets/Script/OtterLocomotion/Core/ManeuverPlanner.cs) 增加可关闭的选项。首轮只让半径变大，取 `max(minRadiusBL × bodyLength, 1 / κ_max)`。让 `Plan` 和 `BeginTurn` 使用同一结果，交给 [Screw.ShortestLength](../../Assets/Script/OtterLocomotion/Core/Screw.cs) 计算路程。保留现有的入弯连续性和目标朝向。
-3. 在一次规划内预看完整蹬腿周期，避免半径每蹬一下就跳变。限制收紧时平滑接续旧路径，放松时逐步释放。低速转身、`CarryHeadingTurn` 和 `BeginRoll` 先保留现有策略。后续接入翻滚时，螺旋宽度只补偿一次。
-4. 最后独立验证下潜、出水和直立回环。允许更小半径、以及让肢体触碰反过来影响路径，都需要先看到实机证据。
+- `OtterLocomotion.EditorTools.SwimPathSelfTest.Run` 检查等长、异长、缩放、反向、零余量、几何约束和既有路径行为。
+- `OtterLocomotion.EditorTools.RigTurnPlayModeSelfTest.RunObserve` 输出 `Logs/RigTurn-Observe.csv`。
+- `OtterLocomotion.EditorTools.RigTurnPlayModeSelfTest.Run` 输出 `Logs/RigTurn-Apply.csv`。
 
-## 验收
+下表取 Unity 2022.3.62f3 的 OtterDemo 批处理对照。到位指首次进入目标方向 ±15°，半径由基础轨迹峰值曲率换算，胸段侧弯取绝对值峰值。箭头左侧为 Observe，右侧为 Apply。
 
-- 对等长、异长、左右余量不对称、无可用角度、缺少标定和纯滚转做独立检查。模型整体放大两倍时，同样角度下的最小半径也应放大两倍。
-- 固定输入、初始姿态和随机种子，分别跑仰泳与俯泳的左右 90°、180° 和连续反打。让输入落在收腿、蹬满两个相位，检查整段画面、最大相对转角、目标朝向误差、转向用时和后膝伸展。
-- 关闭选项时与基线一致。开启后按同一组输入重新运行控制器，分别用 [Motion Lab](motion-lab.md) 保存结果。旧录制回放的是已求解姿态，单独回放它无法验证新规划器。
+| 动作 | 最小半径 (m) | 胸段侧弯 | 到位时间 (s) |
+|---|---|---|---|
+| 仰泳 90° | 划水转向 | 27.4° → 27.4° | 0.74 → 0.74 |
+| 仰泳反打 | 划水转向 | 24.9° → 24.5° | 1.26 → 1.26 |
+| 俯泳 | 0.416 → 0.416 | 28.8° → 28.8° | 1.94 → 1.94 |
+| 俯泳反打 | 0.394 → 0.415 | 29.1° → 28.1° | 2.46 → 2.50 |
+| 冲刺 | 0.403 → 0.497 | 27.2° → 22.9° | 1.66 → 1.74 |
+| 冲刺反打 | 0.430 → 0.504 | 23.9° → 23.6° | 2.14 → 2.20 |

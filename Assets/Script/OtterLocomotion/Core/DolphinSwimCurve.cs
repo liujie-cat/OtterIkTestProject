@@ -6,9 +6,14 @@ namespace OtterLocomotion
     public readonly struct ForepawTurn
     {
         readonly float pace, assist, load, gain;
+        readonly RigCurvature rig;
+        readonly float metresPerBL;
 
-        public ForepawTurn(float paceBL, float effectivePaddle, float pawLoad, float assistGain)
+        public ForepawTurn(float paceBL, float effectivePaddle, float pawLoad, float assistGain,
+            RigCurvature rig = default, float metresPerBL = 1f)
         {
+            this.rig = rig;
+            this.metresPerBL = metresPerBL;
             pace = Mathf.Max(0f, paceBL);
             load = Mathf.Clamp01(pawLoad);
             assist = Mathf.Clamp01(effectivePaddle) * (1f - load);
@@ -16,6 +21,7 @@ namespace OtterLocomotion
         }
 
         public float CurvatureLimit => 1f / (0.85f + 0.2f * pace) + gain * assist;
+        public float Limit(float yaw) => rig.Valid ? Mathf.Min(CurvatureLimit, rig.ForTurn(yaw) * metresPerBL) : CurvatureLimit;
         public float Response => 1.6f + gain * assist;
         public float BankLimit => 35f + 15f * load - 7f * assist;
     }
@@ -106,7 +112,6 @@ namespace OtterLocomotion
             int steps = Mathf.Max(1, Mathf.CeilToInt(distanceBL / MaxStepBL));
             float ds = distanceBL / steps;
             float turnAlpha = 1f - Mathf.Exp(-5.4f * ds), bankAlpha = 1f - Mathf.Exp(-5f * ds);
-            float limit = steering.CurvatureLimit;
             Vector3 chord = -offset;
             for (int i = 0; i < steps; i++)
             {
@@ -129,6 +134,8 @@ namespace OtterLocomotion
                     if (coilAt >= CoilLengthBL) coilSide = 0;
                 }
 
+                // Choose the anatomical side after locking the direction of a near reversal.
+                float limit = steering.Limit(error);
                 float wanted = Mathf.Clamp(steering.Response * error * Mathf.Deg2Rad, -limit, limit);
                 // Integrate the exponential response over the substep. Using the end
                 // curvature for the whole step makes yaw jump when the substep count changes.
@@ -136,7 +143,8 @@ namespace OtterLocomotion
                 CurvatureBL = Mathf.Lerp(CurvatureBL, wanted, turnAlpha);
                 chord += Direction(yaw + 0.5f * dyaw) * ds;
                 yaw = Mathf.Repeat(yaw + dyaw + Mathf.PI, 2f * Mathf.PI) - Mathf.PI;
-                BankDeg = Mathf.Lerp(BankDeg, steering.BankLimit * Mathf.Clamp(CurvatureBL / limit, -1f, 1f), bankAlpha);
+                float bankLimit = steering.Limit(CurvatureBL);
+                BankDeg = Mathf.Lerp(BankDeg, steering.BankLimit * Mathf.Clamp(CurvatureBL / Mathf.Max(1e-5f, bankLimit), -1f, 1f), bankAlpha);
             }
 
             offset = Vector3.zero;

@@ -727,6 +727,15 @@ namespace OtterLocomotion
 
         public bool HasLimbs => limbs.Any(l => l.valid);
 
+        // Read the solved ankle, not its goal or the skin's extension blend shape.
+        internal float HindExtension(LimbId id)
+        {
+            ref readonly var l = ref limbs[(int)id];
+            if (!l.valid || l.ik == null || !l.ik.isActiveAndEnabled || l.length <= 1e-5f) return 0f;
+            float reach = Vector3.Distance(l.ik.root.bone.position, l.ik.end.bone.position) / l.length;
+            return Mathf.InverseLerp(0.64f, 0.98f, reach);
+        }
+
         /// <summary>How far a hind foot's kick loop swings out for the turn (deg); 0 for a forepaw.</summary>
         public float KickYaw(LimbId limb) => limbs[(int)limb].yaw;
 
