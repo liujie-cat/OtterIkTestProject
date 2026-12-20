@@ -442,14 +442,14 @@ MonoBehaviour:
   brain: {fileID: 9168428576822680048}
   periscope: {fileID: 0}
   hindKick:
-    tuckedReach: 0.42
-    tuckedAngle: 125
+    tuckedReach: 0.56
+    tuckedAngle: 118
     stretchedReach: 0.98
-    stretchedAngle: 45
+    stretchedAngle: 36
     tuckedOut: 0.15
     stretchedOut: 0.2
     pushBow: 0.05
-    drawFold: 0.35
+    drawFold: 0.28
     kneeForward: 1
     kneeBelly: 0.3
     kneeOut: 0.15
@@ -485,9 +485,9 @@ MonoBehaviour:
     enabled: 1
     blendTime: 0.3
     reach: 0.96
-    angle: 40
+    angle: 32
     apart: 0.005
-    sweep: 44
+    sweep: 46
     lag: 0.75
     feather: 0.5
     attack: 40
@@ -539,9 +539,9 @@ MonoBehaviour:
     maxTurnForward: 45
     lightAmplitude: 0.5
     sweepReach: 0.95
-    recoveryReach: 0.5
+    recoveryReach: 0.62
     sweepDepth: 0.1
-    recoveryLift: 0.15
+    recoveryLift: 0.12
     protract: 0.03
     retract: 0.02
     lift: 0.012
@@ -559,8 +559,8 @@ MonoBehaviour:
     inward: 35
     proneTuck: 1
     proneApart: 0.5
-    proneBack: 0.85
-    proneDrop: 0.49
+    proneBack: 0.88
+    proneDrop: 0.43
   foreFollow:
     enabled: 1
     lagTime: 0.08

@@ -613,7 +613,11 @@ namespace OtterLocomotion
             float supine = brain != null ? brain.Posture.SupineFraction : 0f;
             bool held = rider != null && rider.isActiveAndEnabled && rider.Maneuvering;
             float moved = held ? 0f : DiveTravelDistance(step, transform.forward, machine.Diving || divePath.Under);
-            if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, dt, held))
+            // With horizontal pace v the guide needs v² / bend of vertical acceleration.
+            // Leave room for the dolphin wave, changes of pace and tracking error.
+            const float diveShare = 0.60f;
+            float bend = BodyLength * gears.sprintSpeedBL * gears.sprintSpeedBL / (diveShare * PathRider.HeaveAccelBL);
+            if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, dt, held, bend))
                 Emit(new ControlEvent { kind = ControlEventKind.Kick, time = Time.fixedTime, strength = dive.plungeKick });
         }
 

@@ -49,6 +49,28 @@ namespace OtterLocomotion.EditorTools
             Check("水下接回深度曲线不等于重新入水", guide.Under && !guide.DivingOrSurfacing && guide.Depth == 0.62f
                 && guide.Height(0.02f) > guide.Height(0f), $"exit depth {guide.Depth:F3} m, 2 cm ahead {guide.Height(0.02f):F3} m");
 
+            // A guide that looks smooth in angle can still outrun the heave
+            // controller on steep descents. Exercise both directions at pace.
+            const float pace = .88f, bend = .34f;
+            foreach (int release in new[] { 7, 180 })
+            {
+                var path = new DivePath();
+                int kicks = 0;
+                float lastRate = 0f, peakAccel = 0f, deepest = 0f;
+                for (int i = 0; i < release + 180; ++i)
+                {
+                    if (path.Step(settings, i < release, false, pace * dt, 0f, floor, dt, minBend: bend)) kicks++;
+                    peakAccel = Mathf.Max(peakAccel, Mathf.Abs(path.ClimbRate - lastRate) / dt);
+                    lastRate = path.ClimbRate;
+                    deepest = Mathf.Max(deepest, path.Depth);
+                }
+                bool cancelled = release == 7;
+                Check(cancelled ? "过峰前取消潜水保持连续" : "冲刺下潜在目标深度收坡并平顺上浮",
+                    !path.Under && Mathf.Abs(path.Depth) < 1e-4f && peakAccel <= pace * pace / bend + .02f
+                    && Mathf.Abs(deepest - (cancelled ? 0f : settings.depth)) < .001f && kicks == (cancelled ? 0 : 1),
+                    $"peak {peakAccel:F3} m/s², deepest {deepest:F4} m, kicks {kicks}, under {path.Under}");
+            }
+
             MethodInfo handoff = typeof(LimbStrokeAnimator).GetMethod("NextUnderwaterPaddleSide", BindingFlags.Public | BindingFlags.Static);
             Check("水下转向前掌使用互斥换边", handoff != null, handoff == null ? "NextUnderwaterPaddleSide is missing" : "handoff rule is available");
             if (handoff != null)

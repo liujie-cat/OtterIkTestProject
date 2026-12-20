@@ -1426,7 +1426,7 @@ namespace OtterLocomotion
             {
                 // Sample the body, not the old wave phase. A renewed press of W
                 // starts from the current height and tangent of this same route.
-                Vector3 draft = RibbonDraft(swim);
+                Vector3 draft = RibbonDraft(swim, 0f, Flat(body.velocity).magnitude);
                 surfaceHandoffOffset = new Vector2(MeasuredChestY - draft.x, body.velocity.y - draft.y);
                 surfaceHandoffAt = Time.fixedTime;
                 // A deeper trough approaches draft at a modest pace, not at a
@@ -1503,14 +1503,15 @@ namespace OtterLocomotion
             return TrackRibbonHeave(k, guide);
         }
 
+        internal const float HeaveAccelBL = 8.5f;
+
         private float TrackRibbonHeave(float k, Vector3 guide)
         {
             // Budget the servo, not the body's velocity. Keep the same limit
             // when the mix settles so a residual height error cannot be spent
             // in one tick just because the handoff weight reached its endpoint.
             float accel = guide.z + k * k * (guide.x - MeasuredChestY) + 2f * holdDamping * k * (guide.y - body.velocity.y);
-            const float heaveAccelBL = 8.5f;
-            float limit = heaveAccelBL * BodyLength;
+            float limit = HeaveAccelBL * BodyLength;
             return Mathf.Clamp(accel, -limit, limit);
         }
 

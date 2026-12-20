@@ -57,10 +57,10 @@ namespace OtterLocomotion
         /// <summary>How fast the way takes the chest up (m/s; down is negative), last step.</summary>
         public float ClimbRate { get; private set; }
 
-        // where the chest has swum to, seen from above (m), the way's height there and its pitch (rad, up positive);
+        // where the chest has swum to, seen from above (m), the way's height there and its slope (rise/run);
         // and the way behind it, a knot every KnotSpacing (oldest first)
         private Leg leg;
-        private float travelled, height, pitch;
+        private float travelled, height, slope;
         private readonly List<Vector2> knots = new List<Vector2>();
         private const float KnotSpacing = 0.01f;
         private const int Knots = 300;
@@ -70,13 +70,13 @@ namespace OtterLocomotion
         private float crestTop;
         private bool rolling, kicked;
         private DiveSettings guide;
-        private float lowest, levelAt;
+        private float lowest, levelAt, bend;
         private bool goingDeeper;
 
         public void Reset()
         {
             leg = Leg.Afloat;
-            travelled = height = pitch = 0f;
+            travelled = height = slope = 0f;
             Weight = WeightRate = ClimbRate = 0f;
             rolling = false;
             knots.Clear();
@@ -90,13 +90,13 @@ namespace OtterLocomotion
             {
                 if (along <= 0f || !Under || guide == null) return height;
                 Leg nextLeg = leg;
-                float y = height, p = pitch;
+                float y = height, p = slope;
                 int steps = Mathf.CeilToInt(along / SubStep);
-                float ds = along / steps, bend = Mathf.Max(0.01f, guide.bendRadius);
+                float ds = along / steps;
                 for (int k = 0; k < steps && nextLeg != Leg.Afloat; k++)
                 {
                     Advance(guide, goingDeeper, ds, bend, ref nextLeg, ref y, ref p);
-                    if (nextLeg == Leg.Level && Mathf.Abs(p) < 1e-6f) break;
+                    if (nextLeg == Leg.Afloat || (nextLeg == Leg.Level && Mathf.Abs(p) < 1e-6f)) break;
                 }
                 return y;
             }
@@ -125,12 +125,13 @@ namespace OtterLocomotion
         /// <param name="supine">How far the body is over on its back (0..1): the dive waits for it to be on its belly.</param>
         /// <param name="floor">How deep the sea floor is below where the body floats (m).</param>
         /// <param name="held">The body is on some other way, which takes it under itself: the dive waits to Join it.</param>
+        /// <param name="minBend">Minimum horizontal run per unit slope change (m), set by the available vertical acceleration.</param>
         /// <returns>The plunge's kick is due: the hips are going over the crest.</returns>
-        public bool Step(DiveSettings d, bool diving, bool deeper, float moved, float supine, float floor, float dt, bool held = false)
+        public bool Step(DiveSettings d, bool diving, bool deeper, float moved, float supine, float floor, float dt, bool held = false, float minBend = 0f)
         {
             float before = height, beforeWeight = Weight;
             bool kick = false;
-            float bend = Mathf.Max(0.01f, d.bendRadius);
+            bend = Mathf.Max(Mathf.Max(0.01f, d.bendRadius), minBend);
             guide = d;
             goingDeeper = deeper;
             lowest = -Mathf.Max(0f, floor - d.floorClearance);
@@ -154,14 +155,14 @@ namespace OtterLocomotion
                 travelled += ds;
                 if (leg == Leg.Afloat)
                 {
-                    height = pitch = 0f;
+                    height = slope = 0f;
                     Record();
                     continue;
                 }
-                float was = pitch;
-                Advance(d, deeper, ds, bend, ref leg, ref height, ref pitch);
-                if (leg == Leg.Plunge && was > 0f && pitch <= 0f) crestTop = travelled;
-                if (!kicked && travelled >= crestTop + d.kickPast)
+                float was = slope;
+                Advance(d, deeper, ds, bend, ref leg, ref height, ref slope);
+                if (leg == Leg.Plunge && was >= 0f && slope <= 0f && float.IsPositiveInfinity(crestTop)) crestTop = travelled;
+                if (!kicked && leg != Leg.Rise && travelled >= crestTop + d.kickPast)
                 {
                     kicked = true;
                     kick = true;
@@ -178,25 +179,42 @@ namespace OtterLocomotion
         // Only Step writes history or emits a kick.
         private void Advance(DiveSettings d, bool deeper, float ds, float bend, ref Leg stage, ref float y, ref float p)
         {
-            float levelling = bend * (1f - Mathf.Cos(p));
-            if (stage == Leg.Crest && y >= d.crest - levelling) stage = Leg.Plunge;
-            if (stage == Leg.Plunge && y <= levelAt + levelling) stage = deeper ? Leg.Descend : Leg.Level;
-            if (stage == Leg.Join && Mathf.Abs(y - levelAt) <= levelling + JoinWithin) stage = deeper ? Leg.Descend : Leg.Level;
-            if (stage == Leg.Level && deeper && y > lowest + bend * (1f - Mathf.Cos(d.descendDeg * Mathf.Deg2Rad)) + 0.02f) stage = Leg.Descend;
-            if (stage == Leg.Descend && (!deeper || y <= lowest + levelling)) stage = Leg.Level;
+            // Work in rise/run, since ds is horizontal. A constant change in pitch
+            // per arc length would demand v² / (radius * cos³(pitch)) at pace v.
+            float stop = y + .5f * bend * p * Mathf.Abs(p);
+            const float epsilon = 1e-5f;
+            if (stage == Leg.Crest && stop >= d.crest - epsilon) stage = Leg.Plunge;
+            if (stage == Leg.Plunge && stop <= levelAt + epsilon) stage = deeper ? Leg.Descend : Leg.Level;
+            if (stage == Leg.Join && Mathf.Abs(stop - levelAt) <= JoinWithin) stage = deeper ? Leg.Descend : Leg.Level;
+            if (stage == Leg.Level && deeper && stop > lowest + 0.02f) stage = Leg.Descend;
+            if (stage == Leg.Descend && (!deeper || stop <= lowest + epsilon)) stage = Leg.Level;
+            // Cancelling on the crest can leave us above the surface. Approach
+            // it from either side without throwing away the entering slope.
             float aim = stage switch
             {
                 Leg.Crest => d.crestDeg,
                 Leg.Plunge => -d.plungeDeg,
-                Leg.Join => y > levelAt ? -d.descendDeg : d.riseDeg,
+                Leg.Join => stop > levelAt ? -d.descendDeg : d.riseDeg,
                 Leg.Descend => -d.descendDeg,
-                Leg.Rise => -y <= levelling ? 0f : d.riseDeg,
+                Leg.Rise => Mathf.Abs(stop) <= epsilon ? 0f : stop > 0f ? -d.descendDeg : d.riseDeg,
                 _ => 0f,
-            } * Mathf.Deg2Rad;
-            float was = p;
-            p = Mathf.MoveTowards(p, aim, ds / (bend * Mathf.Max(0.05f, Mathf.Cos(p))));
-            y += Mathf.Tan(0.5f * (was + p)) * ds;
-            if (stage == Leg.Rise && y >= 0f)
+            };
+            float target = Mathf.Tan(Mathf.Clamp(aim * Mathf.Deg2Rad, -1.48f, 1.48f));
+            if (target != 0f)
+            {
+                float end = stage == Leg.Crest ? d.crest : stage == Leg.Rise ? 0f :
+                    stage == Leg.Descend || (stage == Leg.Plunge && deeper) ? lowest : levelAt;
+                // Reserve braking distance at the END of this step, including its
+                // trapezoidal rise: ds * (p + q) / 2 + bend * q² / 2 <= remaining.
+                float sign = Mathf.Sign(target);
+                float room = sign * (2f * (end - y) - ds * p);
+                float cap = (Mathf.Sqrt(ds * ds + 4f * bend * Mathf.Max(0f, room)) - ds) / (2f * bend);
+                target = sign * Mathf.Min(Mathf.Abs(target), cap);
+            }
+            float next = Mathf.MoveTowards(p, target, ds / bend);
+            y += .5f * (p + next) * ds;
+            p = next;
+            if (stage == Leg.Rise && Mathf.Abs(y) <= 0.0001f && Mathf.Abs(p) <= 1e-5f)
             {
                 y = p = 0f;
                 stage = Leg.Afloat;
@@ -212,7 +230,7 @@ namespace OtterLocomotion
         {
             knots.Clear();
             this.height = height;
-            this.pitch = pitch;
+            slope = Mathf.Tan(Mathf.Clamp(pitch, -1.48f, 1.48f));
             leg = Under ? Leg.Level : Leg.Join;
             crestTop = travelled;
             kicked = true;

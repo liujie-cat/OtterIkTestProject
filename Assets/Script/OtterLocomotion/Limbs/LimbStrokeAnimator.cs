@@ -2608,6 +2608,13 @@ namespace OtterLocomotion
                                      backKick.Point(backKick.LoopAt(phase, powerFraction), amplitude), supine);
             Vector3 tuck = Vector3.Lerp(hindKick.Along(amplitude, 0f, tailward, opening), backKick.Along(amplitude, 0f), supine);
             Vector3 push = Vector3.Lerp(hindKick.Along(amplitude, 1f, tailward, opening), backKick.Along(amplitude, 1f), supine) - tuck;
+            // The hips reach the slope after the chest. Let the recovering leg trail
+            // a little longer there, then reopen its full loop as the hips level.
+            if (dive != null && dive.Weight > 0f)
+            {
+                float steep = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.18f, .80f, Mathf.Abs(back.y)));
+                p = Vector3.Slerp(p, tuck + push, .32f * steep * dive.Weight * (1f - supine));
+            }
             // The turn opens the leg out at the hip as it stretches (HindTurn).
             float opened = Mathf.SmoothStep(0f, 1f, Vector3.Dot(p - tuck, push) / Mathf.Max(1e-6f, push.sqrMagnitude));
             // Let the heel finish below the rump rather than stacking it on the
@@ -2620,7 +2627,10 @@ namespace OtterLocomotion
             Vector3 swungBack = back * cos + outward * sin, swungOut = outward * cos - back * sin;
             float openedWeb = flipper.enabled ? cruise * flipper.surfaceOpen
                 * SurfaceWebCatch(phase, powerFraction) * (1f - supine) : 0f;
-            return joint + l.length * (swungBack * p.x + swungOut * (p.y + openedWeb) + belly * p.z);
+            // Lateral spread and web opening use the same reach budget as the
+            // sagittal sweep. Leave some knee bend even on the outside of a turn.
+            Vector3 reach = swungBack * p.x + swungOut * (p.y + openedWeb) + belly * p.z;
+            return joint + l.length * Vector3.ClampMagnitude(reach, .98f);
         }
 
         private Vector3 SurfaceKickSweep(in Limb l, LimbId id, Quaternion hipFrame, float cruise, float free,
