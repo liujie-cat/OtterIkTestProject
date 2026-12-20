@@ -173,7 +173,12 @@ namespace OtterLocomotion
                 from.turnChange = screw.TurnChangeAt(since);
             }
             bool up = (target * Vector3.down).y > 0f;
-            if (posed && up != supine) BeginRoll(from, target, bodyLength, up, cruiseFlip);
+            if (posed && up != supine)
+            {
+                bool continuing = coil.On;
+                BeginRoll(from, target, bodyLength, up, cruiseFlip);
+                if (!continuing && rig.Valid) coil = coil.FitBend(rig.rollLimit);
+            }
             posed = true;
             supine = up;
             // the base way under a coil keeps lying as the body did when the coil began

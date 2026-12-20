@@ -149,6 +149,23 @@ namespace OtterLocomotion
             return c;
         }
 
+        // Fit the centreline before committing a roll. Sampling positions excludes the
+        // axial twist. Stretch the travel, keeping the chosen width and handedness.
+        internal Coil FitBend(float limit)
+        {
+            if (!On || !(limit > 0f) || Sharpest(this) <= limit) return this;
+            Coil test = this;
+            float lo = end, hi = 2f * end;
+            for (int i = 0; i < 8; i++)
+            {
+                test.end = (lo + hi) * 0.5f;
+                if (Sharpest(test) > limit) lo = test.end;
+                else hi = test.end;
+            }
+            test.end = hi;
+            return test;
+        }
+
         // how sharply a coil laid over a straight way bends at most (1/m)
         private static float Sharpest(Coil c)
         {

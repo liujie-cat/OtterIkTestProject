@@ -633,7 +633,8 @@ namespace OtterLocomotion
             // Leave room for the dolphin wave, changes of pace and tracking error.
             const float diveShare = 0.60f;
             float bend = BodyLength * gears.sprintSpeedBL * gears.sprintSpeedBL / (diveShare * PathRider.HeaveAccelBL);
-            if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, dt, held, bend))
+            var rig = rider != null && rider.isActiveAndEnabled ? rider.AppliedBend : default;
+            if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, dt, held, bend, rig))
                 Emit(new ControlEvent { kind = ControlEventKind.Kick, time = Time.fixedTime, strength = dive.plungeKick });
         }
 

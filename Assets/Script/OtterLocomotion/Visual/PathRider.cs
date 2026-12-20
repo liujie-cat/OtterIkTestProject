@@ -699,7 +699,10 @@ namespace OtterLocomotion
             // the roll goes down the body as the path has it, not trailing down the chain or after it as well
             twist = 0f;
             for (int i = 0; i < rollAt.Length; i++) twist = Mathf.Max(twist, Mathf.Abs(Mathf.DeltaAngle(rollAt[i], rollAt[rollAt.Length - 1])));
-            composer.ExactRoll = rolling || maneuvering || JumpActive || SwimCurveBanked || twist > 0.5f;
+            // Backstroke already filters bank in PostureFlipSync. A second roll
+            // filter between two flips would snap to the target on re-entry.
+            composer.ExactRoll = rolling || maneuvering || trailing || JumpActive || SwimCurveBanked
+                || controls?.BackstrokeSteering == true || twist > 0.5f;
         }
 
         // the chest's way on: as far as the body is shown to have swum, any way, along the way the body faces, to the
@@ -1061,10 +1064,10 @@ namespace OtterLocomotion
             Vector3 heading = controls != null ? Flat(controls.Gears.BodyHeading) : Vector3.zero;
             heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Heading;
             bool surfaceFlip = cruiseFlip && (dive == null || !dive.Under && !dive.DivingOrSurfacing);
-            if (surfaceFlip && coiled && !planner.Coil.On)
+            if ((surfaceFlip || planner.Turning) && coiled && !planner.Coil.On)
             {
-                // Finish the pitch return on a stable heading. Continuously refitting
-                // the return screw to fresh yaw input can keep its pitch from settling.
+                // Finish the return arc on a stable heading. Continuously refitting
+                // a big turn to fresh yaw input can keep a completed gear roll active.
                 if (flipReturnHeading == Vector3.zero) flipReturnHeading = heading;
                 heading = flipReturnHeading;
             }
@@ -1190,6 +1193,9 @@ namespace OtterLocomotion
             Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
             float shownAt = dolphinTurnover ? TurnoverShownAt
                 : maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : JumpShownAt;
+            // A new roll starts on the last rendered chest sample. Interpolate
+            // only the distance actually advanced by physics since that handoff.
+            if (maneuvering && !dolphinTurnover) shownAt = Mathf.Max(shownAt, maneuverFrom - path.Travelled);
             if (!maneuvering && trailing && !RibbonSteering)
                 shownAt -= ribbonReturnPace * Mathf.Clamp(ribbonReturnAt + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime);
             PathPoint present = path.SamplePose(shownAt);

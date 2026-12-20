@@ -80,7 +80,11 @@ namespace OtterLocomotion
                     track.CurveYawCurvatureLimit, track.CurveTurning)
                 : -brain.Demand.bankTargetDeg;
             if (!pathOwnsBank && brain.controls != null) wanted += brain.controls.PickupRoll;
-            tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
+            // The bank demand can change abruptly when a curve hands off to a
+            // roll. Smooth only the added bank, never the travelled roll itself.
+            float response = track != null && (track.OnPostureManeuver || brain.controls?.BackstrokeSteering == true)
+                ? Mathf.Max(tiltTime, 0.10f) : tiltTime;
+            tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, response)));
         }
 
         /// <summary>Large path maneuvers bank from their measured signed curvature; ordinary turns retain demand banking.</summary>

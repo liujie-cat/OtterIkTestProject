@@ -71,6 +71,9 @@ namespace OtterLocomotion
         private bool rolling, kicked;
         private DiveSettings guide;
         private float lowest, levelAt, bend;
+        private float rigBend;
+        private bool captureBend;
+        public float BendRadius => bend;
         private bool goingDeeper;
 
         public void Reset()
@@ -79,6 +82,8 @@ namespace OtterLocomotion
             travelled = height = slope = 0f;
             Weight = WeightRate = ClimbRate = 0f;
             rolling = false;
+            rigBend = 0f;
+            captureBend = false;
             knots.Clear();
         }
 
@@ -127,11 +132,20 @@ namespace OtterLocomotion
         /// <param name="held">The body is on some other way, which takes it under itself: the dive waits to Join it.</param>
         /// <param name="minBend">Minimum horizontal run per unit slope change (m), set by the available vertical acceleration.</param>
         /// <returns>The plunge's kick is due: the hips are going over the crest.</returns>
-        public bool Step(DiveSettings d, bool diving, bool deeper, float moved, float supine, float floor, float dt, bool held = false, float minBend = 0f)
+        public bool Step(DiveSettings d, bool diving, bool deeper, float moved, float supine, float floor, float dt,
+            bool held = false, float minBend = 0f, RigCurvature rig = default)
         {
             float before = height, beforeWeight = Weight;
             bool kick = false;
-            bend = Mathf.Max(Mathf.Max(0.01f, d.bendRadius), minBend);
+            // Capture at a new leg. Recomputing braking distance mid-plunge can
+            // move the stop past the floor or change a preview after it was used.
+            bool reversing = diving ? leg == Leg.Rise : leg != Leg.Rise;
+            if (captureBend || leg == Leg.Afloat || reversing)
+            {
+                rigBend = rig.Valid && rig.diveLimit > 0f ? 1f / rig.diveLimit : 0f;
+                captureBend = false;
+            }
+            bend = Mathf.Max(Mathf.Max(0.01f, d.bendRadius), Mathf.Max(minBend, rigBend));
             guide = d;
             goingDeeper = deeper;
             lowest = -Mathf.Max(0f, floor - d.floorClearance);
@@ -232,6 +246,7 @@ namespace OtterLocomotion
             this.height = height;
             slope = Mathf.Tan(Mathf.Clamp(pitch, -1.48f, 1.48f));
             leg = Under ? Leg.Level : Leg.Join;
+            captureBend = true;
             crestTop = travelled;
             kicked = true;
             rolling = false;

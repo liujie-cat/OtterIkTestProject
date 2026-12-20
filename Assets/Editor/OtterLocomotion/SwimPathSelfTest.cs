@@ -33,6 +33,7 @@ namespace OtterLocomotion.EditorTools
             }
 
             CheckRigCurvature(Check);
+            CheckTransitionCurvature(Check);
 
             // a half turn level, back to belly, turning round: a half loop about the body's side, head down first
             {
@@ -548,7 +549,40 @@ namespace OtterLocomotion.EditorTools
             if (Application.isBatchMode) EditorApplication.Exit(failed == 0 ? 0 : 1);
         }
 
-        // facing a heading (deg, from +Z toward +X) pitched down (deg), on the belly or the back
+        static void CheckTransitionCurvature(System.Action<string, bool, string> check)
+        {
+            var settings = new RigTurnSettings();
+            float[] spans = { 0.041f, 0.080f, 0.079f };
+            var rig = RigCurvature.Solve(settings, spans, null, Vector2.one, 1.45f, 0f);
+            var loose = RigCurvature.Solve(settings, spans, null, Vector2.zero, 0.6f, 0f);
+            check("extension reserves space for dives and rolls", rig.diveLimit > 0f && rig.diveLimit < loose.diveLimit
+                && rig.rollLimit > 0f && rig.rollLimit < loose.rollLimit, $"{rig.diveLimit:F2}, {rig.rollLimit:F2}/m");
+            var dive = new DivePath();
+            var d = new DiveSettings();
+            dive.Step(d, true, false, 0f, 0f, 1.5f, 0.02f, rig: rig);
+            float radius = dive.BendRadius;
+            float preview = dive.Height(0.6f);
+            for (int i = 0; i < 60; i++) dive.Step(d, true, false, 0.01f, 0f, 1.5f, 0.02f, rig: loose);
+            check("pitch radius held through the crest and plunge", Mathf.Abs(radius * rig.diveLimit - 1f) < 1e-4f
+                && dive.BendRadius == radius && Mathf.Abs(dive.Height(0f) - preview) < 0.001f, $"radius={radius:F3} m");
+            dive.Step(d, false, false, 0.01f, 0f, 1.5f, 0.02f, minBend: 0.8f, rig: loose);
+            check("heave authority still wins", Mathf.Abs(dive.BendRadius - 0.8f) < 1e-4f, $"radius={dive.BendRadius:F3} m");
+            foreach (bool back in new[] { false, true })
+            {
+                var path = new SwimPath(1f);
+                path.Reset(Vector3.zero, Frame(0f, 0f, back), 0f, back ? 180f : 0f);
+                var planner = new ManeuverPlanner(1);
+                planner.Release(back);
+                planner.Plan(path, Frame(0f, 0f, !back), Vector3.forward, Length, 0.2f, cruiseFlip: true, rig: rig);
+                float peak = 0f;
+                foreach (var point in path.Future) peak = Mathf.Max(peak, point.Curvature);
+                var loop = planner.Coil;
+                check($"roll from supine={back} fits without reducing twist", peak <= 1.02f * rig.rollLimit
+                    && loop.end > 2.8f * Length && Mathf.Abs(Mathf.Abs(loop.roll.total) - Mathf.PI) < 1e-4f,
+                    $"length={loop.end:F3} m, peak={peak:F2} / {rig.rollLimit:F2}");
+            }
+        }
+
         static void CheckRigCurvature(System.Action<string, bool, string> check)
         {
             const float angle = 20f * Mathf.Deg2Rad;
@@ -607,6 +641,7 @@ namespace OtterLocomotion.EditorTools
                 && Mathf.Abs(stop.Screw.Angle) < 1e-4f, $"length={stop.Screw.Length}");
         }
 
+        // facing a heading (deg, from +Z toward +X) pitched down (deg), on the belly or the back
         static Quaternion Frame(float heading, float pitch, bool supine)
         {
             Quaternion facing = Quaternion.Euler(pitch, heading, 0f);

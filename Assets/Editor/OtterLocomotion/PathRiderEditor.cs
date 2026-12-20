@@ -22,6 +22,8 @@ namespace OtterLocomotion.EditorTools
                 {
                     DrawLimit("Left", bend.limit.x, bend.leftJoint);
                     DrawLimit("Right", bend.limit.y, bend.rightJoint);
+                    if (bend.diveLimit > 0f && bend.rollLimit > 0f)
+                        EditorGUILayout.LabelField("Dive / roll", $"{1f / bend.diveLimit:F3} m    /    {1f / bend.rollLimit:F3} m");
                     for (int i = 1; i < nodes.Count - 1; i++)
                     {
                         // Resolve lateral swing in the local rest frame. Exclude pure axial roll.
