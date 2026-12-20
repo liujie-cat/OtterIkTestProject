@@ -169,19 +169,20 @@ namespace OtterLocomotion
             float supine = postureMachine.SupineFraction;
             float riseRate = Mathf.Lerp(demandSettings.speedRiseRateBL, postureSettings.supineRiseRateBL, supine) * length;
             bool curve = controls != null && controls.RibbonSteering;
+            bool follow = controls != null && controls.FollowingCurve;
             float? waveShare = curve ? controls.RibbonDolphinDrive : (float?)null;
             float dolphinWave = waveShare ?? (Intent.gait == Gait.Dolphin ? 1f : 0f);
             float prone = Mathf.Lerp(demandSettings.proneKickSpeedBL, demandSettings.dolphinKickSpeedBL, dolphinWave);
             float kickSpeed = Mathf.Lerp(prone, demandSettings.supineKickSpeedBL, supine) * length;
             bool holding = controls != null && controls.isActiveAndEnabled && controls.PawsBusy;
-            ForepawTurn? steering = !curve && controls != null && controls.UsesForepawSteering && !postureMachine.IsFlipping
+            ForepawTurn? steering = !follow && controls != null && controls.UsesForepawSteering && !postureMachine.IsFlipping
                 && (Intent.posture == OtterLocomotion.Posture.Prone || holding)
                 ? controls.SteeringAt(Intent.requestedSpeed / length, demandLayer.SteeringError(state.headingDeg, Intent.heading))
                 : (ForepawTurn?)null;
             var demand = demandLayer.Step(demandSettings, Intent, state, Parameters, riseRate, kickSpeed,
-                2f * rhythmSettings.hindFullForce, dt, curve
+                2f * rhythmSettings.hindFullForce, dt, follow
                     ? Mathf.Lerp(controls.SwimCurveBaseYawRate, controls.SwimCurveYawRate, dolphinWave) : (float?)null,
-                curve ? (float?)controls.SwimCurveBankDeg : null, steering,
+                follow ? (float?)controls.SwimCurveBankDeg : null, steering,
                 controls != null ? controls.SwimBend : default);
 
             if (!HasLimbGeometry) return;

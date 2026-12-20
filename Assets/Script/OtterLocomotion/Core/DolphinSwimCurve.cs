@@ -8,22 +8,25 @@ namespace OtterLocomotion
         readonly float pace, assist, load, gain;
         readonly RigCurvature rig;
         readonly float metresPerBL;
+        readonly bool backstroke;
 
         public ForepawTurn(float paceBL, float effectivePaddle, float pawLoad, float assistGain,
-            RigCurvature rig = default, float metresPerBL = 1f)
+            RigCurvature rig = default, float metresPerBL = 1f, bool backstroke = false)
         {
             this.rig = rig;
             this.metresPerBL = metresPerBL;
+            this.backstroke = backstroke;
             pace = Mathf.Max(0f, paceBL);
             load = Mathf.Clamp01(pawLoad);
             assist = Mathf.Clamp01(effectivePaddle) * (1f - load);
             gain = Mathf.Clamp(assistGain, 0f, 1.8f);
         }
 
-        public float CurvatureLimit => 1f / (0.85f + 0.2f * pace) + gain * assist;
+        // On the back, alternating hind kicks steer without waiting for a forepaw catch.
+        public float CurvatureLimit => backstroke ? 1f / (0.4f + 0.08f * pace) : 1f / (0.85f + 0.2f * pace) + gain * assist;
         public float Limit(float yaw) => rig.Valid ? Mathf.Min(CurvatureLimit, rig.ForTurn(yaw) * metresPerBL) : CurvatureLimit;
-        public float Response => 1.6f + gain * assist;
-        public float BankLimit => 35f + 15f * load - 7f * assist;
+        public float Response => backstroke ? 3.5f : 1.6f + gain * assist;
+        public float BankLimit => backstroke ? 16f : 35f + 15f * load - 7f * assist;
     }
 
     // The ribbon is shared by both gaits and depths. Retarget its drive without

@@ -18,7 +18,7 @@ namespace OtterLocomotion
     {
         [Header("Speeds (body lengths per second)")]
         [Tooltip("Swimming slowly on the back, cruising on the belly and sprinting.")]
-        public float slowSpeedBL = 0.8f;
+        public float slowSpeedBL = 1.15f;
         public float cruiseSpeedBL = 1.2f;
         [Tooltip("Cruising prone on the surface. The original cruise speed still sets the backstroke, dive and Dolphin shift thresholds.")]
         public float surfaceProneCruiseSpeedBL = 1.45f;

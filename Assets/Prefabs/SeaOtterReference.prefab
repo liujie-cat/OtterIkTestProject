@@ -795,7 +795,7 @@ MonoBehaviour:
     holdTime: 0.3
     releaseTime: 0.08
   gears:
-    slowSpeedBL: 0.8
+    slowSpeedBL: 1.15
     cruiseSpeedBL: 1.2
     surfaceProneCruiseSpeedBL: 1.45
     sprintSpeedBL: 2

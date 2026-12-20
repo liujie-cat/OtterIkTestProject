@@ -49,7 +49,7 @@ public class WaterDrag : MonoBehaviour
     private void FixedUpdate()
     {
         if (rb == null || (rider != null && rider.JumpActive)) return;
-        bool onCurve = rider != null && rider.RibbonSteering;
+        bool onCurve = rider != null && rider.FollowingCurve;
 
         // Velocity drag
         Vector3 v = rb.velocity;

@@ -29,6 +29,8 @@ namespace OtterLocomotion.EditorTools
         static Vector3 forward, origin;
         static StringBuilder csv;
         static float minLimit, maxLimit;
+        static float backDistance, peakCourseError, peakBend, headingAdvance;
+        static Vector3 lastPosition;
 
         public static void Run() => Enter(RigTurnMode.Apply);
         public static void RunObserve() => Enter(RigTurnMode.Observe);
@@ -56,6 +58,7 @@ namespace OtterLocomotion.EditorTools
             origin = controls.transform.position;
             minLimit = float.PositiveInfinity;
             maxLimit = 0f;
+            backDistance = peakCourseError = peakBend = headingAdvance = 0f;
             csv = new StringBuilder("frame,gait,aim,yaw,x,z,left,right,ribbonK,kneeL,kneeR,lumbar,chest\n");
             new GameObject("Rig turn test").AddComponent<MotionLabTick>().tick = Step;
         }
@@ -76,7 +79,7 @@ namespace OtterLocomotion.EditorTools
                 float angle = f < 155 ? 0 : f < 305 ? 90 : f < 460 ? -72 : f < 650 ? 0 :
                     f < 805 ? -94 : f < 964 ? 72 : f < 1140 ? 0 : f < 1280 ? 130 : -32;
                 Vector3 aim = Quaternion.AngleAxis(angle, Vector3.up) * forward;
-                keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.HeadPoint + 2f * controls.BodyLength * aim);
+                keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.SurfaceAimOrigin + 2.5f * controls.BodyLength * aim);
                 var bend = rider.SuggestedBend;
                 Vector3 pos = Quaternion.Inverse(Quaternion.LookRotation(forward)) * (controls.transform.position - origin);
                 float yaw = Vector3.SignedAngle(forward, controls.transform.forward, Vector3.up);
@@ -84,6 +87,19 @@ namespace OtterLocomotion.EditorTools
                 float Swing(int i) => Mathf.Asin(Mathf.Clamp(nodes[i].InverseTransformDirection(nodes[i + 1].forward).x, -1f, 1f)) * Mathf.Rad2Deg;
                 float k = 1f / (controls.DolphinTurnRadiusBL * controls.RibbonLength);
                 var gait = controls.Gears.Gait;
+                if (f >= 155 && f < 460)
+                {
+                    if (!controls.BackstrokeSteering || gait != Gait.SupineAlternate)
+                        throw new Exception($"The backstroke lost its path at frame {f}.");
+                    Vector3 step = Vector3.ProjectOnPlane(pos - lastPosition, Vector3.up);
+                    backDistance += step.magnitude / controls.BodyLength;
+                    if (step.sqrMagnitude > 1e-9f)
+                        peakCourseError = Mathf.Max(peakCourseError, Vector3.Angle(Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, step));
+                    peakBend = Mathf.Max(peakBend, k);
+                    if (f < 305 && headingAdvance == 0f && Mathf.Abs(Mathf.DeltaAngle(yaw, 90f)) < 15f)
+                        headingAdvance = backDistance;
+                }
+                lastPosition = pos;
                 csv.AppendLine(FormattableString.Invariant($"{f},{gait},{angle},{yaw},{pos.x},{pos.z},{bend.limit.x},{bend.limit.y},{k},{Knee(LimbId.HL)},{Knee(LimbId.HR)},{Swing(1)},{Swing(2)}"));
                 if (f >= 90)
                 {
@@ -99,6 +115,10 @@ namespace OtterLocomotion.EditorTools
                         throw new Exception($"Frame {f} reached {yaw:F1}° in {gait}, expected {angle}° in {expected}.");
                 }
                 if (++keys.frame < 1440) return;
+                float pace = backDistance / ((460 - 155) / 50f);
+                if (peakCourseError > 6f || pace < 0.95f || headingAdvance < 0.9f || peakBend < 0.5f)
+                    throw new Exception($"Backstroke course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");
+                Debug.Log($"[Backstroke] course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");
                 if (maxLimit - minLimit < 0.25f) throw new Exception("No appreciable change in the rig limit across gaits.");
                 Directory.CreateDirectory("Logs");
                 File.WriteAllText($"Logs/RigTurn-{rider.rigTurn.mode}.csv", csv.ToString());

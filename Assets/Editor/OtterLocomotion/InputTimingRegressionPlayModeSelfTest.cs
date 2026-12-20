@@ -1850,7 +1850,7 @@ namespace OtterLocomotion.EditorTools
             else if (DolphinBack)
             {
                 pass = completed && backPath == rider.Path && controls.Gears.Gait == Gait.SupineAlternate
-                    && controls.Gears.Gear == Gear.Slow && !(bool)swimCurveActive.GetValue(controls)
+                    && controls.Gears.Gear == Gear.Slow && controls.BackstrokeSteering
                     && (SlowerDolphinBack ? backRollRadius > 0.20f && backRollRadius < 0.29f
                         : backRollRadius > (BankedDolphinBack ? 0.26f : 0.29f))
                     && backWavePeak > 0.04f && backWaveLast < 0.001f && backWaveRise < 0.0001f

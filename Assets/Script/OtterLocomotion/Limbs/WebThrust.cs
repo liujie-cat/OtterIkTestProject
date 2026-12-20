@@ -34,6 +34,8 @@ namespace OtterLocomotion
         public float areaScale = 1.75f;
         [Tooltip("Scale only the forward push produced by the hind webs during ordinary prone surface cruise. 1 uses the unmodified web force.")]
         [Min(1f)] public float surfacePronePush = 2.1f;
+        [Tooltip("Forward impulse of a wet backstroke catch. Recovery and hull drag are unchanged.")]
+        [Min(1f)] public float backstrokePush = 1.75f;
         [Tooltip("Fastest a web is taken to move (m/s), against jumps in its pose.")]
         public float maxWebSpeed = 4f;
         [Tooltip("Longest stretch of a frame a web's push is taken over at once (s). A frame's push is taken once the next one shows where the web went on to: through the frame its speed runs a curve through its mean speeds over that frame and the one either side, and its face turns a curve through its faces at the frames' ends, so a stroke that squares the web or whips it back within a frame or two pushes as hard at any frame rate and wherever it falls among the frames. The push goes by the square of the speed; taken at the frame's mean speed alone a quick stroke would push the less the fewer frames it spans, and its speed run on from the frames before it misses it turning.")]
@@ -214,10 +216,10 @@ namespace OtterLocomotion
             float lying = track != null && track.isActiveAndEnabled ? track.Held : 0f;
             float trailing = track != null && track.isActiveAndEnabled ? track.HipsOnManeuver : 0f;
             PathPoint hip = default;
-            bool onRibbon = track != null && track.RibbonSteering;
+            bool onRibbon = track != null && track.FollowingCurve;
             bool hasHipStation = onRibbon && track.TryHipSweep(0f, out hip, out _);
             float legacyDiveShare = hasHipStation ? 0f : diving;
-            float ribbon = onRibbon ? Mathf.Max(track.ProneRibbonPose, hasHipStation ? diving : 0f) : 0f;
+            float ribbon = onRibbon ? Mathf.Max(Mathf.Max(track.ProneRibbonPose, hasHipStation ? diving : 0f), track.BackstrokeWeight) : 0f;
             float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), ribbon);
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
@@ -265,6 +267,8 @@ namespace OtterLocomotion
             float setFlowLimit = (controls != null ? controls.BodyLength : 0.4f) * 3.4f;
             float flowLimit = Mathf.Lerp(maxWebSpeed, Mathf.Min(maxWebSpeed, setFlowLimit), set);
             float kickGain = Mathf.Lerp(1f, Mathf.Max(1f, surfacePronePush), cruisePushBlend * (1f - set));
+            float back = onRibbon ? track.BackstrokeWeight : 0f;
+            kickGain = Mathf.Lerp(kickGain, Mathf.Max(1f, backstrokePush), back);
             Quaternion carryTurn = roll * stand * swing;
             Vector3 total = Vector3.zero;
             foreach (var w in webs)
@@ -309,7 +313,7 @@ namespace OtterLocomotion
                 w.previous = p;
                 w.previousAnkle = ankle;
                 w.frames = Mathf.Min(w.frames + 1, 3);
-                Vector3 way = hasHipStation ? Vector3.Slerp(heading, hip.Ahead, diving) : Way(w, heading);
+                Vector3 way = hasHipStation ? Vector3.Slerp(heading, hip.Ahead, Mathf.Max(diving, back)) : Way(w, heading);
                 w.push = wetResume * Vector3.Dot(f, way);
                 if (w.push > 0f) w.push *= kickGain;
                 // A feathering web lets the flow slip during its recovery. Keep
@@ -403,7 +407,7 @@ namespace OtterLocomotion
             // the step, one frame's push between steps would count 1.2 times and two frames' 0.6 times at 60 frames a
             // second, and a kick in step with that would push harder or softer every time
             Vector3 force = impulse;
-            if (track != null && track.RibbonSteering && controls != null)
+            if (track != null && track.FollowingCurve && controls != null)
             {
                 // The last pose measured how hard the webs pushed, not a competing horizontal heading.
                 Vector3 heading = Vector3.ProjectOnPlane(body.rotation * Vector3.forward, Vector3.up).normalized;
