@@ -16,12 +16,12 @@ namespace OtterLocomotion.EditorTools
         sealed class Keys : OtterControls.IInput, OtterControls.IBallInput
         {
             public int frame;
-            public bool Go => frame >= 60 && frame < 64 || frame >= 88 && frame < 92 ||
-                frame >= 116 && frame < 120 || frame >= 175 && frame < 455;
+            public bool Go => frame is >= 100 and < 104 or >= 280 and < 284 or >= 520 and < 800;
             public bool Dive => false;
             public bool Back => false;
             public bool GrabDown => frame == 5;
-            public bool ThrowDown => frame == 52;
+            // Let the whole upright arc clear the water before throwing.
+            public bool ThrowDown => frame == 84;
             public Vector2 ScreenPosition { get; set; }
         }
 
@@ -34,6 +34,34 @@ namespace OtterLocomotion.EditorTools
         static string path;
         static MotionReview review;
         static bool unexpectedError;
+        static OtterLocomotionBrain brain;
+        static AdvancedTwoBoneIK[] chains;
+        static Kick[] kicks;
+
+        // Measure both knees on the first solved sample after the power
+        // boundary. A peak during recovery can conceal a late push.
+        sealed class Kick
+        {
+            public int pushes;
+            public float total, folded = 180f;
+            bool onPush;
+
+            public void Observe(LimbId id)
+            {
+                var limb = brain.Rhythm.limbs[(int)id];
+                var chain = chains[(int)id];
+                var knee = chain.mid.bone.position;
+                float opening = Vector3.Angle(chain.root.bone.position - knee, chain.end.bone.position - knee);
+                bool power = limb.phase < limb.powerFraction;
+                if (onPush && !power)
+                {
+                    total += opening;
+                    pushes++;
+                }
+                if (!power) folded = Mathf.Min(folded, opening);
+                onPush = power;
+            }
+        }
 
         public static void Run()
         {
@@ -53,8 +81,11 @@ namespace OtterLocomotion.EditorTools
             driver = new GameObject("Motion Lab test").AddComponent<MotionLabTick>();
             driver.tick = Step;
             sample = 0;
-            toes = new Vector3[525];
+            toes = new Vector3[870];
             capture = null;
+            brain = controls.GetComponent<OtterLocomotionBrain>();
+            chains = OtterRig.FindLimbChains(controls.transform);
+            kicks = new[] { new Kick(), new Kick(), new Kick(), new Kick() };
             review = null;
             unexpectedError = false;
             Application.logMessageReceived += OnLog;
@@ -83,6 +114,14 @@ namespace OtterLocomotion.EditorTools
                     keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.HeadPoint +
                         2 * controls.BodyLength * controls.transform.forward);
                     capture.Sample();
+                    // Wait for the entry roll before measuring each steady swim.
+                    bool back = sample is >= 160 and < 280;
+                    if (back || sample is >= 415 and < 520)
+                    {
+                        Check(controls.Gears.Gait == (back ? Gait.SupineAlternate : Gait.ProneTogether), "Unexpected swim gait.");
+                        kicks[back ? 0 : 2].Observe(LimbId.HL);
+                        kicks[back ? 1 : 3].Observe(LimbId.HR);
+                    }
                     toes[sample++] = OtterRig.FindActiveBone(controls.transform, "toes_01.l").position;
                     if (sample < toes.Length) return;
                     path = capture.take.Save("Library/MotionLabTest");
@@ -91,6 +130,14 @@ namespace OtterLocomotion.EditorTools
                     Check(saved.frames.Any(f => f.held) && !saved.frames.Last().held, "Grab and throw not captured.");
                     Check(saved.frames.Any(f => f.gear == Gear.Sprint && f.gait == Gait.Dolphin), "Missing sprint.");
                     Check(saved.frames.Any(f => f.flow.x > .3f), "Missing wet coat signal.");
+                    for (int i = 0; i < kicks.Length; i++)
+                    {
+                        var kick = kicks[i];
+                        float mean = kick.total / Mathf.Max(1, kick.pushes);
+                        string report = $"{(i < 2 ? "Supine" : "Prone")} {(i % 2 == 0 ? "L" : "R")}: {kick.pushes} pushes, knee at finish {mean:F1}°, fold {kick.folded:F1}°";
+                        Debug.Log("[MotionLab] " + report);
+                        Check(kick.pushes >= 2 && mean > 145f && kick.folded < 120f, report);
+                    }
                     review = new MotionReview(controls, saved);
                     Compare();
                     return;
@@ -98,7 +145,7 @@ namespace OtterLocomotion.EditorTools
                 if (sample++ == toes.Length)
                 {
                     Check(Time.timeScale == 0 && Time.unscaledDeltaTime > 0, "Preview clock unavailable.");
-                    review.Show(345, new MotionReview.Look { paper = true, side = true });
+                    review.Show(700, new MotionReview.Look { paper = true, side = true });
                     Picture("side");
                     return;
                 }
@@ -138,12 +185,18 @@ namespace OtterLocomotion.EditorTools
             var toe = review.nodes.Single(t => t.name == "toes_01.l");
             var camera = Camera.main;
             var ball = review.Ball;
+            int leg = Array.IndexOf(take.rig.shapes, "HindReachL");
+            Check(leg >= 0 && take.frames.Any(f => f.weights[leg] > 85f) && take.frames.Any(f => f.weights[leg] < 5f),
+                "Missing extended or recovered hind leg.");
             float worst = 0;
             for (int i = take.frames.Count - 1; i >= 0; i--)
             {
                 var f = take.frames[i];
                 Check(take.At(f.time) == i, "Seek missed recorded time.");
                 review.Show(i, i % 2 == 0 ? coat : original);
+                int shape = review.skin.sharedMesh.GetBlendShapeIndex("HindReachL");
+                Check(shape >= 0 && Mathf.Abs(review.skin.GetBlendShapeWeight(shape) - f.weights[leg]) < .001f,
+                    "Hind leg shape changed when switching skins.");
                 worst = Mathf.Max(worst, Vector3.Distance(toe.position, toes[i]));
                 Check(Vector3.Distance(camera.transform.position, f.eye) < .00001f, "Camera mismatch.");
                 Check(ball && Vector3.Distance(ball.transform.position, f.ball) < .00001f, "Ball mismatch.");

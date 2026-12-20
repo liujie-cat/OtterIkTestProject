@@ -147,6 +147,7 @@ namespace OtterLocomotion
         private float phase, releaseTime, arcStart, pitchOffset;
         internal int RollSide { get; private set; }
         internal bool FollowingArc => motion != Motion.None;
+        internal float TimeToStand => motion == Motion.Rising ? (1f - phase) * arc.duration : 0f;
         internal float RollProgress => motion == Motion.Rising
             ? Mathf.Clamp01(phase / .46f) : Mathf.InverseLerp(.025f, .79f, phase);
 

@@ -33,9 +33,10 @@ namespace OtterLocomotion.EditorTools
             var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialFile);
             if (!material) throw new InvalidOperationException("Missing PaperCoat material.");
             var weights = Enumerable.Range(0,target.sharedMesh.blendShapeCount)
-                .Select(target.GetBlendShapeWeight).ToArray();
+                .Select(k => (id: model.sharedMesh.GetBlendShapeIndex(target.sharedMesh.GetBlendShapeName(k)),
+                              value: target.GetBlendShapeWeight(k))).ToArray();
             target.sharedMesh = model.sharedMesh;
-            for (int k=0;k<weights.Length;k++) target.SetBlendShapeWeight(k,weights[k]);
+            foreach (var weight in weights) target.SetBlendShapeWeight(weight.id, weight.value);
             target.bones = ordered;
             target.sharedMaterials = new[] {material,AssetDatabase.LoadAssetAtPath<Material>(CardFile)};
             var motion=target.gameObject.AddComponent<CoatMotion>();
@@ -50,8 +51,8 @@ namespace OtterLocomotion.EditorTools
                 || model.sharedMesh.GetBlendShapeIndex(CoatMotion.Mantle)<0)
                 throw new InvalidOperationException("Expected the smooth SeaOtter skin.");
             for (int k=0; k<target.sharedMesh.blendShapeCount; k++)
-                if (target.sharedMesh.GetBlendShapeName(k)!=model.sharedMesh.GetBlendShapeName(k))
-                    throw new InvalidOperationException("Chest fold order changed.");
+                if (model.sharedMesh.GetBlendShapeIndex(target.sharedMesh.GetBlendShapeName(k)) < 0)
+                    throw new InvalidOperationException("A motion shape is missing on the coat.");
             return model.bones.Select(b => bones[b.name]).ToArray();
         }
 
@@ -75,7 +76,7 @@ namespace OtterLocomotion.EditorTools
                 var dn=new Vector3[v.Length];
                 var name=source.GetBlendShapeName(k);
                 float amount=name==CoatMotion.Bib ? lift.x : name==CoatMotion.Mantle ? lift.y
-                    : matrices["shape_"+name][0];
+                    : matrices.TryGetValue("shape_"+name, out var shape) ? shape[0] : 0f;
                 source.GetBlendShapeFrameVertices(k,0,dv,dn,null);
                 for(int j=0;j<v.Length;j++) {
                     v[j]+=amount*dv[j];

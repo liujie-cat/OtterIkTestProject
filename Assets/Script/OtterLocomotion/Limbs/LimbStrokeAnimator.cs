@@ -134,11 +134,16 @@ namespace OtterLocomotion
         /// <summary>Loop size at a drive, as a fraction of the full loop.</summary>
         public float Amplitude(float drive) => Mathf.Lerp(lightAmplitude, 1f, drive);
 
-        /// <summary>Where on the loop the foot is at a phase: 0 = tucked, 0.5 = stretched, the push between, the draw after.
+        /// <summary>Convert rhythm phase to loop position (0 tucked, 0.5 extended).
         /// Each half eases in and out at the same pace, so the foot rounds both ends without a jolt.</summary>
         public float LoopAt(float phase, float powerFraction)
         {
             float pf = Mathf.Clamp(powerFraction, 0.05f, 0.95f);
+            // Let the heel begin to open during the web's catch. Widen the
+            // short push without moving its endpoint or the rhythm clock.
+            float lead = Mathf.Clamp(.265f - pf, 0f, .095f);
+            phase = Mathf.Repeat(phase + lead, 1f);
+            pf += lead;
             if (phase < pf) return 0.5f * Ease(phase / pf, 2f * turnover * pf);
             return 0.5f + 0.5f * Ease((phase - pf) / (1f - pf), 2f * turnover * (1f - pf));
         }
@@ -156,7 +161,14 @@ namespace OtterLocomotion
             belly = belly.sqrMagnitude > 1e-10f ? belly.normalized * amplitude : Vector3.zero;
             Vector3 bow = -belly * pushBow, fold = belly * drawFold;
             float a = 2f * Mathf.PI * s, cos = Mathf.Cos(a), sin = Mathf.Sin(a);
-            return mid + half * cos + 0.5f * (bow - fold) * sin + 0.5f * (bow + fold) * (sin * sin);
+            Vector3 point = mid + half * cos + 0.5f * (bow - fold) * sin + 0.5f * (bow + fold) * (sin * sin);
+            if (s >= .5f) return point;
+            // Crossing the chord of a wide kick draws the heel even closer
+            // to the hip mid-push. Open the knee along the arc instead.
+            // With fixed segment lengths, squared reach is affine in
+            // the cosine of the knee angle (law of cosines).
+            float squared = Mathf.Lerp(tuck.sqrMagnitude, stretch.sqrMagnitude, 2f * s);
+            return point.normalized * Mathf.Sqrt(squared);
         }
 
         /// <summary>A point on the line from the tucked pose (0) to the stretched one (1) of a loop of the given size, in the same frame as Point.</summary>
@@ -575,6 +587,9 @@ namespace OtterLocomotion
             public Transform digits;
             public Quaternion digitsRest;
             public ForearmSkin forearmSkin;
+            public SkinnedMeshRenderer hindSkin;
+            public Mesh hindMesh;
+            public int hindShape;
             public float chestFold;
             public Vector3 palmLocal, fingersLocal;
             public float padReach;
@@ -891,6 +906,7 @@ namespace OtterLocomotion
                 if (l.digits != null) l.digits.localRotation = l.digitsRest;
                 if (l.blade != null) l.blade.SetLocalPositionAndRotation(l.bladeHome, l.bladeRest);
                 l.forearmSkin?.Reset();
+                if (l.hindSkin && l.ik) SetHindReach(ref l, 0f);
             }
         }
 
@@ -1092,7 +1108,16 @@ namespace OtterLocomotion
                     CapturePaw(ref limbs[i], ik);
                     limbs[i].forearmSkin = ForearmSkin.Find(ik.root.bone, ik.mid.bone, ik.end.bone, skins);
                 }
-                else CaptureFlipper(ref limbs[i], ik);
+                else
+                {
+                    CaptureFlipper(ref limbs[i], ik);
+                    foreach (var skin in skins)
+                    {
+                        if (!skin.sharedMesh || System.Array.IndexOf(skin.bones, ik.root.bone) < 0) continue;
+                        limbs[i].hindSkin = skin;
+                        break;
+                    }
+                }
             }
             if (!HasLimbs) Debug.LogWarning($"[LimbStrokeAnimator] No limb IK chains with targets under '{name}'.", this);
             MeasureChest();
@@ -1524,7 +1549,11 @@ namespace OtterLocomotion
             float travel = Mathf.Clamp01(demand.speedTarget / Mathf.Max(1e-3f, hindTurn.travelSpeedBL * brain.Parameters.bodyLength));
             float lift = periscope != null ? Mathf.Clamp01(periscope.Lift / Mathf.Max(1e-3f, tread.fullLift)) : 0f;
             treadLift = Mathf.Lerp(treadLift, lift, grow);
-            treadPhase = Mathf.Repeat(treadPhase + TreadRate * Time.deltaTime, 1f);
+            // Arrive at the crest on a turnover. The first press then
+            // starts as the trunk settles, independent of time spent idle.
+            treadPhase = Mathf.Repeat(periscope && periscope.TimeToStand > 0f
+                ? -periscope.TimeToStand * tread.lightRate
+                : treadPhase + TreadRate * Time.deltaTime, 1f);
             Roll();
             float turning = CurveStroke(Time.deltaTime);
             float ribbonPaddle = brain.controls != null ? brain.controls.RibbonTurnPaddle : 0f;
@@ -1652,7 +1681,19 @@ namespace OtterLocomotion
                 Vector3 before = l.currentLocal;
                 // The reach and gather already ease the target. Further lag lets the
                 // sphere slide through one paw and away from the other on a roll.
-                l.currentLocal = busy ? goal : Ease(before, before, goal, l.goalLocal, targetSmoothing, Time.deltaTime);
+                float smoothing = targetSmoothing;
+                if (!fore && st.active && st.rate > 0f)
+                {
+                    // A rapid paired push lasts only a few physics steps. The
+                    // ankle must reach the end of its sweep before the web folds.
+                    float kick = KickEngagement(l.size) * (1f - Mathf.Max(Fluke, Mathf.Max(tuck, Tread)));
+                    float pushTime = st.powerFraction / st.rate;
+                    // The inside foot sweeps across the heading. Ease the
+                    // reversal longer so its web stays loaded through the bend.
+                    float response = Mathf.Lerp(.15f, .26f, InnerSweep(l));
+                    smoothing = Mathf.Lerp(smoothing, Mathf.Min(smoothing, response * pushTime), kick);
+                }
+                l.currentLocal = busy ? goal : Ease(before, before, goal, l.goalLocal, smoothing, Time.deltaTime);
                 l.goalLocal = goal;
                 l.target.position = l.girdle.TransformPoint(l.currentLocal);
                 if (fore)
@@ -2236,6 +2277,21 @@ namespace OtterLocomotion
             l.target.position = joint + lag * (l.target.position - joint);
         }
 
+        // Let the thigh contour follow the solved knee. A bent recovery
+        // keeps the pelvis support. Neither shape drives the IK or thrust.
+        private static void SetHindReach(ref Limb l, float weight)
+        {
+            var mesh = l.hindSkin.sharedMesh;
+            if (!mesh) return;
+            if (mesh != l.hindMesh)
+            {
+                l.hindMesh = mesh;
+                string key = l.ik.root.bone.name.EndsWith(".l", System.StringComparison.Ordinal) ? "HindReachL" : "HindReachR";
+                l.hindShape = mesh.GetBlendShapeIndex(key);
+            }
+            if (l.hindShape >= 0) l.hindSkin.SetBlendShapeWeight(l.hindShape, weight * 100f);
+        }
+
         private void PoseFlippers()
         {
             if (!isActiveAndEnabled || brain == null || !brain.HasLimbGeometry) return;
@@ -2259,7 +2315,13 @@ namespace OtterLocomotion
             {
                 ref var l = ref limbs[i];
                 if (!l.valid || l.web == null) continue;
-                // the IK carries the foot rigidly on the shin unless it aligns the end bone itself
+                if (l.hindSkin && l.ik && l.length > 1e-5f)
+                {
+                    float reach = Vector3.Distance(l.end.position, l.ik.root.bone.position) / l.length;
+                    float extension = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.70f, .986f, reach));
+                    SetHindReach(ref l, extension * (1f - Tread));
+                }
+                // The IK carries the foot on the shin unless it aligns the end bone itself.
                 bool ankle = l.ik != null && !l.ik.alignEndRotation;
                 if (ankle) l.end.localRotation = l.endRest;
                 l.web.localRotation = l.webRest;
@@ -2298,7 +2360,11 @@ namespace OtterLocomotion
                     float powerTime = l.powerFraction / Mathf.Max(1e-3f, l.rate);
                     Vector3 sweep = set > 0f && catchShare > 0f && f.surfaceSweepAim > 0f
                         ? SurfaceKickSweep(l, (LimbId)i, hipFrame, cruise, 1f - tuck, powerTime, beforePowerFlow) : Vector3.zero;
-                    Quaternion web = SurfaceWebFrame(i, hipFrame, sweep, catchShare, aim);
+                    // On the inside of a tight turn the ankle starts moving back
+                    // across the water before the toe fan has finished its press.
+                    // Limit how far the sole can follow that brief reversal.
+                    float maxAim = Mathf.Lerp(aim, Mathf.Min(aim, 48f), InnerSweep(l));
+                    Quaternion web = SurfaceWebFrame(i, hipFrame, sweep, catchShare, maxAim);
                     Vector3 authored = Limit(Angles(rest, Quaternion.Slerp(hinge, web, set), l.side), l.ankle);
                     goal = Vector3.Lerp(l.stand * authored, authored, set);
                     // The short partnered kick needs to settle within its catch,
@@ -2408,6 +2474,9 @@ namespace OtterLocomotion
 
         // the steps the web's swing and spread are taken in through a frame
         private static int WebSteps => Mathf.Clamp(Mathf.CeilToInt(Time.deltaTime / 0.0025f), 1, 16);
+
+        private static float InnerSweep(in Limb l) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(9f, 24f, Mathf.Abs(l.yaw)));
 
         private static Quaternion SurfaceWebFrame(int limb, Quaternion hipFrame, Vector3 sweep, float catchShare, float maxAim)
         {
@@ -2670,7 +2739,7 @@ namespace OtterLocomotion
             Vector3 reach = swungBack * p.x + swungOut * (p.y + openedWeb) + belly * p.z;
             // Round out the last part of the push. Interpolating a straight
             // chord here shortens the leg just as the ankle changes direction.
-            float finish = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.70f, .96f, opened)) * amplitude * (1f - supine);
+            float finish = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.655f, .935f, opened)) * amplitude;
             float extension = Mathf.Min(.996f, (tuck + push).magnitude);
             reach = Vector3.Lerp(reach, reach.normalized * extension, finish);
             return joint + l.length * Vector3.ClampMagnitude(reach, .996f);
