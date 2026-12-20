@@ -1,0 +1,200 @@
+using System;
+using System.IO;
+using System.Linq;
+using OtterLocomotion.Testing;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace OtterLocomotion.EditorTools
+{
+    // Exercise the actual OtterDemo prefab and the same post-IK callback as the window.
+    public static class MotionLabPlayModeSelfTest
+    {
+        const string State = "Otter.MotionLab.SelfTest";
+        sealed class Keys : OtterControls.IInput, OtterControls.IBallInput
+        {
+            public int frame;
+            public bool Go => frame >= 60 && frame < 64 || frame >= 88 && frame < 92 ||
+                frame >= 116 && frame < 120 || frame >= 175 && frame < 455;
+            public bool Dive => false;
+            public bool Back => false;
+            public bool GrabDown => frame == 5;
+            public bool ThrowDown => frame == 52;
+            public Vector2 ScreenPosition { get; set; }
+        }
+
+        static Keys keys;
+        static OtterControls controls;
+        static MotionCapture capture;
+        static MotionLabTick driver;
+        static Vector3[] toes;
+        static int sample;
+        static string path;
+        static MotionReview review;
+        static bool unexpectedError;
+
+        public static void Run()
+        {
+            EditorSceneManager.OpenScene(OtterTestSceneSetup.ScenePath);
+            SessionState.SetBool(State, true);
+            EditorApplication.EnterPlaymode();
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Start()
+        {
+            if (!SessionState.GetBool(State, false)) return;
+            SessionState.EraseBool(State);
+            Time.captureFramerate = 50;
+            controls = Object.FindFirstObjectByType<OtterControls>();
+            controls.InputOverride = keys = new Keys();
+            driver = new GameObject("Motion Lab test").AddComponent<MotionLabTick>();
+            driver.tick = Step;
+            sample = 0;
+            toes = new Vector3[525];
+            capture = null;
+            review = null;
+            unexpectedError = false;
+            Application.logMessageReceived += OnLog;
+        }
+
+        static void OnLog(string message, string stack, LogType type)
+        {
+            if (type == LogType.Exception || type == LogType.Error || type == LogType.Assert)
+                unexpectedError = true;
+        }
+
+        static void Check(bool ok, string message)
+        {
+            if (!ok) throw new InvalidDataException(message);
+        }
+
+        static void Step()
+        {
+            try
+            {
+                if (sample < toes.Length)
+                {
+                    if (Time.frameCount < 4) return;
+                    if (capture == null) capture = new MotionCapture(controls);
+                    keys.frame = sample;
+                    keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.HeadPoint +
+                        2 * controls.BodyLength * controls.transform.forward);
+                    capture.Sample();
+                    toes[sample++] = OtterRig.FindActiveBone(controls.transform, "toes_01.l").position;
+                    if (sample < toes.Length) return;
+                    path = capture.take.Save("Library/MotionLabTest");
+                    var saved = MotionTake.Load(path);
+                    Check(saved.frames.Count == toes.Length && saved.rig.scripted, "Missing frames or source tag.");
+                    Check(saved.frames.Any(f => f.held) && !saved.frames.Last().held, "Grab and throw not captured.");
+                    Check(saved.frames.Any(f => f.gear == Gear.Sprint && f.gait == Gait.Dolphin), "Missing sprint.");
+                    Check(saved.frames.Any(f => f.flow.x > .3f), "Missing wet coat signal.");
+                    review = new MotionReview(controls, saved);
+                    Compare();
+                    return;
+                }
+                if (sample++ == toes.Length)
+                {
+                    Check(Time.timeScale == 0 && Time.unscaledDeltaTime > 0, "Preview clock unavailable.");
+                    review.Show(345, new MotionReview.Look { paper = true, side = true });
+                    Picture("side");
+                    return;
+                }
+                if (sample == toes.Length + 2)
+                {
+                    review.Show(35, new MotionReview.Look { paper = true, zoom = 2.4f });
+                    Picture("ball");
+                    return;
+                }
+                if (sample == toes.Length + 3)
+                {
+                    review.Dispose();
+                    review = null;
+                    controls.InputOverride = null;
+                    return;
+                }
+                if (sample < toes.Length + 10) return;
+                Check(!unexpectedError, "Unexpected console error during playback or return to live.");
+                Check(controls.isActiveAndEnabled && controls.PointerCamera.GetComponent<OtterCamera>().enabled &&
+                    Time.timeScale == 1f && !MotionCapture.Skin(controls).forceRenderingOff,
+                    "Live rig or camera not restored.");
+                Debug.Log($"[MotionLab] GREEN: samples={toes.Length}, {capture.take.Duration:F3}s, clip={path}");
+                Finish(0);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+                Finish(1);
+            }
+        }
+
+        static void Compare()
+        {
+            var take = review.take;
+            var original = new MotionReview.Look();
+            var coat = new MotionReview.Look { paper = true, loft = .5f, cards = false };
+            var toe = review.nodes.Single(t => t.name == "toes_01.l");
+            var camera = Camera.main;
+            var ball = review.Ball;
+            float worst = 0;
+            for (int i = take.frames.Count - 1; i >= 0; i--)
+            {
+                var f = take.frames[i];
+                Check(take.At(f.time) == i, "Seek missed recorded time.");
+                review.Show(i, i % 2 == 0 ? coat : original);
+                worst = Mathf.Max(worst, Vector3.Distance(toe.position, toes[i]));
+                Check(Vector3.Distance(camera.transform.position, f.eye) < .00001f, "Camera mismatch.");
+                Check(ball && Vector3.Distance(ball.transform.position, f.ball) < .00001f, "Ball mismatch.");
+                if (i % 2 != 0) continue;
+                var block = new MaterialPropertyBlock();
+                review.skin.GetPropertyBlock(block);
+                Check(block.GetVector("_Flow") == f.flow && block.GetVector("_Drift") == f.drift &&
+                    block.GetFloat("_Tufts") == 0, "History-dependent coat after seeking.");
+                int bib = review.skin.sharedMesh.GetBlendShapeIndex(CoatMotion.Bib);
+                Check(bib >= 0 && Mathf.Abs(review.skin.GetBlendShapeWeight(bib) - 50f * CoatMotion.Lift(f.flow).x)
+                    < .0001f, "Coat shape mismatch.");
+                review.Show(i, original);
+                worst = Mathf.Max(worst, Vector3.Distance(toe.position, toes[i]));
+            }
+            Check(worst < .00001f, "Toe position changed during playback.");
+            Debug.Log($"[MotionLab] max replay toe error {worst:G6} m");
+        }
+
+        static void Picture(string label)
+        {
+            if (!Environment.GetCommandLineArgs().Contains("-motionPictures")) return;
+            var cam = Camera.main;
+            var prior = RenderTexture.active;
+            var rt = RenderTexture.GetTemporary(960, 540, 24);
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+            try
+            {
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);
+                tex.Apply();
+                File.WriteAllBytes("Library/MotionLabTest/" + label + ".png", tex.EncodeToPNG());
+            }
+            finally
+            {
+                cam.targetTexture = null;
+                RenderTexture.active = prior;
+                RenderTexture.ReleaseTemporary(rt);
+                Object.Destroy(tex);
+            }
+        }
+
+        static void Finish(int code)
+        {
+            driver.tick = null;
+            Application.logMessageReceived -= OnLog;
+            review?.Dispose();
+            Time.captureFramerate = 0;
+            if (Application.isBatchMode) EditorApplication.Exit(code);
+            else EditorApplication.ExitPlaymode();
+        }
+    }
+}

@@ -199,7 +199,7 @@ namespace OtterLocomotion
             }
             // the chest bone: +Y along the spine toward the head, +Z ventral, +X to the right on the front; stood up, as
             // it would lie level
-            Quaternion level = periscope != null && periscope.isActiveAndEnabled ? Quaternion.AngleAxis(periscope.Raised, transform.right) * chest.rotation : chest.rotation;
+            Quaternion level = periscope != null && periscope.isActiveAndEnabled ? Quaternion.AngleAxis(Mathf.Max(0f, periscope.Raised), transform.right) * chest.rotation : chest.rotation;
             Vector3 t = Quaternion.Inverse(level) * toward.normalized;
             float side = Mathf.Atan2(t.x, t.y) * Mathf.Rad2Deg;
             float dip = Mathf.Atan2(t.z, new Vector2(t.x, t.y).magnitude) * Mathf.Rad2Deg;

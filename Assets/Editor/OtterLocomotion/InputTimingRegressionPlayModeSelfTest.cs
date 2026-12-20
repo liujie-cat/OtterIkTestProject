@@ -145,7 +145,8 @@ namespace OtterLocomotion.EditorTools
         static Vector3 restSideLocal, restUpLocal;
         static readonly Vector3[] proneWristLocal = new Vector3[2], sprintWristLocal = new Vector3[2];
         static readonly Quaternion[] restWristBind = new Quaternion[2];
-        static AdvancedTwoBoneIK[] restArms;
+        static AdvancedTwoBoneIK[] restArms, restLegs;
+        static float minArmOpening, minLegOpening, maxLegOpening;
         static bool UnevenRender => mode == 17;
         static Vector3 lastStationPoint;
         static float cruiseStartHeight, lastStation, cruiseCourseError, lastCruiseError, steadyNeckStep;
@@ -333,7 +334,11 @@ namespace OtterLocomotion.EditorTools
                 strokeAnimator = body.GetComponent<LimbStrokeAnimator>();
                 fingerAft = sprintAft = float.PositiveInfinity;
                 earlyTuck = 0f;
-                restArms = OtterRig.FindLimbChains(body.transform).Take(2).ToArray();
+                var chains = OtterRig.FindLimbChains(body.transform);
+                restArms = chains.Take(2).ToArray();
+                restLegs = chains.Skip(2).Take(2).ToArray();
+                minArmOpening = minLegOpening = 180f;
+                maxLegOpening = 0f;
                 for (int i = 0; i < restArms.Length; i++) restWristBind[i] = restArms[i].end.bone.localRotation;
                 restSideLocal = chest.InverseTransformDirection(body.transform.right);
                 restUpLocal = chest.InverseTransformDirection(body.transform.up);
@@ -741,12 +746,24 @@ namespace OtterLocomotion.EditorTools
             chest.InverseTransformPoint(restArms[i].end.bone.position) - proneWristLocal[i],
             Vector3.Cross(restUpLocal, restSideLocal)) / length;
 
+        // Endpoint distance conceals a surprising amount of flex near full reach.
+        static float Opening(AdvancedTwoBoneIK chain) => Vector3.Angle(
+            chain.root.bone.position - chain.mid.bone.position,
+            chain.end.bone.position - chain.mid.bone.position);
+
         static void ReadForeRest(bool sprint)
         {
             Vector3 left = Vector3.zero;
             for (int i = 0; i < restArms.Length; i++)
             {
                 var arm = restArms[i];
+                if (sprint)
+                {
+                    float knee = Opening(restLegs[i]);
+                    minArmOpening = Mathf.Min(minArmOpening, Opening(arm));
+                    minLegOpening = Mathf.Min(minLegOpening, knee);
+                    maxLegOpening = Mathf.Max(maxLegOpening, knee);
+                }
                 int side = OtterRig.Side((LimbId)i);
                 Vector3 wrist = chest.InverseTransformPoint(arm.end.bone.position);
                 Vector3 elbow = chest.InverseTransformPoint(arm.mid.bone.position);
@@ -1858,10 +1875,12 @@ namespace OtterLocomotion.EditorTools
             else if (ForeRest)
             {
                 pass = completed && foreRestSamples >= 16 && sprintRestSamples >= 30 && restWristBend < 35f && restWristTwist < 65f
+                    && minArmOpening > 130f && minLegOpening > 150f && maxLegOpening < 175f
                     && restWristSide > 0.025f && restElbowSide > 0.015f && restWristDrop > 0.035f
                     && fingerAft > .55f && sprintAft > .006f && earlyTuck > .004f
                     && sprintTuckDrift < 0.012f && restAsymmetry < 0.012f && restTuckShift < 0.02f;
-                detail = $"cruise/sprint samples={foreRestSamples}/{sprintRestSamples}, worst wrist bend/twist={restWristBend:F1}°/{restWristTwist:F1}°, "
+                detail = $"sprint elbow min={minArmOpening:F1}°, knees={minLegOpening:F1}..{maxLegOpening:F1}°, "
+                    + $"cruise/sprint samples={foreRestSamples}/{sprintRestSamples}, worst wrist bend/twist={restWristBend:F1}°/{restWristTwist:F1}°, "
                     + $"wrist side/drop={restWristSide:F3}/{restWristDrop:F3} BL, elbow outside wrist={restElbowSide:F3} BL, "
                     + $"min aft finger dot={fingerAft:F2}, early/sprint wrist travel={earlyTuck:F4}/{sprintAft:F4} BL, "
                     + $"asymmetry/tuck shift/sprint drift={restAsymmetry:F4}/{restTuckShift:F4}/{sprintTuckDrift:F4} BL";

@@ -484,10 +484,10 @@ MonoBehaviour:
   fluke:
     enabled: 1
     blendTime: 0.3
-    reach: 0.96
-    angle: 32
+    reach: 0.994
+    angle: 23
     apart: 0.005
-    sweep: 46
+    sweep: 44
     lag: 0.75
     feather: 0.5
     attack: 40
@@ -538,7 +538,7 @@ MonoBehaviour:
     maxTurnBack: 35
     maxTurnForward: 45
     lightAmplitude: 0.5
-    sweepReach: 0.95
+    sweepReach: 0.978
     recoveryReach: 0.62
     sweepDepth: 0.1
     recoveryLift: 0.12

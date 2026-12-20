@@ -12,11 +12,11 @@ namespace OtterLocomotion.EditorTools
     public static class CoatStudyReview
     {
         const string Folder = "Assets/ArtResource/Otter/CoatStudy/";
-        const string MaterialFile = Folder + "PaperCoat.mat";
-        static SkinnedMeshRenderer Model => AssetDatabase.LoadAssetAtPath<GameObject>(Folder+"CoatStudy.fbx")
+        internal const string MaterialFile = Folder + "PaperCoat.mat";
+        internal static SkinnedMeshRenderer Model => AssetDatabase.LoadAssetAtPath<GameObject>(Folder+"CoatStudy.fbx")
             .GetComponentInChildren<SkinnedMeshRenderer>(true);
 
-        const string CardFile = Folder+"PaperTufts.mat";
+        internal const string CardFile = Folder+"PaperTufts.mat";
 
         // A one-session preview, discarded on leaving play mode.
         [MenuItem("Tools/Otter/Try Paper Coat (Play Mode)", true)]

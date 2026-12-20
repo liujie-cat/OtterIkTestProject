@@ -845,13 +845,17 @@ namespace OtterLocomotion
             rollFrom = path.Present.roll;
             float turn = brain.Demand.yawRateTarget;
             int side = turn > 1f ? 1 : turn < -1f ? -1 : chance.NextDouble() < 0.5 ? -1 : 1;
+            if (periscope != null && periscope.FollowingArc && periscope.RollSide != 0) side = periscope.RollSide;
             float change = Mathf.DeltaAngle(rollFrom, supine ? -180f * side : 0f);
             // onto the back over the right side (side +1) is the negative way about the way on
             if (Mathf.Abs(change) > 179f) change = 180f * (supine ? -side : side);
             rolledOver = rollFrom + change;
             rollSize = 1f + rollVariance * (2f * (float)chance.NextDouble() - 1f);
+            // Keep the pelvis on the roll during a moving stop, even when
+            // there is very little travel left to transport the twist.
             rollReach = Mathf.Clamp01(speed / Cruise);
-            rollStanding = periscope != null && periscope.isActiveAndEnabled && periscope.Up;
+            if (periscope != null && periscope.FollowingArc) rollReach *= .4f;
+            rollStanding = periscope != null && periscope.isActiveAndEnabled && (periscope.Up || periscope.FollowingArc);
             var paddle = brain.rhythmSettings.forePaddle;
             float stroke = paddle.powerFraction / Mathf.Max(0.05f, paddle.minHz) * (rollStanding ? standingRollShare : 1f);
             float circle = Mathf.Abs(change) * Mathf.Deg2Rad * 0.5f * rollDiameterBL * BodyLength * rollSize;
@@ -869,7 +873,9 @@ namespace OtterLocomotion
         // circle's bend where it goes slow. The roll at the chest
         private float RollOn(float step, float w, float dt)
         {
-            rollThrough = Mathf.Min(1f, rollThrough + rollPace * dt);
+            rollThrough = rollStanding && periscope != null && periscope.FollowingArc
+                ? Mathf.Max(rollThrough, periscope.RollProgress)
+                : Mathf.Min(1f, rollThrough + rollPace * dt);
             float roll = Mathf.Lerp(rollFrom, rolledOver, Screw.Ease(rollThrough));
             float whole = step > 1e-6f ? 1f - rollReach : 1f;
             path.Roll(whole * (roll - path.Present.roll));
