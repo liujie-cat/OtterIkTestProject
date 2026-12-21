@@ -216,6 +216,7 @@ GameObject:
   - component: {fileID: 8469317021135849895}
   - component: {fileID: 3256952115992555538}
   - component: {fileID: 3849240271387956091}
+  - component: {fileID: 6289174360153284520}
   m_Layer: 0
   m_Name: SeaOtter
   m_TagString: Untagged
@@ -223,6 +224,26 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
+--- !u!114 &6289174360153284520
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2260765732289317540}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d6968b0f8fd510a4f9b40d944257e4cb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  coatModel: {fileID: 1708473742626713286, guid: 5fb69ba230114a4b95a09161b50f05ca, type: 3}
+  paper: {fileID: 2100000, guid: 49c68b324e6f4804ab9322b30853f8ff, type: 2}
+  tufts: {fileID: 2100000, guid: 7f64a247f83c7754da50abf43ea8c017, type: 2}
+  sheen: 0.95
+  furCards: 1
+  faceFur: 1
+  bellyFur: 1
+  relief: 1
 --- !u!4 &1153797808283252380
 Transform:
   m_ObjectHideFlags: 0

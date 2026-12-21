@@ -38,6 +38,9 @@ namespace OtterLocomotion.EditorTools
         static AdvancedTwoBoneIK[] chains;
         static Kick[] kicks;
         static Water water;
+        static CoatMotion live;
+        static SkinnedMeshRenderer hull;
+        static Mesh original;
 
         // Measure both knees on the first solved sample after the power
         // boundary. A peak during recovery can conceal a late push.
@@ -104,6 +107,9 @@ namespace OtterLocomotion.EditorTools
             toes = new Vector3[870];
             capture = null;
             brain = controls.GetComponent<OtterLocomotionBrain>();
+            live = controls.GetComponent<CoatMotion>();
+            hull = SkinVolume.FindSkin(controls.transform);
+            original = hull.sharedMesh;
             water = Object.FindFirstObjectByType<Water>();
             chains = OtterRig.FindLimbChains(controls.transform);
             kicks = new[] { new Kick(), new Kick(), new Kick(), new Kick() };
@@ -130,7 +136,15 @@ namespace OtterLocomotion.EditorTools
                 if (sample < toes.Length)
                 {
                     if (Time.frameCount < 4) return;
-                    if (capture == null) capture = new MotionCapture(controls);
+                    if (capture == null)
+                    {
+                        Check(live && !live.enabled && !hull.forceRenderingOff, "Unexpected initial coat.");
+                        capture = new MotionCapture(controls);
+                    }
+                    if (sample is 2 or 96)
+                        Check(EditorApplication.ExecuteMenuItem(CoatStudyReview.PreviewMenu), "Missing coat preview menu.");
+                    if (sample == 140) live.enabled = true;
+                    if (sample is 35 or 102 or 205 or 482 or 700) CheckLive();
                     keys.frame = sample;
                     keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.HeadPoint +
                         2 * controls.BodyLength * controls.transform.forward);
@@ -175,13 +189,19 @@ namespace OtterLocomotion.EditorTools
                         }
                     }
                     review = new MotionReview(controls, saved);
+                    Check(live.Display.forceRenderingOff && hull.forceRenderingOff, "Live skin visible during review.");
                     Compare();
                     return;
                 }
                 if (sample++ == toes.Length)
                 {
                     Check(Time.timeScale == 0 && Time.unscaledDeltaTime > 0, "Preview clock unavailable.");
+                    // Exercise both vertex layouts in a single render frame.
+                    review.Show(700, new MotionReview.Look { side = true });
+                    var plain = review.skin;
+                    Picture("original");
                     review.Show(700, new MotionReview.Look { paper = true, side = true });
+                    Check(!plain.enabled && review.skin != plain && review.skin.enabled, "Conflicting review skins.");
                     Picture("side");
                     return;
                 }
@@ -195,6 +215,9 @@ namespace OtterLocomotion.EditorTools
                 {
                     review.Dispose();
                     review = null;
+                    CheckLive();
+                    live.enabled = false;
+                    CheckLive();
                     controls.InputOverride = null;
                     return;
                 }
@@ -210,6 +233,30 @@ namespace OtterLocomotion.EditorTools
             {
                 Debug.LogException(ex);
                 Finish(1);
+            }
+        }
+
+        static void CheckLive()
+        {
+            Check(SkinVolume.FindSkin(controls.transform) == hull && hull.sharedMesh == original &&
+                MotionCapture.Skin(controls) == hull, "Appearance changed the simulation or capture mesh.");
+            var display = live.Display;
+            if (sample < toes.Length) Check(live.enabled == (sample != 102), "Live toggle did not take effect.");
+            Check(hull.forceRenderingOff == live.enabled && (bool)display == live.enabled, "Live visibility mismatch.");
+            if (!live.enabled) return;
+            Check(display.enabled && !display.forceRenderingOff && display.sharedMaterials.Length == 2 &&
+                display.sharedMesh == CoatStudyReview.Model.sharedMesh, "Missing live coat.");
+            var bones = hull.bones.ToDictionary(b => b.name);
+            Check(display.bones.All(b => b && b == bones[b.name]), "Coat detached from the solver.");
+            var properties = new MaterialPropertyBlock();
+            display.GetPropertyBlock(properties);
+            Check(properties.GetVector("_Flow") == live.Signals.Flow && properties.GetVector("_Drift") == live.Signals.Drift &&
+                Mathf.Approximately(properties.GetFloat("_Sheen"), live.sheen), "Live coat signal mismatch.");
+            for (int i = 0; i < original.blendShapeCount; ++i)
+            {
+                int slot = display.sharedMesh.GetBlendShapeIndex(original.GetBlendShapeName(i));
+                Check(slot >= 0 && Mathf.Abs(display.GetBlendShapeWeight(slot) - hull.GetBlendShapeWeight(i)) < .001f,
+                    "Live corrective shape mismatch.");
             }
         }
 

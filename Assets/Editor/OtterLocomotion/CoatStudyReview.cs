@@ -18,29 +18,21 @@ namespace OtterLocomotion.EditorTools
 
         internal const string CardFile = Folder+"PaperTufts.mat";
 
-        // A one-session preview, discarded on leaving play mode.
-        [MenuItem("Tools/Otter/Try Paper Coat (Play Mode)", true)]
-        static bool CanTry() => EditorApplication.isPlaying && !Object.FindFirstObjectByType<CoatMotion>();
+        internal const string PreviewMenu = "Tools/Otter/Try Paper Coat (Play Mode)";
 
-        [MenuItem("Tools/Otter/Try Paper Coat (Play Mode)")]
+        [MenuItem(PreviewMenu, true)]
+        static bool CanTry()
+        {
+            var live = EditorApplication.isPlaying && Time.timeScale > 0f ? Object.FindFirstObjectByType<CoatMotion>() : null;
+            Menu.SetChecked(PreviewMenu, live && live.enabled);
+            return live;
+        }
+
+        [MenuItem(PreviewMenu)]
         static void Try()
         {
-            var brain = Object.FindFirstObjectByType<OtterLocomotionBrain>();
-            if (!brain) throw new InvalidOperationException("Enter play mode in OtterDemo first.");
-            var target = brain.GetComponentsInChildren<SkinnedMeshRenderer>().First(x => x.enabled);
-            var model = Model;
-            var ordered = Remap(target, model);
-            var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialFile);
-            if (!material) throw new InvalidOperationException("Missing PaperCoat material.");
-            var weights = Enumerable.Range(0,target.sharedMesh.blendShapeCount)
-                .Select(k => (id: model.sharedMesh.GetBlendShapeIndex(target.sharedMesh.GetBlendShapeName(k)),
-                              value: target.GetBlendShapeWeight(k))).ToArray();
-            target.sharedMesh = model.sharedMesh;
-            foreach (var weight in weights) target.SetBlendShapeWeight(weight.id, weight.value);
-            target.bones = ordered;
-            target.sharedMaterials = new[] {material,AssetDatabase.LoadAssetAtPath<Material>(CardFile)};
-            var motion=target.gameObject.AddComponent<CoatMotion>();
-            motion.Bind(target,brain);
+            var live = Object.FindFirstObjectByType<CoatMotion>();
+            if (live && Time.timeScale > 0f) live.enabled = !live.enabled;
         }
 
         static Transform[] Remap(SkinnedMeshRenderer target, SkinnedMeshRenderer model)
@@ -56,7 +48,7 @@ namespace OtterLocomotion.EditorTools
             return model.bones.Select(b => bones[b.name]).ToArray();
         }
 
-        // CPU replay for static study cards only. Runtime uses the original skinned renderer.
+        // CPU replay for static study cards only. Live preview shares the solved bones.
         static Mesh Pose(SkinnedMeshRenderer model, string clip, Vector2 lift, out Matrix4x4 head)
         {
             string path = "ArtSource/SeaOtter/coat-study/"+clip+".txt";

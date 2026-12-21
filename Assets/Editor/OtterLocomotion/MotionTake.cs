@@ -152,9 +152,8 @@ namespace OtterLocomotion.EditorTools
         readonly LimbStrokeAnimator limbs;
         readonly PathRider rider;
         readonly Water water;
-        readonly CoatMotion.Sampler sampler = new CoatMotion.Sampler();
+        readonly CoatMotion.Sampler sampler;
         readonly int[] shapeIds;
-        readonly CoatMotion coat;
         double first;
 
         internal static SkinnedMeshRenderer Skin(OtterControls c) =>
@@ -168,8 +167,8 @@ namespace OtterLocomotion.EditorTools
             limbs = c.GetComponent<LimbStrokeAnimator>();
             rider = c.GetComponent<PathRider>();
             water = UnityEngine.Object.FindFirstObjectByType<Water>();
-            coat = skin.GetComponent<CoatMotion>();
-            sampler.Bind(c.GetComponent<OtterLocomotionBrain>());
+            var coat = controls.GetComponent<CoatMotion>();
+            sampler = coat ? coat.Signals : new CoatMotion.Sampler(c.GetComponent<OtterLocomotionBrain>());
             // Include intermediate unweighted joints and the renderer transform as well.
             var all = new HashSet<Transform> { c.transform };
             foreach (var b in skin.bones.Append(skin.transform).Append(skin.rootBone))
@@ -192,15 +191,15 @@ namespace OtterLocomotion.EditorTools
             if (take.frames.Count == 0) first = Time.timeAsDouble;
             float t = (float)(Time.timeAsDouble - first);
             if (take.frames.Count != 0 && t <= take.Duration) return;
-            bool liveCoat = coat && coat.isActiveAndEnabled;
-            if (!liveCoat) sampler.Step();
+            // Keep one continuous signal, including mid-take appearance switches.
+            sampler.Step();
             var f = new MotionTake.Frame {
                 time = t, gear = controls.Gears.Gear, gait = controls.Gears.Gait,
                 fluke = limbs.Fluke, airborne = rider && rider.JumpAirborne, waterY = water ? water.SurfaceY : 0,
                 eye = camera.transform.position, view = camera.transform.rotation,
                 orthographic = camera.orthographic, fov = camera.fieldOfView, size = camera.orthographicSize,
                 hasBall = controls.HasFloatBall, held = controls.HoldingBall, ball = controls.FloatBallPosition,
-                flow = liveCoat ? coat.CurrentFlow : sampler.Flow, drift = liveCoat ? coat.CurrentDrift : sampler.Drift,
+                flow = sampler.Flow, drift = sampler.Drift,
                 joints = new MotionTake.Joint[nodes.Length], weights = new float[shapeIds.Length]
             };
             for (int i = 0; i < nodes.Length; i++) f.joints[i] = new MotionTake.Joint(nodes[i], i == 0);

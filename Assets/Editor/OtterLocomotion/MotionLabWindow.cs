@@ -16,6 +16,7 @@ namespace OtterLocomotion.EditorTools
         const string Folder = MotionTake.DirectoryName;
         static readonly float[] Rates = { .1f, .25f, .5f, 1, 2 };
         static readonly string[] Speeds = { "0.1×", "0.25×", "0.5×", "1×", "2×" };
+        static readonly string[] Looks = { "原版", "剪纸毛发" };
         string[] files = Array.Empty<string>();
         string[] titles = Array.Empty<string>();
         string playingTitle;
@@ -115,6 +116,12 @@ namespace OtterLocomotion.EditorTools
             }
             if (review != null)
             {
+                if (Input.GetKeyDown(KeyCode.F7))
+                {
+                    look.paper = !look.paper;
+                    look.material = null;
+                    review.Show(review.index, look);
+                }
                 if (Input.GetKeyDown(KeyCode.F8)) Toggle();
                 if (running)
                 {
@@ -129,6 +136,8 @@ namespace OtterLocomotion.EditorTools
                 }
                 return;
             }
+            if (Input.GetKeyDown(KeyCode.F7) && controls.TryGetComponent(out CoatMotion coat))
+                coat.enabled = !coat.enabled;
             if (Input.GetKeyDown(KeyCode.F8)) Guard(RecordButton);
             if (capture == null) return;
             try
@@ -250,10 +259,23 @@ namespace OtterLocomotion.EditorTools
                 if (capture != null)
                     EditorGUILayout.LabelField($"● REC    {capture.take.Duration:F2} 秒    {capture.take.frames.Count} 帧");
                 EditorGUILayout.LabelField($"{controls.Gears.Gear}   /   {controls.Gears.Gait}");
+                if (controls.TryGetComponent(out CoatMotion coat))
+                {
+                    EditorGUILayout.LabelField("实机外观    F7", EditorStyles.boldLabel);
+                    coat.enabled = GUILayout.Toolbar(coat.enabled ? 1 : 0, Looks) == 1;
+                    if (coat.enabled)
+                    {
+                        coat.furCards = EditorGUILayout.Toggle("毛发插片", coat.furCards);
+                        coat.relief = EditorGUILayout.Slider("绒毛体积", coat.relief, 0, 1);
+                        coat.faceFur = EditorGUILayout.Slider("脸部笔触", coat.faceFur, 0, 1.5f);
+                        coat.bellyFur = EditorGUILayout.Slider("胸腹笔触", coat.bellyFur, 0, 1.5f);
+                        coat.sheen = EditorGUILayout.Slider("光泽", coat.sheen, 0, 2);
+                    }
+                }
                 if (GUILayout.Button(capture == null ? "开始录制    F8" : "停止并保存    F8", GUILayout.Height(28)))
                     Guard(RecordButton);
             }
-            EditorGUILayout.HelpBox("保持本窗口打开，在 Game 视图按 F8 开始或结束。退出 Play Mode 也会保存。", MessageType.None);
+            EditorGUILayout.HelpBox("保持本窗口打开，在 Game 视图按 F7 切换外观，按 F8 开始或结束录制。退出 Play Mode 也会保存。", MessageType.None);
             if (notice != null) EditorGUILayout.LabelField(notice, EditorStyles.miniLabel);
         }
 
@@ -308,13 +330,13 @@ namespace OtterLocomotion.EditorTools
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(8);
-            EditorGUILayout.LabelField("同帧外观对照", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("同帧外观对照    F7", EditorStyles.boldLabel);
             EditorGUI.BeginChangeCheck();
-            bool paper = GUILayout.Toolbar(look.paper ? 1 : 0, new[] { "原版", "剪纸毛发" }) == 1;
+            bool paper = GUILayout.Toolbar(look.paper ? 1 : 0, Looks) == 1;
             if (paper != look.paper) { look.paper = paper; look.material = null; }
             look.side = GUILayout.Toolbar(look.side ? 1 : 0, new[] { "录制镜头", "侧面跟随" }) == 1;
             look.zoom = EditorGUILayout.Slider("放大", look.zoom, .5f, 4);
-            look.folds = EditorGUILayout.Slider("胸部形变", look.folds, 0, 1);
+            look.folds = EditorGUILayout.Slider("胸部与后腿修形", look.folds, 0, 1);
             if (look.paper)
             {
                 look.cards = EditorGUILayout.Toggle("毛发插片", look.cards);

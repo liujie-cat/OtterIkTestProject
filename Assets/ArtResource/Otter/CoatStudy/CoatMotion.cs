@@ -1,15 +1,26 @@
+using System.Linq;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace OtterLocomotion
 {
     // Optional visual study. The locomotion solver never reads this component.
-    [DefaultExecutionOrder(1500)]
+    [DefaultExecutionOrder(1500), DisallowMultipleComponent]
     public sealed class CoatMotion : MonoBehaviour
     {
+        [SerializeField] SkinnedMeshRenderer coatModel;
+        [SerializeField] Material paper, tufts;
+        [Range(0f, 2f)] public float sheen = .95f;
+        public SkinnedMeshRenderer Display => skin;
+        SkinnedMeshRenderer source;
+        int[] motionShapes;
+        bool wasHidden;
         static readonly int Flow = Shader.PropertyToID("_Flow");
         static readonly int Drift = Shader.PropertyToID("_Drift");
         static readonly int IvoryLocks = Shader.PropertyToID("_IvoryLocks");
-        readonly Sampler sampler = new Sampler();
+        static readonly int Sheen = Shader.PropertyToID("_Sheen");
+        Sampler sampler;
+        public Sampler Signals => sampler ??= new Sampler(GetComponent<OtterLocomotionBrain>());
         MaterialPropertyBlock props;
         static readonly int Tufts = Shader.PropertyToID("_Tufts");
         [Tooltip("Show the skinned collar, flank and belly cards.")]
@@ -38,21 +49,55 @@ namespace OtterLocomotion
 
         void OnDisable()
         {
-            if (!skin) return;
-            skin.GetPropertyBlock(props);
-            props.SetFloat(Tufts,0);
-            skin.SetPropertyBlock(props);
-            if (bib >= 0) skin.SetBlendShapeWeight(bib,0);
-            if (mantle >= 0) skin.SetBlendShapeWeight(mantle,0);
+            if (source) source.forceRenderingOff = wasHidden;
+            if (skin)
+            {
+                skin.enabled = false;
+                Destroy(skin.gameObject);
+            }
+            source = skin = null;
         }
 
-        public void Bind(SkinnedMeshRenderer target, OtterLocomotionBrain owner)
+        // The simulation keeps its original vertex and triangle streams for
+        // buoyancy, contact and IK. Only the solved skeleton is shared.
+        void CreateDisplay()
         {
-            skin = target;
-            bib = skin.sharedMesh.GetBlendShapeIndex(Bib);
-            mantle = skin.sharedMesh.GetBlendShapeIndex(Mantle);
+            var owner = GetComponent<OtterLocomotionBrain>();
+            var target = SkinVolume.FindSkin(transform);
+            var model = coatModel;
+            if (!owner || !target || !model || !model.sharedMesh || !paper || !tufts ||
+                !paper.shader.isSupported || !tufts.shader.isSupported)
+                throw new System.InvalidOperationException("Paper Coat needs the otter rig, coat model and both supported materials.");
+            var mesh = model.sharedMesh;
+            bib = mesh.GetBlendShapeIndex(Bib);
+            mantle = mesh.GetBlendShapeIndex(Mantle);
+            var byName = target.bones.ToDictionary(b => b.name);
+            var bones = model.bones.Select(b => byName.TryGetValue(b.name, out var t) ? t : null).ToArray();
+            motionShapes = Enumerable.Range(0, target.sharedMesh.blendShapeCount)
+                .Select(i => mesh.GetBlendShapeIndex(target.sharedMesh.GetBlendShapeName(i))).ToArray();
+            if (bib < 0 || mantle < 0 || mesh.subMeshCount != 2 || bones.Any(b => !b) || motionShapes.Any(i => i < 0))
+                throw new System.InvalidOperationException("Paper Coat is incompatible with this skeleton or its corrective shapes.");
+
+            // Keep the display outside the measured hierarchy, even when the
+            // solver rediscovers its skin after a jump or a rig reset.
+            var go = new GameObject(name + " • Paper Coat") { layer = target.gameObject.layer, hideFlags = HideFlags.DontSave };
+            SceneManager.MoveGameObjectToScene(go, gameObject.scene);
+            skin = go.AddComponent<SkinnedMeshRenderer>();
+            skin.sharedMesh = mesh;
+            skin.bones = bones;
+            skin.rootBone = target.rootBone;
+            skin.sharedMaterials = new[] { paper, tufts };
+            skin.quality = target.quality;
+            skin.updateWhenOffscreen = target.updateWhenOffscreen;
+            skin.shadowCastingMode = target.shadowCastingMode;
+            skin.receiveShadows = target.receiveShadows;
+            skin.renderingLayerMask = target.renderingLayerMask;
+            skin.localBounds = target.localBounds;
             props = new MaterialPropertyBlock();
-            sampler.Bind(owner);
+            source = target;
+            wasHidden = source.forceRenderingOff;
+            source.forceRenderingOff = true;
+            skin.forceRenderingOff = wasHidden;
         }
 
         // Record the same pressure and drift even when the player wears the original skin.
@@ -71,12 +116,12 @@ namespace OtterLocomotion
             const float SweepSeconds = .34f;
             float sweep = 1f, loft;
             bool armed;
-            bool ready;
+            int lastFrame = -2;
 
             public Vector4 Flow { get; private set; }
             public Vector4 Drift { get; private set; }
 
-            public void Bind(OtterLocomotionBrain owner)
+            public Sampler(OtterLocomotionBrain owner)
             {
                 brain = owner;
                 limbs = owner.GetComponent<LimbStrokeAnimator>();
@@ -87,13 +132,24 @@ namespace OtterLocomotion
                 spine[2] = OtterRig.FindActiveBone(owner.transform, OtterRig.Hip);
                 if (!spine[0] || !spine[1] || !spine[2])
                     Debug.LogError("Paper Coat needs the chest, ribs and hip of the sea otter rig.", owner);
-                ready = false;
             }
 
             public void Step()
             {
                 float dt = Time.deltaTime;
-                if (!brain || !spine[0] || !spine[1] || !spine[2] || dt < 1e-5f) return;
+                // The recorder may sample after the live coat in the same frame.
+                int frame = Time.frameCount;
+                if (frame == lastFrame || !brain || !spine[0] || !spine[1] || !spine[2] || dt < 1e-5f) return;
+                bool ready = frame == lastFrame + 1;
+                lastFrame = frame;
+                if (!ready)
+                {
+                    System.Array.Clear(pressure, 0, pressure.Length);
+                    System.Array.Clear(shear, 0, shear.Length);
+                    loft = 0f;
+                    sweep = 1f;
+                    armed = false;
+                }
                 float length = Mathf.Max(.1f, brain.BodyLength);
                 bool airborne = rider && rider.JumpAirborne;
                 float drive = limbs ? limbs.Fluke : 0f;
@@ -128,25 +184,38 @@ namespace OtterLocomotion
                     armed = false;
                 }
                 else sweep = Mathf.Min(1f, sweep + dt/SweepSeconds);
-                ready = true;
                 loft = Mathf.Lerp(loft,1f-2f*pressure[1],1f-Mathf.Exp(-dt/.35f));
                 Flow = new Vector4(pressure[0],pressure[1],pressure[2],loft);
                 Drift = new Vector4(shear[0],shear[1],shear[2],sweep);
             }
         }
 
-        public Vector4 CurrentFlow => sampler.Flow;
-        public Vector4 CurrentDrift => sampler.Drift;
-
         void LateUpdate()
         {
-            if (!skin) return;
-            sampler.Step();
-            Apply(skin, props, bib, mantle, CurrentFlow, CurrentDrift, relief, furCards, faceFur, bellyFur);
+            if (Time.timeScale == 0f) return;
+            if (!skin)
+            {
+                try { CreateDisplay(); }
+                catch (System.Exception error)
+                {
+                    enabled = false;
+                    Debug.LogException(error, this);
+                    return;
+                }
+            }
+            var t = source.transform;
+            skin.transform.SetPositionAndRotation(t.position, t.rotation);
+            skin.transform.localScale = t.lossyScale;
+            skin.enabled = source.enabled && source.gameObject.activeInHierarchy;
+            for (int i = 0; i < motionShapes.Length; i++)
+                skin.SetBlendShapeWeight(motionShapes[i], source.GetBlendShapeWeight(i));
+            var signals = Signals;
+            signals.Step();
+            Apply(skin, props, bib, mantle, signals.Flow, signals.Drift, relief, furCards, faceFur, bellyFur, sheen);
         }
 
         public static void Apply(SkinnedMeshRenderer skin, MaterialPropertyBlock props, int bib, int mantle,
-            Vector4 flow, Vector4 drift, float relief, bool furCards, float faceFur, float bellyFur)
+            Vector4 flow, Vector4 drift, float relief, bool furCards, float faceFur, float bellyFur, float sheen)
         {
             skin.GetPropertyBlock(props);
             Vector2 lift = Lift(flow) * (100f * Mathf.Clamp01(relief));
@@ -156,6 +225,7 @@ namespace OtterLocomotion
             props.SetVector(IvoryLocks,new Vector4(faceFur,bellyFur,0,0));
             props.SetVector(Drift,drift);
             props.SetFloat(Tufts,furCards ? 1 : 0);
+            props.SetFloat(Sheen, sheen);
             skin.SetPropertyBlock(props);
         }
     }

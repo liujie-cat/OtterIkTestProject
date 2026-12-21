@@ -20,7 +20,8 @@ namespace OtterLocomotion.EditorTools
 
         internal readonly MotionTake take;
         internal readonly Transform[] nodes;
-        internal readonly SkinnedMeshRenderer skin;
+        internal SkinnedMeshRenderer skin { get; private set; }
+        readonly SkinnedMeshRenderer originalSkin, paperSkin;
         sealed class Idle : OtterControls.IInput
         {
             public bool Go => false;
@@ -46,9 +47,7 @@ namespace OtterLocomotion.EditorTools
         readonly Rect viewport;
         readonly Transform chest, hip;
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
-        readonly Mesh original, paper;
-        readonly Transform[] originalBones, paperBones;
-        readonly Material[] originals, papers;
+        readonly Material originalMaterial, paperMaterial;
         readonly int[] originalShapes, paperShapes;
         readonly int bib, mantle;
         bool active;
@@ -78,17 +77,16 @@ namespace OtterLocomotion.EditorTools
             var visible = actor.GetComponentsInChildren<Renderer>().AsEnumerable();
             if (reference) visible = visible.Concat(reference.Renderers);
             if (sourceBall) visible = visible.Append(sourceBall.GetComponent<Renderer>());
+            var live = actor.GetComponent<CoatMotion>();
+            if (live && live.Display) visible = visible.Append(live.Display);
             hidden = visible.Where(r => r && !r.forceRenderingOff).Distinct().ToArray();
-            var baseSkin = src.GetComponent<CoatMotion>()
-                ? AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/SeaOtter.prefab")
-                    .GetComponentsInChildren<SkinnedMeshRenderer>(true).First(s => s.enabled)
-                : src;
             var study = CoatStudyReview.Model;
-            original = baseSkin.sharedMesh;
-            originals = baseSkin.sharedMaterials;
-            paper = study.sharedMesh;
-            papers = new[] { AssetDatabase.LoadAssetAtPath<Material>(CoatStudyReview.MaterialFile),
+            var original = src.sharedMesh;
+            var paper = study.sharedMesh;
+            var papers = new[] { AssetDatabase.LoadAssetAtPath<Material>(CoatStudyReview.MaterialFile),
                 AssetDatabase.LoadAssetAtPath<Material>(CoatStudyReview.CardFile) };
+            originalMaterial = src.sharedMaterial;
+            paperMaterial = papers[0];
             bib = paper.GetBlendShapeIndex(CoatMotion.Bib);
             mantle = paper.GetBlendShapeIndex(CoatMotion.Mantle);
             originalShapes = take.rig.shapes.Select(original.GetBlendShapeIndex).ToArray();
@@ -113,17 +111,29 @@ namespace OtterLocomotion.EditorTools
                 }
                 Transform Copy(Transform t) => nodes[Array.IndexOf(paths, AnimationUtility.CalculateTransformPath(t, controls.transform))];
                 var bones = src.bones.ToDictionary(b => b.name, Copy);
-                originalBones = baseSkin.bones.Select(b => bones[b.name]).ToArray();
-                paperBones = study.bones.Select(b => bones[b.name]).ToArray();
                 chest = bones[OtterRig.Chest];
                 hip = bones[OtterRig.Hip];
-                skin = Copy(src.transform).gameObject.AddComponent<SkinnedMeshRenderer>();
-                skin.gameObject.layer = src.gameObject.layer;
-                skin.rootBone = src.rootBone ? Copy(src.rootBone) : null;
-                skin.updateWhenOffscreen = true;
-                skin.quality = src.quality;
-                skin.shadowCastingMode = src.shadowCastingMode;
-                skin.receiveShadows = src.receiveShadows;
+                // The meshes have different vertex layouts. Swapping sharedMesh
+                // between renders in one frame can reuse an incompatible skin buffer.
+                SkinnedMeshRenderer Display(Mesh mesh, Transform[] joints, Material[] materials)
+                {
+                    var go = new GameObject(mesh.name) { layer = src.gameObject.layer, hideFlags = HideFlags.DontSave };
+                    go.transform.SetParent(Copy(src.transform), false);
+                    var display = go.AddComponent<SkinnedMeshRenderer>();
+                    display.enabled = false;
+                    display.sharedMesh = mesh;
+                    display.bones = joints;
+                    display.rootBone = src.rootBone ? Copy(src.rootBone) : null;
+                    display.sharedMaterials = materials;
+                    display.updateWhenOffscreen = true;
+                    display.quality = src.quality;
+                    display.shadowCastingMode = src.shadowCastingMode;
+                    display.receiveShadows = src.receiveShadows;
+                    display.renderingLayerMask = src.renderingLayerMask;
+                    return display;
+                }
+                originalSkin = Display(original, src.bones.Select(Copy).ToArray(), src.sharedMaterials);
+                paperSkin = Display(paper, study.bones.Select(b => bones[b.name]).ToArray(), papers);
                 if (sourceBall)
                 {
                     ball = Object.Instantiate(sourceBall);
@@ -152,24 +162,20 @@ namespace OtterLocomotion.EditorTools
             var f = Current;
             for (int i = 0; i < nodes.Length; i++) f.joints[i].Apply(nodes[i]);
             bool coat = look.paper;
-            var mesh = coat ? paper : original;
-            var materials = coat ? papers : originals;
-            if (skin.sharedMesh != mesh)
+            var next = coat ? paperSkin : originalSkin;
+            if (skin != next)
             {
-                skin.sharedMesh = mesh;
-                skin.bones = coat ? paperBones : originalBones;
-                skin.sharedMaterials = materials;
-                skin.SetPropertyBlock(null);
+                if (skin) skin.enabled = false;
+                skin = next;
+                skin.enabled = true;
             }
-            var desired = look.material ? look.material : materials[0];
+            var desired = look.material ? look.material : (coat ? paperMaterial : originalMaterial);
             if (skin.sharedMaterial != desired) skin.sharedMaterial = desired;
             var ids = coat ? paperShapes : originalShapes;
             for (int i = 0; i < ids.Length; i++) skin.SetBlendShapeWeight(ids[i], f.weights[i] * look.folds);
             if (coat)
             {
-                block.SetFloat("_Sheen", look.sheen);
-                skin.SetPropertyBlock(block);
-                CoatMotion.Apply(skin, block, bib, mantle, f.flow, f.drift, look.loft, look.cards, look.face, look.belly);
+                CoatMotion.Apply(skin, block, bib, mantle, f.flow, f.drift, look.loft, look.cards, look.face, look.belly, look.sheen);
             }
             if (ball)
             {
