@@ -30,6 +30,7 @@ namespace OtterLocomotion.EditorTools
         static StringBuilder csv;
         static float minLimit, maxLimit;
         static float backDistance, peakCourseError, peakBend, headingAdvance;
+        static float leftHipBank, rightHipBank;
         static Vector3 lastPosition;
 
         public static void Run() => Enter(RigTurnMode.Apply);
@@ -59,6 +60,7 @@ namespace OtterLocomotion.EditorTools
             minLimit = float.PositiveInfinity;
             maxLimit = 0f;
             backDistance = peakCourseError = peakBend = headingAdvance = 0f;
+            leftHipBank = rightHipBank = 0f;
             csv = new StringBuilder("frame,gait,aim,yaw,x,z,left,right,ribbonK,kneeL,kneeR,lumbar,chest\n");
             new GameObject("Rig turn test").AddComponent<MotionLabTick>().tick = Step;
         }
@@ -96,6 +98,9 @@ namespace OtterLocomotion.EditorTools
                     if (step.sqrMagnitude > 1e-9f)
                         peakCourseError = Mathf.Max(peakCourseError, Vector3.Angle(Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, step));
                     peakBend = Mathf.Max(peakBend, k);
+                    float bank = Mathf.Asin(Mathf.Clamp(nodes[0].right.y, -1f, 1f)) * Mathf.Rad2Deg;
+                    if (f < 305) rightHipBank = Mathf.Max(rightHipBank, bank);
+                    else leftHipBank = Mathf.Max(leftHipBank, -bank);
                     if (f < 305 && headingAdvance == 0f && Mathf.Abs(Mathf.DeltaAngle(yaw, 90f)) < 15f)
                         headingAdvance = backDistance;
                 }
@@ -116,6 +121,9 @@ namespace OtterLocomotion.EditorTools
                 }
                 if (++keys.frame < 1440) return;
                 float pace = backDistance / ((460 - 155) / 50f);
+                if (leftHipBank < 12f || rightHipBank < 12f)
+                    throw new Exception($"Backstroke hip bank L/R {leftHipBank:F1}°/{rightHipBank:F1}°.");
+                Debug.Log($"[Backstroke] hip bank L/R {leftHipBank:F1}°/{rightHipBank:F1}°.");
                 if (peakCourseError > 6f || pace < 0.95f || headingAdvance < 0.9f || peakBend < 0.5f)
                     throw new Exception($"Backstroke course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");
                 Debug.Log($"[Backstroke] course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");

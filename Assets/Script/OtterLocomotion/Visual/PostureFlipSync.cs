@@ -106,7 +106,9 @@ namespace OtterLocomotion
             float over = followsPath ? track.RollAt(index) : -brain.Posture.RollDeg;
             float bank = track != null && (track.HasJumpWave || track.TurnoverOwnsBank) ? 0f : tilt;
             float rock = idle != null ? idle.RollAt(index, n) : 0f;
-            targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index) + rock);
+            float tiltAtJoint = bank * Mathf.Pow(tiltDecay, n - 1 - index);
+            if (followsPath) tiltAtJoint = track.BackstrokeBank(bank, tiltAtJoint, index, n);
+            targetLocalRot = Quaternion.Euler(0f, 0f, over + tiltAtJoint + rock);
             return true;
         }
     }

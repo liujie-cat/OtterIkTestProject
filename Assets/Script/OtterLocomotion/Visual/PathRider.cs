@@ -55,6 +55,10 @@ namespace OtterLocomotion
         [Min(0f)] public float proneDraftBL = 0.055f;
         [Tooltip("Peak secondary bend in the waist and hips from the prone kick (degrees). This does not change the swim route.")]
         [Range(0f, 12f)] public float surfaceKickBend = 7f;
+        [Tooltip("Tail-down pitch at the pelvis during backstroke (degrees). The chest stays on the path.")]
+        [Range(0f, 25f)] public float backstrokePitch = 18f;
+        [Tooltip("Alternating pelvic roll into the loaded foot on the back (degrees).")]
+        [Range(0f, 10f)] public float backstrokeRock = 5f;
         [Tooltip("Extra torso twist into a turn, over the bank of the swim route (degrees).")]
         [Range(0f, 15f)] public float surfaceTurnTwist = 8f;
         [Tooltip("Where in the fluke's beat the hips go over a crest (cycles), which sets when the legs push on the wave.")]
@@ -113,6 +117,7 @@ namespace OtterLocomotion
         private float wavePhase, waveSize, waving;
         private float proneRiding;
         private float strokeBend, strokePhase, strokeTwist;
+        private float backstrokePose, pelvicRock;
         private Vector3 lastPosition, lastShown, going = Vector3.forward;
         // the track's middle line where the chest is, which the wave rises and falls about across the way it goes
         private Vector3 centre;
@@ -197,7 +202,7 @@ namespace OtterLocomotion
 
         public RigCurvature SuggestedBend { get; private set; }
         internal RigCurvature AppliedBend => rigTurn?.mode == RigTurnMode.Apply ? SuggestedBend : default;
-        private float[] segmentLengths, extraPitch;
+        private float[] segmentLengths, extraPitch, backstrokePitchWeight;
         private Vector2 hindReach;
         private float bendSpeed;
 
@@ -217,7 +222,8 @@ namespace OtterLocomotion
             for (int i = 0; i < extraPitch.Length; i++)
             {
                 float kick = SurfaceStrokePose ? SurfaceKickPitch(i + 2) - SurfaceKickPitch(i + 1) : 0f;
-                float pitch = Mathf.Abs(composer.AddedPitch(i + 2) + kick);
+                float trim = BackstrokePitch(i + 2) - BackstrokePitch(i + 1);
+                float pitch = Mathf.Abs(composer.AddedPitch(i + 2) + kick + trim);
                 extraPitch[i] = Mathf.Lerp(extraPitch[i], pitch, alpha);
             }
             SuggestedBend = RigCurvature.Solve(rigTurn, segmentLengths, extraPitch, hindReach, bendSpeed, brain.Posture.SupineFraction);
@@ -588,6 +594,7 @@ namespace OtterLocomotion
             Vector3 line = restBody * Vector3.forward, up = restBody * Vector3.up;
             restSegment = new Vector3[n];
             segmentLengths = new float[n - 1];
+            backstrokePitchWeight = new float[n];
             extraPitch = new float[n - 2];
             restSegmentFrame = new Quaternion[n];
             restOff = new Vector3[n];
@@ -605,10 +612,16 @@ namespace OtterLocomotion
                 segmentLengths[i] = restSegment[i].magnitude;
                 restSegmentFrame[i] = Quaternion.Inverse(Quaternion.LookRotation(-restSegment[i], up));
                 fromChest += restSegment[i];
+                backstrokePitchWeight[i] = Vector3.Dot(fromChest, line);
                 if (i == lumbarJoint) lumbarAlong = Vector3.Dot(fromChest, line);
                 restOff[i] = Quaternion.Inverse(restBody) * (fromChest - line * Vector3.Dot(fromChest, line));
             }
             hipsAlong = Vector3.Dot(fromChest, line);
+            for (int i = 0; i < n; i++)
+            {
+                float along = backstrokePitchWeight[i] / Mathf.Min(-1e-4f, hipsAlong);
+                backstrokePitchWeight[i] = Mathf.SmoothStep(0f, 1f, 1.5f * along);
+            }
             restFlexibility = composer.flexibility;
             restDamping = composer.dampingHalfLife;
             steering = composer.providers.OfType<ExpShadowAimProvider>().Cast<ExpSpinePoseProviderBase>()
@@ -639,6 +652,7 @@ namespace OtterLocomotion
             CancelJump();
             recording = maneuvering = trailing = dolphinTurnover = trailingDolphinTurnover = false;
             proneRiding = strokeBend = strokePhase = strokeTwist = 0f;
+            backstrokePose = pelvicRock = 0f;
             surfaceJoinId = surfaceHoldId = -1;
             if (shadows == null) return;
             brain.Posture.Tracked = false;
@@ -863,6 +877,11 @@ namespace OtterLocomotion
             centre = onCentre;
             PathPoint present = path.Present;
             float weight = Mathf.Max(w, rollLying);
+            // A flip can finish while the chest still follows most of the
+            // turn. Taper that last station along the exit, so the pelvis
+            // does not lose the heading in a single step as it crosses it.
+            if (trailing && !fresh && !curve && brain.Posture.Current == Posture.Supine)
+                weight = Mathf.Max(weight, present.weight - step / Mathf.Max(1e-3f, lieInBL * BodyLength));
             Vector3 next = centre + (curve ? Vector3.up : centreFrame * Vector3.up) * size;
             Vector3 chord = next - present.position;
             if (measured > 0.99f && Flat(chord).sqrMagnitude > 1e-10f)
@@ -1261,7 +1280,7 @@ namespace OtterLocomotion
                             atChest ? shownAt : 0.5f * (aheadAt + laidAt[i]), i + 1);
                         pose = Quaternion.Slerp(pose, surface, share);
                     }
-                    composer.SetBase(i + 1, pose);
+                    composer.SetBase(i + 1, BackstrokeBase(pose, toRoot, station.Ahead, i + 1));
                 }
                 ahead = joint;
                 aheadAt = laidAt[i];
@@ -1291,7 +1310,7 @@ namespace OtterLocomotion
                 Quaternion surface = Quaternion.Slerp(Quaternion.identity, hips, hipWeight);
                 hipPose = Quaternion.Slerp(hipPose, ApplySurfaceStroke(surface, toRoot * hipsAt.frame, laidAt[0], 0), hipShare);
             }
-            composer.SetBase(0, hipPose);
+            composer.SetBase(0, BackstrokeBase(hipPose, toRoot, hipsAt.Ahead, 0));
         }
 
         // Short render chords can contain a whole heave tick. Read the hip's local
@@ -1322,6 +1341,27 @@ namespace OtterLocomotion
             float ease = 1f - Mathf.Exp(-dt / 0.075f);
             strokeBend = Mathf.Lerp(strokeBend, bend, ease);
             strokeTwist = Mathf.Lerp(strokeTwist, twist, ease);
+            backstrokePose = Mathf.Lerp(backstrokePose, BackstrokeWeight, ease);
+            // The left foot is on the right in world space on the back.
+            float rock = left.active && right.active && !brain.Rhythm.HindTogether
+                ? -backstrokeRock * Mathf.Cos(2f * Mathf.PI * (strokePhase - 0.06f)) : 0f;
+            pelvicRock = Mathf.Lerp(pelvicRock, rock * BackstrokeWeight, ease);
+        }
+
+        // Pitch each station about its horizontal right axis, keeping the
+        // chest on the path as the waist settles into the water.
+        private float BackstrokePitch(int joint) => backstrokePitch * backstrokePose * backstrokePitchWeight[joint];
+
+        private Quaternion BackstrokeBase(Quaternion pose, Quaternion toRoot, Vector3 ahead, int joint)
+        {
+            if (backstrokePose < 1e-4f) return pose;
+            return Quaternion.AngleAxis(-BackstrokePitch(joint), toRoot * Vector3.Cross(Vector3.up, ahead)) * pose;
+        }
+
+        internal float BackstrokeBank(float bank, float attenuated, int index, int count)
+        {
+            float lumbar = Mathf.SmoothStep(1f, 0f, (float)index / Mathf.Max(1, count - 1));
+            return Mathf.Lerp(attenuated, bank * (1f + 0.18f * lumbar), backstrokePose) + lumbar * pelvicRock;
         }
 
         private float SurfaceKickPitch(int joint)

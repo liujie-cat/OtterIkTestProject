@@ -311,9 +311,12 @@ namespace OtterLocomotion
         private float PowerFraction(RhythmSettings s, int limb)
         {
             if (RibbonHind(limb))
-                // Use the unscaled rate for the phase split, so the gentler tempo
-                // gives the fins more time to open in power as well as to fold.
-                return Mathf.Lerp(Mathf.Min(s.hindTogether.powerFraction, s.kickPushTime * KickRate(s)), s.dolphin.powerFraction, waveShare);
+            {
+                // A relaxed surface stroke spends a larger share of the same
+                // cycle driving water. Keep the fast pulse for a requested kick.
+                float pushTime = s.kickPushTime / (limbs[limb].kick > 0f ? 1f : ProneCadence(s));
+                return Mathf.Lerp(Mathf.Min(s.hindTogether.powerFraction, pushTime * KickRate(s)), s.dolphin.powerFraction, waveShare);
+            }
             float fraction = Profile(s, limb).powerFraction;
             return KickingOnBelly(limb) ? Mathf.Min(fraction, s.kickPushTime * Rate(s, limb, limbs[limb].drive)) : fraction;
         }

@@ -460,14 +460,14 @@ MonoBehaviour:
   surfaceCruiseKickOpening: 12
   underwaterTilt: 30
   backKick:
-    tuckedReach: 0.6
-    tuckedAngle: 57
-    stretchedReach: 0.9
-    stretchedAngle: -9
-    tuckedOut: 0.43
-    stretchedOut: 0.495
+    tuckedReach: 0.44
+    tuckedAngle: 63
+    stretchedReach: 0.94
+    stretchedAngle: -15
+    tuckedOut: 0.36
+    stretchedOut: 0.36
     pushBow: 0.055
-    drawFold: 0.17
+    drawFold: 0.1
     kneeForward: 0.44
     kneeBelly: 0.82
     kneeOut: 0.1

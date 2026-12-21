@@ -528,11 +528,12 @@ namespace OtterLocomotion
         [Range(0f, 20f)] public float surfaceCruiseKickOpening = 12f;
         [Tooltip("Under water the body lies straight along its way, where on the surface the pushes hold the rump up and the kick with it (SpineKickWave): the kick on the belly tilts round toward the tail as far (deg), so the feet drive along the way as they do there.")]
         public float underwaterTilt = 30f;
-        [Tooltip("The kick on the back, under the water: tucked under and ahead of the hip and kicked straight back, every kick a full one.")]
+        [Tooltip("Ankle path from a flexed knee to a downward, tailward drive on the back. Positive angles point toward the belly.")]
         public HindKick backKick = new HindKick
         {
-            tuckedReach = 0.35f, tuckedAngle = -120f, stretchedReach = 0.92f, stretchedAngle = -25f,
-            tuckedOut = 0.3f, stretchedOut = 0.35f, kneeBelly = 0.6f, kneeOut = 0.2f, lightAmplitude = 1f,
+            tuckedReach = 0.44f, tuckedAngle = 63f, stretchedReach = 0.94f, stretchedAngle = -15f,
+            tuckedOut = 0.36f, stretchedOut = 0.36f, drawFold = 0.1f, pushBow = 0.055f,
+            kneeForward = 0.44f, kneeBelly = 0.82f, kneeOut = 0.1f, lightAmplitude = 1f,
         };
         public HindTurn hindTurn = new HindTurn();
         public FlukeStroke fluke = new FlukeStroke();
@@ -1801,7 +1802,16 @@ namespace OtterLocomotion
         // how far a hind foot is set for the push a while (s) before this frame's pose, kicking or treading water
         private float PushBefore(int i, in Limb l, float before)
         {
-            float push = l.kicks ? Set(Mathf.Repeat(l.phase - l.rate * before, 1f), l.powerFraction) : 0f;
+            float phase = Mathf.Repeat(l.phase - l.rate * before, 1f);
+            float push = l.kicks ? Set(phase, l.powerFraction) : 0f;
+            if (l.kicks && track != null && track.BackstrokeWeight > 0f)
+            {
+                // Open before the heel drives back. Keep pressure through the
+                // fastest portion, then let the web trail through recovery.
+                float catchUp = phase > 0.8f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.90f, 1f, phase))
+                    : Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.54f * l.powerFraction, 1.18f * l.powerFraction, phase));
+                push = Mathf.Lerp(push, catchUp, track.BackstrokeWeight);
+            }
             return Tread > 0f ? Mathf.Lerp(push, tread.Square(Mathf.Repeat(TreadPhase(i) - TreadRate * before, 1f)), Tread) : push;
         }
 
@@ -1812,10 +1822,10 @@ namespace OtterLocomotion
             phase = Mathf.Repeat(phase, 1f);
             float lead = SurfaceWebLead(powerFraction);
             if (phase >= 1f - lead) return Mathf.SmoothStep(0f, 1f, (phase - 1f + lead) / lead);
-            return Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.82f * powerFraction, 1.14f * powerFraction, phase));
+            return Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.85f * powerFraction, 1.49f * powerFraction, phase));
         }
 
-        private static float SurfaceWebLead(float powerFraction) => Mathf.Clamp(0.5f * powerFraction, 0.025f, 0.125f);
+        private static float SurfaceWebLead(float powerFraction) => Mathf.Clamp(0.92f * powerFraction, 0.06f, 0.16f);
 
         // The chest's roll over, measured on the chest bone about its own length with its bank into the turn taken out,
         // and how far it has gone toward the posture asked for, short of what the bank leaves (ForeRoll.settled). A roll
@@ -2378,7 +2388,11 @@ namespace OtterLocomotion
                     goal = Vector3.Lerp(l.stand * authored, authored, set);
                     // The short partnered kick needs to settle within its catch,
                     // not borrow the slower joint response of gliding or fluking.
-                    jointTime = Mathf.Lerp(followTime, Mathf.Min(followTime, 0.07f * powerTime), set * (1f - Fluke));
+                    // Keep the catch soft in straight swimming. A tight bend turns
+                    // the water-relative sweep faster, especially on the inside.
+                    float bank = Mathf.InverseLerp(4f, 20f, Mathf.Abs(controls?.DolphinBank ?? 0f));
+                    float response = Mathf.Lerp(0.16f, Mathf.Lerp(0.23f, 0.07f, catchShare), bank) * powerTime;
+                    jointTime = Mathf.Lerp(followTime, Mathf.Min(followTime, response), set * (1f - Fluke));
                 }
                 // Let the web open slightly in a prone glide and trail on recovery.
                 // A powered catch, float, dolphin wave or jump retains its own angle.
@@ -2442,8 +2456,9 @@ namespace OtterLocomotion
         private void Hinge(int i, ref Limb l, Vector3 flow, float turnOut, out Vector3 sole, out Vector3 toes)
         {
             var f = flipper;
-            KickAxes(l, out _, out _, out var outward, out var belly);
+            KickAxes(l, out _, out var hipBack, out var outward, out var belly);
             LevelAxes(l, out var back, out _);
+            if (track != null) back = Vector3.Slerp(back, hipBack, track.BackstrokeWeight * .80f);
             var swung = Quaternion.AngleAxis(l.yaw * (1f - Tread), Vector3.Cross(back, outward));
             back = swung * back;
             outward = swung * outward;
@@ -2720,7 +2735,10 @@ namespace OtterLocomotion
         {
             float amplitude = Mathf.Max(l.size, LightKick), supine = brain.Posture.SupineFraction;
             float tailward = surfaceCruiseKickTilt * cruise, opening = surfaceCruiseKickOpening * cruise;
-            Vector3 p = Vector3.Lerp(hindKick.Point(hindKick.LoopAt(phase, powerFraction), amplitude, tailward, opening),
+            // Finish the heel's travel just after the web unloads, before
+            // drawing it forward. Preserve the shared clock for both feet.
+            float heelPower = powerFraction * (1f + 0.08f * cruise);
+            Vector3 p = Vector3.Lerp(hindKick.Point(hindKick.LoopAt(phase, heelPower), amplitude, tailward, opening),
                                      backKick.Point(backKick.LoopAt(phase, powerFraction), amplitude), supine);
             Vector3 tuck = Vector3.Lerp(hindKick.Along(amplitude, 0f, tailward, opening), backKick.Along(amplitude, 0f), supine);
             Vector3 push = Vector3.Lerp(hindKick.Along(amplitude, 1f, tailward, opening), backKick.Along(amplitude, 1f), supine) - tuck;

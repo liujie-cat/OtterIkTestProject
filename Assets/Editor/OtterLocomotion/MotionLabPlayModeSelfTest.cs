@@ -37,6 +37,7 @@ namespace OtterLocomotion.EditorTools
         static OtterLocomotionBrain brain;
         static AdvancedTwoBoneIK[] chains;
         static Kick[] kicks;
+        static Water water;
 
         // Measure both knees on the first solved sample after the power
         // boundary. A peak during recovery can conceal a late push.
@@ -44,18 +45,37 @@ namespace OtterLocomotion.EditorTools
         {
             public int pushes;
             public float total, folded = 180f;
+            public float shallowest = float.PositiveInfinity, deepest;
+            public float tailward, peakToeStep;
+            Vector3 catchOffset, lastToeAxis;
+            Transform web;
             bool onPush;
 
             public void Observe(LimbId id)
             {
                 var limb = brain.Rhythm.limbs[(int)id];
                 var chain = chains[(int)id];
+                if (web == null) web = OtterRig.Flipper(chain.end.bone);
+                Vector3 toeAxis = web.GetChild(0).position - web.position;
+                if (lastToeAxis != Vector3.zero)
+                    peakToeStep = Mathf.Max(peakToeStep, Vector3.Angle(lastToeAxis, toeAxis));
+                lastToeAxis = toeAxis;
                 var knee = chain.mid.bone.position;
                 float opening = Vector3.Angle(chain.root.bone.position - knee, chain.end.bone.position - knee);
                 bool power = limb.phase < limb.powerFraction;
+                Vector3 offset = controls.transform.InverseTransformDirection(chain.end.bone.position - chain.root.bone.position)
+                    / controls.BodyLength;
+                if (power && !onPush) catchOffset = offset;
+                if (power)
+                {
+                    float depth = (water.SurfaceY - chain.end.bone.position.y) / controls.BodyLength;
+                    shallowest = Mathf.Min(shallowest, depth);
+                    deepest = Mathf.Max(deepest, depth);
+                }
                 if (onPush && !power)
                 {
                     total += opening;
+                    tailward += catchOffset.z - offset.z;
                     pushes++;
                 }
                 if (!power) folded = Mathf.Min(folded, opening);
@@ -84,6 +104,7 @@ namespace OtterLocomotion.EditorTools
             toes = new Vector3[870];
             capture = null;
             brain = controls.GetComponent<OtterLocomotionBrain>();
+            water = Object.FindFirstObjectByType<Water>();
             chains = OtterRig.FindLimbChains(controls.transform);
             kicks = new[] { new Kick(), new Kick(), new Kick(), new Kick() };
             review = null;
@@ -137,6 +158,21 @@ namespace OtterLocomotion.EditorTools
                         string report = $"{(i < 2 ? "Supine" : "Prone")} {(i % 2 == 0 ? "L" : "R")}: {kick.pushes} pushes, knee at finish {mean:F1}°, fold {kick.folded:F1}°";
                         Debug.Log("[MotionLab] " + report);
                         Check(kick.pushes >= 2 && mean > 145f && kick.folded < 120f, report);
+                        if (i < 2)
+                        {
+                            float sweep = kick.tailward / kick.pushes;
+                            string pathReport = $"Ankle depth {kick.shallowest:F3}..{kick.deepest:F3} BL, tailward travel {sweep:F3} BL.";
+                            Debug.Log("[MotionLab] " + pathReport);
+                            Check(kick.shallowest > 0f && kick.deepest > 0.15f && sweep > 0.04f, pathReport);
+                        }
+                        else
+                        {
+                            // At 50 Hz the original prone catch snapped through
+                            // more than 45 degrees in a single solved frame.
+                            string toeReport = $"Prone toe rotation {kick.peakToeStep:F1}° peak per 20 ms.";
+                            Debug.Log("[MotionLab] " + toeReport);
+                            Check(kick.peakToeStep < 35f, toeReport);
+                        }
                     }
                     review = new MotionReview(controls, saved);
                     Compare();
