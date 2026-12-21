@@ -251,6 +251,8 @@ namespace OtterLocomotion
         private bool swimPointerValid, idlePointerValid, swimPaddling;
         private LimbStrokeAnimator limbs;
         private OtterFloatBall ball;
+        private NeckLook neck;
+        private float gripSlide;
 
         private void Awake()
         {
@@ -275,6 +277,7 @@ namespace OtterLocomotion
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
             hip = OtterRig.FindActiveBone(transform, OtterRig.Hip);
             limbs = GetComponent<LimbStrokeAnimator>();
+            neck = GetComponent<NeckLook>();
             periscope = GetComponent<Periscope>();
             // once, at rest: the pointer's level should not bob with the strokes
             backHeight = chest != null && hip != null ? 0.5f * (chest.position.y + hip.position.y) - transform.position.y : 0f;
@@ -290,7 +293,7 @@ namespace OtterLocomotion
             SwimCurveActive = false;
             SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
             ribbonHandoff = default;
-            swimPaddle = pawLoad = 0f;
+            swimPaddle = pawLoad = gripSlide = 0f;
             ball?.SetVisible(true);
             input.Reset();
             divePath.Reset();
@@ -305,7 +308,12 @@ namespace OtterLocomotion
             ball?.SetVisible(false);
         }
         private void OnDestroy() => ball?.DestroyView();
-        private void LateUpdate() => DrawFloatBall();
+        private void LateUpdate()
+        {
+            gripSlide = HoldingBall && head && neck && neck.isActiveAndEnabled
+                ? FitGrip(neck.HeadSurface) : 0f;
+            DrawFloatBall();
+        }
         internal void DrawFloatBall() => ball?.Draw(FloatBallPosition);
 
         private void Update()
@@ -566,7 +574,11 @@ namespace OtterLocomotion
                 metresPerBL > 0f ? metresPerBL : BodyLength);
         }
 
-        private Vector3 GripCentre
+        // Move both palm targets and the ball down the sternum together.
+        // Keep the last displayed grip for throws that begin in Update.
+        private Vector3 GripCentre => HoldingBall ? RestGrip - chest.up * gripSlide : RestGrip;
+
+        private Vector3 RestGrip
         {
             get
             {
@@ -574,11 +586,36 @@ namespace OtterLocomotion
                 float length = BodyLength;
                 // Move off the sternum as it rolls out from under the ball.
                 float roll = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.8f, .18f, chest.forward.y));
-                return chest.position + length * (.032f * chest.up + (.276f + .0075f * roll) * chest.forward);
+                // Support the raised chest, allowing the ball to sink slightly into soft tissue.
+                float lift = HoldingBall ? .019f * GripLift * Cradle : 0f;
+                return chest.position + length * (.032f * chest.up + (.276f + .0075f * roll + lift) * chest.forward);
             }
         }
 
+        private float FitGrip(Vector3[] surface)
+        {
+            if (surface == null) return 0f;
+            Quaternion local = Quaternion.Inverse(head.rotation);
+            Vector3 centre = local * (ball.CarriedPosition(RestGrip, chest.rotation) - head.position);
+            Vector3 up = local * chest.up;
+            float radius = BallRadius + .012f * BodyLength;
+            float slide = 0f;
+            // Intersect each sample's clearance sphere with the grip's line of travel.
+            // Only the head-facing side can block a slide towards the belly.
+            foreach (Vector3 p in surface)
+            {
+                Vector3 d = p - centre;
+                float along = Vector3.Dot(d, up);
+                if (along < 0f || along + slide >= radius) continue;
+                float chord2 = radius * radius - (d.sqrMagnitude - along * along);
+                if (chord2 > 0f) slide = Mathf.Max(slide, Mathf.Sqrt(chord2) - along);
+            }
+            // Keep the catch continuous and let the paws settle back after a turn.
+            return Mathf.Max(slide * Cradle, gripSlide * Mathf.Exp(-14f * Time.deltaTime));
+        }
+
         internal float BallReach(LimbId paw) => ball.ReachWeight(paw);
+        internal float GripLift => neck ? neck.ThroatCompression : 0f;
         internal float Cradle => ball.Cradle;
         internal float SupportSide => ball.SupportSide;
         internal float BallRadius => ball.Radius;

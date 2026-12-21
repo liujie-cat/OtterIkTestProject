@@ -10,6 +10,7 @@ Shader "Otter/Study/Paper Coat"
         _Flow("Pressure at chest, ribs and rump, fluff", Vector) = (0.08,0.06,0.04,0.75)
         _Drift("Chest, ribs and rump drift, pulse progress", Vector) = (0,0,0,0)
         [HideInInspector] _Cull("Cull", Float) = 2
+        [HideInInspector] _FurContact("Ball centre and radius",Vector)=(0,0,0,0)
     }
     SubShader
     {
@@ -30,6 +31,7 @@ Shader "Otter/Study/Paper Coat"
             TEXTURE2D(_FurBasis); SAMPLER(sampler_FurBasis);
             CBUFFER_START(UnityPerMaterial)
                 float4 _Flow, _Drift, _IvoryLocks;
+                float4 _FurContact;
                 float _Mark, _Sheen;
             CBUFFER_END
             struct InData {
@@ -58,6 +60,10 @@ Shader "Otter/Study/Paper Coat"
                 float t=saturate((a.coat.x-.09)*1.28);
                 float3 span=float3((1-t)*(1-t), 2*t*(1-t), t*t);
                 float p=saturate(dot(span,_Flow.xyz));
+                // Compress the painted locks under the same sphere as the free tips.
+                float radius=_FurContact.w;
+                if (radius>0)
+                    p=max(p,saturate(a.mask.x)*(1-smoothstep(radius,1.32*radius,distance(o.world,_FurContact.xyz))));
                 float s=clamp(dot(span,_Drift.xyz)*(2*a.mask.y-1),-1,1);
                 float f=clamp(_Flow.w,-1,1);
                 // Advection happens in the bind-space chart, independent of world motion.

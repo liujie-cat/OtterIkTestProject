@@ -908,6 +908,7 @@ MonoBehaviour:
   maxDown: 35
   surfaceGlance: 23
   bellyCurl: 100
+  backstrokeTuck: 33
   glance: 0.35
   track: {fileID: 228881561339161709}
   rideHeight: 0.02

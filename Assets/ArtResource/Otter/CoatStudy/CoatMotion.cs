@@ -17,6 +17,8 @@ namespace OtterLocomotion
         bool wasHidden;
         static readonly int Flow = Shader.PropertyToID("_Flow");
         static readonly int Drift = Shader.PropertyToID("_Drift");
+        static readonly int Contact = Shader.PropertyToID("_FurContact");
+        OtterControls controls;
         static readonly int IvoryLocks = Shader.PropertyToID("_IvoryLocks");
         static readonly int Sheen = Shader.PropertyToID("_Sheen");
         Sampler sampler;
@@ -63,6 +65,7 @@ namespace OtterLocomotion
         void CreateDisplay()
         {
             var owner = GetComponent<OtterLocomotionBrain>();
+            controls = GetComponent<OtterControls>();
             var target = SkinVolume.FindSkin(transform);
             var model = coatModel;
             if (!owner || !target || !model || !model.sharedMesh || !paper || !tufts ||
@@ -211,11 +214,14 @@ namespace OtterLocomotion
                 skin.SetBlendShapeWeight(motionShapes[i], source.GetBlendShapeWeight(i));
             var signals = Signals;
             signals.Step();
-            Apply(skin, props, bib, mantle, signals.Flow, signals.Drift, relief, furCards, faceFur, bellyFur, sheen);
+            bool hasBall = controls && controls.isActiveAndEnabled && controls.HasFloatBall;
+            Apply(skin, props, bib, mantle, signals.Flow, signals.Drift, relief, furCards, faceFur, bellyFur, sheen,
+                hasBall ? controls.FloatBallPosition : Vector3.zero, hasBall ? controls.BallRadius : 0f);
         }
 
         public static void Apply(SkinnedMeshRenderer skin, MaterialPropertyBlock props, int bib, int mantle,
-            Vector4 flow, Vector4 drift, float relief, bool furCards, float faceFur, float bellyFur, float sheen)
+            Vector4 flow, Vector4 drift, float relief, bool furCards, float faceFur, float bellyFur, float sheen,
+            Vector3 centre = default, float radius = 0f)
         {
             skin.GetPropertyBlock(props);
             Vector2 lift = Lift(flow) * (100f * Mathf.Clamp01(relief));
@@ -224,6 +230,7 @@ namespace OtterLocomotion
             props.SetVector(Flow,flow);
             props.SetVector(IvoryLocks,new Vector4(faceFur,bellyFur,0,0));
             props.SetVector(Drift,drift);
+            props.SetVector(Contact, new Vector4(centre.x, centre.y, centre.z, radius));
             props.SetFloat(Tufts,furCards ? 1 : 0);
             props.SetFloat(Sheen, sheen);
             skin.SetPropertyBlock(props);

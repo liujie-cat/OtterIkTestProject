@@ -509,6 +509,7 @@ namespace OtterLocomotion
         internal bool RibbonSteering => SwimControls?.RibbonSteering == true;
         internal bool FollowingCurve => SwimControls?.FollowingCurve == true;
         internal float BackstrokeWeight => SwimControls?.BackstrokeSteering == true ? SwimControls.RibbonEntryShown : 0f;
+        internal float BackstrokePose => backstrokePose;
         internal float RibbonDolphinDrive => SwimControls?.RibbonDolphinDrive ?? 0f;
         internal float RibbonPronePose => proneRiding;
         // The authored surface kick and its web geometry are not used to drive the dive.

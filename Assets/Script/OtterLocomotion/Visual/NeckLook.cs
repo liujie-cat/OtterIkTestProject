@@ -23,7 +23,8 @@ namespace OtterLocomotion
     /// heading without turning the neck straight across the dive. The neck is set on the chest every frame from the skin's rest shape, so it keeps its
     /// length whatever moved or regrouped the bones before.
     /// </summary>
-    [DefaultExecutionOrder(320)]
+    // Finish the head before the held target (200) and forelimb IK goals (300).
+    [DefaultExecutionOrder(190)]
     [DisallowMultipleComponent]
     public class NeckLook : MonoBehaviour
     {
@@ -48,6 +49,8 @@ namespace OtterLocomotion
         [Header("On the back")]
         [Tooltip("How far the neck curls over toward the belly (deg): the head ends this much more tucked than at rest.")]
         public float bellyCurl = 125f;
+        [Tooltip("Extra curl toward the paws at full backstroke, shared across the neck and head (degrees).")]
+        [Range(0f, 46f)] public float backstrokeTuck = 33f;
         [Tooltip("Share of the heading's angle to the side that the curled head turns by.")]
         [Range(0f, 1f)] public float glance = 0.35f;
 
@@ -84,8 +87,8 @@ namespace OtterLocomotion
         // each joint at rest, in the chest's space
         private Quaternion[] restRotation;
         private Vector3[] restPosition;
-        private Vector3[] posedPosition;
-        private Quaternion[] posedTurn;
+        // Head-following skin samples in metres relative to the head joint.
+        internal Vector3[] HeadSurface { get; private set; }
         // where the neck points, in the space of the chest as it would lie level, from its rest line (+Y, along the spine)
         private Vector3 look = Vector3.up;
         // stood up, the turn from the chest's space to that of the chest lying level
@@ -107,6 +110,16 @@ namespace OtterLocomotion
         // Chest bind axes: +Y is ahead, -Z is dorsal. Route frames use +Z and +Y.
         private static readonly Quaternion ChestToRoute = Quaternion.Inverse(Quaternion.LookRotation(Vector3.up, Vector3.back));
 
+        private SkinnedMeshRenderer skin;
+        internal float ThroatCompression { get; private set; }
+        private int throatFold = -1;
+
+        private void OnDisable()
+        {
+            ThroatCompression = 0f;
+            if (skin && throatFold >= 0) skin.SetBlendShapeWeight(throatFold, 0f);
+        }
+
         private void Awake()
         {
             if (controls == null) controls = GetComponent<OtterControls>();
@@ -120,7 +133,6 @@ namespace OtterLocomotion
         {
             chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
             joints = OtterRig.Neck.Select(n => OtterRig.FindActiveBone(transform, n)).ToArray();
-            SkinnedMeshRenderer skin = null;
             Transform[] bones = null;
             if (chest != null && !joints.Contains(null))
                 foreach (var r in chest.root.GetComponentsInChildren<SkinnedMeshRenderer>())
@@ -136,12 +148,11 @@ namespace OtterLocomotion
                 return;
             }
             // the bind pose, as the bones may have been posed already when this starts
+            throatFold = skin.sharedMesh.GetBlendShapeIndex("ThroatFold");
             var bind = skin.sharedMesh.bindposes;
             Matrix4x4 chestBind = bind[Array.IndexOf(bones, chest)];
             restRotation = new Quaternion[joints.Length];
             restPosition = new Vector3[joints.Length];
-            posedPosition = new Vector3[joints.Length];
-            posedTurn = new Quaternion[joints.Length];
             for (int i = 0; i < joints.Length; i++)
             {
                 Matrix4x4 rest = chestBind * bind[Array.IndexOf(bones, joints[i])].inverse;
@@ -154,6 +165,8 @@ namespace OtterLocomotion
             var headSkin = OtterRig.FollowingVertices(head);
             if (headSkin != null && headSkin.Count > 0)
             {
+                var toHead = Quaternion.Inverse(head.rotation);
+                HeadSurface = headSkin.Select(p => toHead * (p - head.position)).ToArray();
                 Vector3 nose = headSkin.OrderByDescending(p => (p - chest.position).sqrMagnitude).First();
                 Matrix4x4 headRest = chestBind * bind[Array.IndexOf(bones, head)].inverse;
                 noseRest = headRest.MultiplyPoint3x4(head.InverseTransformPoint(nose)) - restPosition[joints.Length - 1];
@@ -206,11 +219,12 @@ namespace OtterLocomotion
 
             OnBack = Mathf.SmoothStep(0f, 1f, 0.5f + 0.5f * Vector3.Dot(level * Vector3.forward, Vector3.up));
             Vector3 front = Direction(Mathf.Clamp(side, -maxSide, maxSide), Mathf.Clamp(dip, -maxUp, maxDown), sideFirst: true);
-            // Curl over the breast at rest. Feed this through the same damped
-            // heading and neck chain so paddling and diving release it smoothly.
-            float idleBreath = idle != null && idle.isActiveAndEnabled
-                ? idle.HeadBreath + 46f * idle.PoseWeight : 0f;
-            Vector3 back = Direction(Mathf.Clamp(glance * side, -maxSide, maxSide), bellyCurl + idleBreath, sideFirst: false);
+            // Follow the pelvis's eased backstroke entry. Cross-fade into the
+            // deeper resting curl so the two never stack when paddling stops.
+            float tuck = track != null && track.isActiveAndEnabled ? backstrokeTuck * track.BackstrokePose : 0f;
+            if (idle != null && idle.isActiveAndEnabled)
+                tuck = Mathf.Lerp(tuck, 46f, idle.PoseWeight) + idle.HeadBreath;
+            Vector3 back = Direction(Mathf.Clamp(glance * side, -maxSide, maxSide), bellyCurl + tuck, sideFirst: false);
             look = Vector3.Slerp(look, Vector3.Slerp(front, back, OnBack * (1f - coiling)), 1f - Mathf.Exp(-followSpeed * dt));
 
             raise = Quaternion.Inverse(chest.rotation) * level;
@@ -261,44 +275,23 @@ namespace OtterLocomotion
                 float portion = (float)i / (joints.Length - 1);
                 Vector3 cushion = Vector3.up * (.06f + .63f * portion)
                     + Vector3.forward * (.135f * portion);
-                posedPosition[i] = chest.TransformPoint(at + cushion * neckSlide);
-                posedTurn[i] = chest.rotation * turn;
+                joints[i].SetPositionAndRotation(chest.TransformPoint(at + cushion * neckSlide),
+                    chest.rotation * turn * restRotation[i]);
                 before = turn;
             }
-            if (controls != null && controls.HoldingBall) ClearHeldBall();
-            for (int i = 0; i < joints.Length; i++)
-                joints[i].SetPositionAndRotation(posedPosition[i], posedTurn[i] * restRotation[i]);
-            int last = joints.Length - 1;
-            if (ribbonPose > 0f)
-                LookPoint = Vector3.Lerp(LookPoint, posedPosition[last] + (posedTurn[last] * Vector3.up) * wayReach, ribbonPose);
-        }
-
-        // A tight dive can aim the throat through the ball. Rotate the posed
-        // chain as one about its base, keeping its lengths and the swim path.
-        private void ClearHeldBall()
-        {
-            Vector3 pivot = posedPosition[0];
-            Vector3 toBall = controls.FloatBallPosition - pivot;
-            Vector3 toHead = posedPosition[joints.Length - 1] - pivot;
-            float clearance = controls.BallRadius + .13f * controls.BodyLength;
-            float distance = (toHead - toBall).magnitude;
-            float margin = .04f * controls.BodyLength;
-            if (distance >= clearance + margin) return;
-            // Ease into the limit, with a continuous slope at both ends.
-            float soft = Mathf.Max(0f, distance - clearance + margin);
-            clearance += soft * soft / (4f * margin);
-            float divisor = 2f * toHead.magnitude * toBall.magnitude;
-            if (divisor < 1e-8f) return;
-            float cosine = (toHead.sqrMagnitude + toBall.sqrMagnitude - clearance * clearance) / divisor;
-            float limit = Mathf.Acos(Mathf.Clamp(cosine, -1f, 1f)) * Mathf.Rad2Deg;
-            Vector3 axis = Vector3.Cross(toBall, toHead);
-            if (axis.sqrMagnitude < 1e-10f) axis = -chest.right;
-            Quaternion lift = Quaternion.AngleAxis(limit - Vector3.Angle(toBall, toHead), axis);
-            for (int i = 0; i < joints.Length; i++)
+            // Use the final neck pose, including breathing and path handoff.
+            // Project onto the ventral axis so yaw alone cannot bunch the bib.
+            if (throatFold >= 0)
             {
-                posedPosition[i] = pivot + lift * (posedPosition[i] - pivot);
-                posedTurn[i] = lift * posedTurn[i];
+                Vector3 axis = before * Vector3.up;
+                float bend = Vector3.Angle(Vector3.up, axis);
+                float ventral = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .55f, axis.z));
+                ThroatCompression = ventral * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(32f, 134f, bend));
+                skin.SetBlendShapeWeight(throatFold, 100f * ThroatCompression);
             }
+            if (ribbonPose > 0f)
+                LookPoint = Vector3.Lerp(LookPoint, joints[joints.Length - 1].position +
+                    chest.rotation * before * Vector3.up * wayReach, ribbonPose);
         }
 
         private bool SampleRibbonNeck(float dt)

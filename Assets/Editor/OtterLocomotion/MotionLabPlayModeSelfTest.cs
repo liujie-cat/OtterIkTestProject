@@ -15,13 +15,14 @@ namespace OtterLocomotion.EditorTools
         const string State = "Otter.MotionLab.SelfTest";
         sealed class Keys : OtterControls.IInput, OtterControls.IBallInput
         {
+            public readonly bool carry = Environment.GetCommandLineArgs().Contains("-motionCarry");
             public int frame;
             public bool Go => frame is >= 100 and < 104 or >= 280 and < 284 or >= 520 and < 800;
             public bool Dive => false;
             public bool Back => false;
             public bool GrabDown => frame == 5;
-            // Let the whole upright arc clear the water before throwing.
-            public bool ThrowDown => frame == 84;
+            // In the carry test keep both paws busy through the backstroke.
+            public bool ThrowDown => frame == (carry ? 273 : 84);
             public Vector2 ScreenPosition { get; set; }
         }
 
@@ -151,6 +152,8 @@ namespace OtterLocomotion.EditorTools
                     capture.Sample();
                     // Wait for the entry roll before measuring each steady swim.
                     bool back = sample is >= 160 and < 280;
+                    if (sample is 175 or 205 or 262) CheckBackstrokeHead();
+                    if (keys.carry && sample is 145 or 175 or 205 or 262) CheckGripClearance();
                     if (back || sample is >= 415 and < 520)
                     {
                         Check(controls.Gears.Gait == (back ? Gait.SupineAlternate : Gait.ProneTogether), "Unexpected swim gait.");
@@ -236,6 +239,53 @@ namespace OtterLocomotion.EditorTools
             }
         }
 
+        static void CheckBackstrokeHead()
+        {
+            // Recover the face axis from the bind pose, independent of the head bone's local axes.
+            var bones = hull.bones;
+            var bind = original.bindposes;
+            int chest = Array.FindIndex(bones, b => b.name == OtterRig.Chest);
+            int head = Array.FindIndex(bones, b => b.name == OtterRig.Head);
+            var rest = (bind[chest] * bind[head].inverse).rotation;
+            Vector3 face = bones[head].rotation * Quaternion.Inverse(rest) * Vector3.up;
+            float pitch = Mathf.Rad2Deg * Mathf.Atan2(Vector3.Dot(face, -controls.transform.forward), face.y);
+            Check(pitch is > 34f and < 52f, $"Backstroke face pitch toward paws {pitch:F1}° at {sample}.");
+            Check(controls.HoldingBall == keys.carry, "Unexpected grip during backstroke.");
+            int fold = original.GetBlendShapeIndex("ThroatFold");
+            Check(fold >= 0 && hull.GetBlendShapeWeight(fold) > 90f, "Missing compressed throat during backstroke.");
+        }
+
+        static void CheckGripClearance()
+        {
+            // The paper coat can flatten into the ball. Test the underlying rig.
+            var skin = hull;
+            var mesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh);
+                var bones = skin.bones;
+                var weights = skin.sharedMesh.boneWeights;
+                var vertices = mesh.vertices;
+                var ball = GameObject.Find("Otter Float Ball").transform;
+                float chin = float.PositiveInfinity, bib = float.PositiveInfinity;
+                for (int i = 0; i < weights.Length; i++)
+                {
+                    string bone = bones[weights[i].boneIndex0].name;
+                    float gap = Vector3.Distance(skin.transform.TransformPoint(vertices[i]), ball.position)
+                        - .5f * ball.lossyScale.x;
+                    if (bone == OtterRig.Head && weights[i].weight0 > .5f) chin = Mathf.Min(chin, gap);
+                    if (bone == OtterRig.Chest || bone == "spine_02.x" || bone == "neck.x" || bone == "c_subneck_1.x")
+                        bib = Mathf.Min(bib, gap);
+                }
+                Check(chin > 0f && chin < float.PositiveInfinity, $"Chin intersects ball at {sample}, gap {chin:F4} m.");
+                Check(bib > -.05f * ball.lossyScale.x && bib < float.PositiveInfinity,
+                    $"Excessive chest compression at {sample}, gap {bib:F4} m.");
+                if (sample >= 160) Check(chin < .05f * controls.BodyLength, $"Chin too far from ball, gap {chin:F4} m.");
+                Debug.Log($"[MotionLab] Carry {sample} chin clearance {chin:F4} m, chest gap {bib:F4} m.");
+            }
+            finally { Object.Destroy(mesh); }
+        }
+
         static void CheckLive()
         {
             Check(SkinVolume.FindSkin(controls.transform) == hull && hull.sharedMesh == original &&
@@ -255,8 +305,10 @@ namespace OtterLocomotion.EditorTools
             for (int i = 0; i < original.blendShapeCount; ++i)
             {
                 int slot = display.sharedMesh.GetBlendShapeIndex(original.GetBlendShapeName(i));
-                Check(slot >= 0 && Mathf.Abs(display.GetBlendShapeWeight(slot) - hull.GetBlendShapeWeight(i)) < .001f,
-                    "Live corrective shape mismatch.");
+                Check(slot >= 0, $"Missing live {original.GetBlendShapeName(i)}.");
+                Check(Mathf.Abs(display.GetBlendShapeWeight(slot) - hull.GetBlendShapeWeight(i)) < .001f,
+                    $"Live {original.GetBlendShapeName(i)} mismatch at sample {sample}, " +
+                    $"coat {display.GetBlendShapeWeight(slot)}, body {hull.GetBlendShapeWeight(i)}.");
             }
         }
 
@@ -268,18 +320,26 @@ namespace OtterLocomotion.EditorTools
             var toe = review.nodes.Single(t => t.name == "toes_01.l");
             var camera = Camera.main;
             var ball = review.Ball;
-            int leg = Array.IndexOf(take.rig.shapes, "HindReachL");
-            Check(leg >= 0 && take.frames.Any(f => f.weights[leg] > 85f) && take.frames.Any(f => f.weights[leg] < 5f),
-                "Missing extended or recovered hind leg.");
+            string[] correctives = { "ThroatFold", "HindReachL", "HindReachR", "HindFoldL", "HindFoldR" };
+            var recorded = correctives.Select(name => Array.IndexOf(take.rig.shapes, name)).ToArray();
+            for (int k = 0; k < recorded.Length; k++)
+            {
+                int slot = recorded[k];
+                Check(slot >= 0 && take.frames.Any(f => f.weights[slot] > 85f) && take.frames.Any(f => f.weights[slot] < 5f),
+                    $"Missing compression or release for {correctives[k]}.");
+            }
             float worst = 0;
             for (int i = take.frames.Count - 1; i >= 0; i--)
             {
                 var f = take.frames[i];
                 Check(take.At(f.time) == i, "Seek missed recorded time.");
                 review.Show(i, i % 2 == 0 ? coat : original);
-                int shape = review.skin.sharedMesh.GetBlendShapeIndex("HindReachL");
-                Check(shape >= 0 && Mathf.Abs(review.skin.GetBlendShapeWeight(shape) - f.weights[leg]) < .001f,
-                    "Hind leg shape changed when switching skins.");
+                for (int k = 0; k < recorded.Length; k++)
+                {
+                    int shape = review.skin.sharedMesh.GetBlendShapeIndex(correctives[k]);
+                    Check(shape >= 0 && Mathf.Abs(review.skin.GetBlendShapeWeight(shape) - f.weights[recorded[k]]) < .001f,
+                        $"{correctives[k]} changed when switching skins.");
+                }
                 worst = Mathf.Max(worst, Vector3.Distance(toe.position, toes[i]));
                 Check(Vector3.Distance(camera.transform.position, f.eye) < .00001f, "Camera mismatch.");
                 Check(ball && Vector3.Distance(ball.transform.position, f.ball) < .00001f, "Ball mismatch.");
@@ -288,6 +348,9 @@ namespace OtterLocomotion.EditorTools
                 review.skin.GetPropertyBlock(block);
                 Check(block.GetVector("_Flow") == f.flow && block.GetVector("_Drift") == f.drift &&
                     block.GetFloat("_Tufts") == 0, "History-dependent coat after seeking.");
+                Vector4 contact = block.GetVector("_FurContact");
+                Check((Vector3)contact == f.ball && Mathf.Approximately(contact.w, f.hasBall ? .5f * ball.transform.lossyScale.x : 0f),
+                    "Fur contact did not follow the recorded ball.");
                 int bib = review.skin.sharedMesh.GetBlendShapeIndex(CoatMotion.Bib);
                 Check(bib >= 0 && Mathf.Abs(review.skin.GetBlendShapeWeight(bib) - 50f * CoatMotion.Lift(f.flow).x)
                     < .0001f, "Coat shape mismatch.");

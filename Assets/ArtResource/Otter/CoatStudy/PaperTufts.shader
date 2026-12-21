@@ -4,6 +4,7 @@ Shader "Otter/Study/Paper Tufts"
     {
         _Flow("Pressure and loft",Vector)=(0.05,0.05,0.05,1)
         [HideInInspector] _Tufts("Card visibility",Float)=1
+        [HideInInspector] _FurContact("Ball centre and radius",Vector)=(0,0,0,0)
     }
     SubShader
     {
@@ -24,6 +25,7 @@ Shader "Otter/Study/Paper Tufts"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Flow;
+                float4 _FurContact;
                 float _Tufts;
             CBUFFER_END
             struct Card { float4 vertex:POSITION; float3 n:NORMAL; float2 uv:TEXCOORD0; float2 region:TEXCOORD1; float2 tuft:TEXCOORD2; };
@@ -41,10 +43,13 @@ Shader "Otter/Study/Paper Tufts"
                 float loft=saturate(.65+.35*_Flow.w);
                 float at=saturate((a.region.x-.09)*1.28);
                 float press=saturate(dot(_Flow.xyz,float3((1-at)*(1-at),2*at*(1-at),at*at)));
-                // Keep the root buried and flatten the free end in moving water.
+                VertexPositionInputs vp=GetVertexPositionInputs(a.vertex.xyz);
+                // Let the tips settle against the skin before the ball reaches them.
+                float radius=_FurContact.w;
+                if (radius>0)
+                    press=max(press,1-smoothstep(radius,1.32*radius,distance(vp.positionWS,_FurContact.xyz)));
                 float settle=1-loft*(1-press);
                 o.cardData=float3(a.region.y,a.tuft.x,press);
-                VertexPositionInputs vp=GetVertexPositionInputs(a.vertex.xyz);
                 o.n=TransformObjectToWorldNormal(a.n);
                 vp.positionWS-=o.n*(.83*a.tuft.y*settle*a.uv.x*a.uv.x);
                 vp.positionCS=TransformWorldToHClip(vp.positionWS);
@@ -95,6 +100,10 @@ Shader "Otter/Study/Paper Tufts"
                 float alpha=lerp(.94,shade<.5 ? .12+.80*tipWeight : .06+.48*tipWeight,
                                  smoothstep(.09,.35,facing));
                 alpha*=smoothstep(0,.063,edge-u-.07*press);
+                // A card may cross the sphere between vertices. Hide just that
+                // contact patch so the ball reads cleanly without drawing over paws.
+                if (_FurContact.w>0)
+                    alpha*=smoothstep(1.01*_FurContact.w,1.14*_FurContact.w,distance(i.world,_FurContact.xyz));
                 clip(alpha-.044);
                 return half4(MixFog(colour*light*lerp(1.0.xxx,key.color,.44),i.uv.z),alpha);
             }

@@ -591,6 +591,7 @@ namespace OtterLocomotion
             public SkinnedMeshRenderer hindSkin;
             public Mesh hindMesh;
             public int hindShape;
+            public int hindFold;
             public float chestFold;
             public Vector3 palmLocal, fingersLocal;
             public float padReach;
@@ -1360,7 +1361,9 @@ namespace OtterLocomotion
             // that scooped it supports it slightly lower than its partner.
             float support = controls.SupportSide * Mathf.Sign(Vector3.Dot(l.girdle.right, outward));
             float load = .85f * support + .55f * Vector3.Dot(Vector3.down, outward);
-            Vector3 normal = (.82f * outward + .56f * belly + (.055f + .075f * load) * back).normalized;
+            // As the folded bib raises the ball, let the pads settle nearer its sides.
+            float wrap = Mathf.Lerp(.56f, .42f, controls.GripLift);
+            Vector3 normal = (.82f * outward + wrap * belly + (.055f + .075f * load) * back).normalized;
             Vector3 curl = Vector3.ProjectOnPlane(belly - .58f * back, normal).normalized;
             float cup = controls.Cradle;
             radial = Vector3.Slerp(radial, normal, cup);
@@ -2298,17 +2301,19 @@ namespace OtterLocomotion
 
         // Let the thigh contour follow the solved knee. A bent recovery
         // keeps the pelvis support. Neither shape drives the IK or thrust.
-        private static void SetHindReach(ref Limb l, float weight)
+        private static void SetHindReach(ref Limb l, float weight, float fold = 0f)
         {
             var mesh = l.hindSkin.sharedMesh;
             if (!mesh) return;
             if (mesh != l.hindMesh)
             {
                 l.hindMesh = mesh;
-                string key = l.ik.root.bone.name.EndsWith(".l", System.StringComparison.Ordinal) ? "HindReachL" : "HindReachR";
-                l.hindShape = mesh.GetBlendShapeIndex(key);
+                string side = l.ik.root.bone.name.EndsWith(".l", System.StringComparison.Ordinal) ? "L" : "R";
+                l.hindShape = mesh.GetBlendShapeIndex("HindReach" + side);
+                l.hindFold = mesh.GetBlendShapeIndex("HindFold" + side);
             }
             if (l.hindShape >= 0) l.hindSkin.SetBlendShapeWeight(l.hindShape, weight * 100f);
+            if (l.hindFold >= 0) l.hindSkin.SetBlendShapeWeight(l.hindFold, fold * 100f);
         }
 
         private void PoseFlippers()
@@ -2334,11 +2339,13 @@ namespace OtterLocomotion
             {
                 ref var l = ref limbs[i];
                 if (!l.valid || l.web == null) continue;
-                if (l.hindSkin && l.ik && l.length > 1e-5f)
+                // IK still runs on paused review frames. Freeze the corrective with the coat.
+                if (Time.deltaTime > 0f && l.hindSkin && l.ik && l.length > 1e-5f)
                 {
                     float reach = Vector3.Distance(l.end.position, l.ik.root.bone.position) / l.length;
                     float extension = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.70f, .986f, reach));
-                    SetHindReach(ref l, extension * (1f - Tread));
+                    float compression = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.56f, .94f, reach));
+                    SetHindReach(ref l, extension * (1f - Tread), compression);
                 }
                 // The IK carries the foot on the shin unless it aligns the end bone itself.
                 bool ankle = l.ik != null && !l.ik.alignEndRotation;

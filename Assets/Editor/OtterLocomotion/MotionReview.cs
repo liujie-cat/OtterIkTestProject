@@ -175,7 +175,8 @@ namespace OtterLocomotion.EditorTools
             for (int i = 0; i < ids.Length; i++) skin.SetBlendShapeWeight(ids[i], f.weights[i] * look.folds);
             if (coat)
             {
-                CoatMotion.Apply(skin, block, bib, mantle, f.flow, f.drift, look.loft, look.cards, look.face, look.belly, look.sheen);
+                CoatMotion.Apply(skin, block, bib, mantle, f.flow, f.drift, look.loft, look.cards, look.face, look.belly, look.sheen,
+                    f.ball, ball && f.hasBall ? .5f * ball.transform.lossyScale.x : 0f);
             }
             if (ball)
             {
