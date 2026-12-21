@@ -37,11 +37,27 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 
 这些都是规划阶段的估计。移动中的基础曲线、胸段跟随切线、附加波动和滚转仍会改变最终关节角。即使行程加倍也可能达不到极紧的曲率限制。冲刺退出的专用翻身、原地翻转和出水飞行保留各自的规划器。
 
+## 转向和升降如何同时进行
+
+水平转弯和升降共用一次行程。俯泳时，`OtterControls.SteerRibbon` 沿鼠标给出的方向规划下一段弧线。`DivePath` 按刚体实际走过的水平距离计算高度和俯仰，限制弯曲半径并预留海床上方的收平距离。`PathRider` 将两者合成一条供脊柱和四肢跟随的三维路径。遇到障碍时，未走完的距离不会提前消耗深度曲线。翻身仍由 `ManeuverPlanner` 规划，结束时用 `DivePath.Join` 接续离开翻身轨迹时的深度和切线。
+
+升降时由 `SwimTrajectoryHandoff.PaceDrive` 把前进速度平滑交给曲线，同时淡出对应的水平水阻和脚蹼推力。这样即使仰角很大，脚蹼的水平分力减小也不会让上浮拖慢。冲刺波形由独立的 `Drive` 权重控制。巡航下潜仍沿用巡航的肢体动作。
+
+在海獭预制体的 `OtterControls → Gears → Dive Speed BL` 调整升降段的水平目标速度，默认每秒 1.85 个身长。普通下潜进入收平段时，速度逐渐回到当前挡位。停驻挡沿用翻身的最低机动速度，等切线恢复水平再停住。海床余量和目标深度由 `DiveSettings` 控制。
+
+### 从仰泳翻身入水
+
+慢速仰泳和巡航按 F 后的仰泳都可以直接按空格。此时 `PathRider` 将目标深度和俯身朝向一起交给 `ManeuverPlanner`。基础曲线朝下弯，`Coil.Bulge` 在同一段路程中侧向展开并滚转半周，收回时不会抵消下潜。入水时已有明确转向就向该侧展开。若按空格时上一次翻身仍在进行，则延续那段翻身，保持滚转连续。
+
+检查动作时，先看水面到胸骨的距离。翻身阶段由 `SwimPath` 引导，`DivePath.Depth` 此时仍可能为零。到 `DivePath.Join` 接管时，保留路径的高度和俯仰角，髋和尾继续沿已走过的弧线跟进。
+
 ## 重跑检查
 
 在 Unity 2022.3.62f3 对同一工程执行以下入口，可使用 `-batchmode -nographics -executeMethod`。比较控制器时需要重新跑输入。[Motion Lab](motion-lab.md) 录制的姿态可用于比较不同外观。
 
 - `OtterLocomotion.EditorTools.SwimPathSelfTest.Run` 检查骨长、反向、零余量、预览一致性、垂直加速度优先级与两个方向的翻身。
+- `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunDivePace` 在巡航中轻按两次空格，计时下潜、上浮和最后 14 厘米。随后长按空格并转向 55°，检查路线连续性、泳姿、速度和距底余量。
+- `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunBackstrokeDive` 从慢速仰泳开始，按空格并转向 65°，检查翻身中段的胸口深度、轨迹切线、交接深度和最终朝向。
 - `OtterLocomotion.EditorTools.RigTurnPlayModeSelfTest.RunObserve` 与 `Run` 按相同的按键和世界方向各跑 1,440 帧，输出 `Logs/RigTurn-Observe.csv` 和 `Logs/RigTurn-Apply.csv`。两种模式都使用新的仰泳路径。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest` 下的 `RunCruiseFlip`、`RunDeepCruiseFlip`、`RunTurningFlip` 分别检查水面、水下、持续转向时的往返翻身。最后一项交替用 90 和 45 帧/秒，在两次翻身之间一直把目标保持在身体右侧 30°。
 

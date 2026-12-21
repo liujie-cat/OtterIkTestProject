@@ -239,6 +239,7 @@ MonoBehaviour:
   coatModel: {fileID: 1708473742626713286, guid: 5fb69ba230114a4b95a09161b50f05ca, type: 3}
   paper: {fileID: 2100000, guid: 49c68b324e6f4804ab9322b30853f8ff, type: 2}
   tufts: {fileID: 2100000, guid: 7f64a247f83c7754da50abf43ea8c017, type: 2}
+  sliceShader: {fileID: 4800000, guid: 893482398f2147bfabab986004157b20, type: 3}
   sheen: 0.95
   furCards: 1
   faceFur: 1
@@ -560,7 +561,7 @@ MonoBehaviour:
     maxTurnForward: 45
     lightAmplitude: 0.5
     sweepReach: 0.978
-    recoveryReach: 0.62
+    recoveryReach: 0.78
     sweepDepth: 0.1
     recoveryLift: 0.12
     protract: 0.03
@@ -827,7 +828,7 @@ MonoBehaviour:
     dolphinAfter: 1.5
     dolphinUntil: 0.4
     jumpGrace: 0.6
-    diveSpeedBL: 1
+    diveSpeedBL: 1.85
     standDelay: 0.3
     aimFade: 0.6
     headLead: 0.12

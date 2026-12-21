@@ -25,7 +25,7 @@ namespace OtterLocomotion.EditorTools
             readonly ControlGestures input = new ControlGestures();
             readonly List<Gesture> gestures = new List<Gesture>();
             public float time, speedBL;
-            public bool airborne, underwater, divingOrSurfacing, maneuvering, postureManeuver, jumping, standingPosePending;
+            public bool airborne, underwater, divingOrSurfacing, changingDepth, maneuvering, postureManeuver, jumping, standingPosePending;
             /// <summary>The keyboard reports each key going down, as OtterControls reads it; off, only the polled state comes through.</summary>
             public bool keyEvents = true;
             bool wasGo, wasBack, wasDive, wasJump;
@@ -44,7 +44,8 @@ namespace OtterLocomotion.EditorTools
             GearBody Body => new GearBody
             {
                 position = Vector3.zero, head = head, forward = forward, speedBL = speedBL, airborne = airborne,
-                underwater = underwater, divingOrSurfacing = divingOrSurfacing, maneuvering = maneuvering, jumping = jumping,
+                underwater = underwater, divingOrSurfacing = divingOrSurfacing, changingDepth = changingDepth,
+                maneuvering = maneuvering, jumping = jumping,
                 postureManeuver = postureManeuver, standingPosePending = standingPosePending,
             };
 
@@ -496,6 +497,12 @@ namespace OtterLocomotion.EditorTools
 
             s = new Sim().Dive().Under(moving: true);
             Check("停驻按空格：下潜中至少以 diveSpeedBL 游下去", s.gears.Diving && s.gears.SpeedBL == s.settings.diveSpeedBL, s);
+            s.changingDepth = true;
+            s.Under();
+            bool finishingDive = s.gears.SpeedBL == s.settings.maneuverSpeedBL;
+            s.changingDepth = false;
+            s.Under();
+            Check("停驻下潜时保持最低机动速度直到收平", finishingDive && s.gears.SpeedBL == 0f, s);
 
             s = new Sim(Gear.Cruise).Run(0.6f, dive: true);
             bool deeper = s.gears.Diving && s.gears.Descending;

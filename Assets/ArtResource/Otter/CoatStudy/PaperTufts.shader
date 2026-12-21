@@ -23,6 +23,7 @@ Shader "Otter/Study/Paper Tufts"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "OtterSlicePass.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Flow;
                 float4 _FurContact;
@@ -53,7 +54,7 @@ Shader "Otter/Study/Paper Tufts"
                 o.n=TransformObjectToWorldNormal(a.n);
                 vp.positionWS-=o.n*(.83*a.tuft.y*settle*a.uv.x*a.uv.x);
                 vp.positionCS=TransformWorldToHClip(vp.positionWS);
-                o.pos=vp.positionCS;
+                o.pos=_OtterPlane.w>0 ? OtterSlicePosition(vp.positionWS) : vp.positionCS;
                 o.shadow=GetShadowCoord(vp);
                 o.world=vp.positionWS;
                 o.uv=float3(a.uv,ComputeFogFactor(o.pos.z));
@@ -105,7 +106,7 @@ Shader "Otter/Study/Paper Tufts"
                 if (_FurContact.w>0)
                     alpha*=smoothstep(1.01*_FurContact.w,1.14*_FurContact.w,distance(i.world,_FurContact.xyz));
                 clip(alpha-.044);
-                return half4(MixFog(colour*light*lerp(1.0.xxx,key.color,.44),i.uv.z),alpha);
+                return half4(MixFog(colour*light*lerp(1.0.xxx,key.color,.44),i.uv.z),_OtterPlane.w>0 ? 1 : alpha);
             }
             ENDHLSL
         }

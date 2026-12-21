@@ -26,7 +26,7 @@ namespace OtterLocomotion
         [Tooltip("Parked, while it still has more than parkDriftAngle (deg) to turn, it drifts on at this speed, so it draws a small arc rather than spinning on the spot; this also lets an unselected body finish a turn already asked for.")]
         public float parkDriftBL = 0.1f;
         public float parkDriftAngle = 20f;
-        [Tooltip("Speed it swims at least through a maneuver (rolling over, swum along the way planned for it: PathRider), so it swims the way round however slow its gear; not while braking.")]
+        [Tooltip("Minimum speed through a maneuver, including the final levelling arc of a dive, unless braking.")]
         public float maneuverSpeedBL = 0.5f;
 
         [Header("Sprint")]
@@ -38,8 +38,8 @@ namespace OtterLocomotion
         public float jumpGrace = 0.6f;
 
         [Header("Dive")]
-        [Tooltip("Speed (body lengths/s) it swims at least while it goes under and while it comes back up, so it swims the way down or up however slow its gear.")]
-        public float diveSpeedBL = 1f;
+        [Tooltip("Target minimum horizontal pace (body lengths/s) while diving and surfacing. The depth curve sets the vertical speed.")]
+        public float diveSpeedBL = 1.85f;
 
         [Header("Standing")]
         [Tooltip("Time parked and selected at the surface before beginning to stand. Rising from its back, it picks up the pointer once upright. Pressing go again meanwhile still shifts into swimming; back lets it go.")]
@@ -85,6 +85,8 @@ namespace OtterLocomotion
         public bool underwater;
         /// <summary>Going under or coming back up, which it swims however slow its gear.</summary>
         public bool divingOrSurfacing;
+        /// <summary>The depth profile still has travel left, including levelling out after a plunge.</summary>
+        public bool changingDepth;
         /// <summary>Swimming a maneuver along the way planned for it, which it swims however slow its gear.</summary>
         public bool maneuvering, postureManeuver;
         /// <summary>A curve-owned jump is still in progress, including the wet launch and recovery.</summary>
@@ -402,7 +404,7 @@ namespace OtterLocomotion
                 _ => Accelerating ? s.sprintSpeedBL : s.cruiseSpeedBL,
             };
             if (b.divingOrSurfacing || Descending) SpeedBL = Mathf.Max(SpeedBL, s.diveSpeedBL);
-            if (b.maneuvering && !Braking) SpeedBL = Mathf.Max(SpeedBL, s.maneuverSpeedBL);
+            if ((b.maneuvering || b.changingDepth) && !Braking) SpeedBL = Mathf.Max(SpeedBL, s.maneuverSpeedBL);
             // Jump is an edge, not a queued command: pressing it before W is held or before Dolphin is eligible is spent.
             if (jumpPressed && Accelerating && Selected && JumpEligible && !Braking
                 && !b.airborne && !b.jumping && !b.divingOrSurfacing && !Diving)

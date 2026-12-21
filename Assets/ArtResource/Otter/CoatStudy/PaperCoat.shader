@@ -27,6 +27,7 @@ Shader "Otter/Study/Paper Coat"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "CoatFit.hlsl"
+            #include "OtterSlicePass.hlsl"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_FurBasis); SAMPLER(sampler_FurBasis);
             CBUFFER_START(UnityPerMaterial)
@@ -53,7 +54,7 @@ Shader "Otter/Study/Paper Coat"
             OutData vert(InData a) {
                 OutData o;
                 VertexPositionInputs vp = GetVertexPositionInputs(a.vertex.xyz);
-                o.pos=vp.positionCS;
+                o.pos=_OtterPlane.w>0 ? OtterSlicePosition(vp.positionWS) : vp.positionCS;
                 o.world=vp.positionWS;
                 o.n=TransformObjectToWorldNormal(a.normal);
                 o.shadow=GetShadowCoord(vp);
@@ -163,7 +164,8 @@ Shader "Otter/Study/Paper Coat"
                 rgb+=cover*_Sheen*float3(.145,.111,.078)*pulse*(.25+.75*sheen)*day;
                 float rim=1-saturate(dot(n,v));
                 rgb+=cover*_Sheen*(.027+.041*p)*smoothstep(.52,.88,rim)*float3(.86,.95,1);
-                return half4(MixFog(max(rgb,0),i.state.w),1);
+                half mask = _OtterPlane.w>0 && cover<.5 ? .25 : 1;
+                return half4(MixFog(max(rgb,0),i.state.w),mask);
             }
             ENDHLSL
         }

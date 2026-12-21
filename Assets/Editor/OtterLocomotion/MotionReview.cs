@@ -14,6 +14,8 @@ namespace OtterLocomotion.EditorTools
         internal sealed class Look
         {
             internal bool paper, cards = true, side;
+            internal CoatStyle style;
+            internal float pixelSize = 2f, layerSpacing = 1f;
             internal float loft = 1f, folds = 1f, face = 1f, belly = 1f, sheen = .95f, zoom = 1;
             internal Material material;
         }
@@ -50,6 +52,9 @@ namespace OtterLocomotion.EditorTools
         readonly Material originalMaterial, paperMaterial;
         readonly int[] originalShapes, paperShapes;
         readonly int bib, mantle;
+        readonly Shader sliceShader;
+        OtterSlices slices;
+        internal int LayerCount => slices?.Count ?? 0;
         bool active;
         internal int index { get; private set; }
         internal MotionTake.Frame Current => take.frames[index];
@@ -78,6 +83,7 @@ namespace OtterLocomotion.EditorTools
             if (reference) visible = visible.Concat(reference.Renderers);
             if (sourceBall) visible = visible.Append(sourceBall.GetComponent<Renderer>());
             var live = actor.GetComponent<CoatMotion>();
+            sliceShader = live ? live.SliceShader : null;
             if (live && live.Display) visible = visible.Append(live.Display);
             hidden = visible.Where(r => r && !r.forceRenderingOff).Distinct().ToArray();
             var study = CoatStudyReview.Model;
@@ -178,6 +184,17 @@ namespace OtterLocomotion.EditorTools
                 CoatMotion.Apply(skin, block, bib, mantle, f.flow, f.drift, look.loft, look.cards, look.face, look.belly, look.sheen,
                     f.ball, ball && f.hasBall ? .5f * ball.transform.lossyScale.x : 0f);
             }
+            // Reuse the exact recorded root, including vertical movement through a roll.
+            if (coat && look.style != CoatStyle.Paper && !look.side && !look.material && sliceShader && sliceShader.isSupported)
+            {
+                slices ??= new OtterSlices(camera, skin, sliceShader);
+                slices.Set(look.style, nodes[0].position, take.rig.length, look.pixelSize, look.layerSpacing);
+            }
+            else if (slices != null)
+            {
+                slices.Dispose();
+                slices = null;
+            }
             if (ball)
             {
                 ball.SetActive(f.hasBall);
@@ -206,6 +223,8 @@ namespace OtterLocomotion.EditorTools
 
         public void Dispose()
         {
+            slices?.Dispose();
+            slices = null;
             if (nodes[0]) Object.DestroyImmediate(nodes[0].gameObject);
             if (ball) Object.DestroyImmediate(ball);
             if (!active) return;

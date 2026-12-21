@@ -130,6 +130,7 @@ namespace OtterLocomotion
         internal bool RibbonSteering => FollowingCurve && !backstroke;
         public bool BackstrokeSteering => FollowingCurve && backstroke;
         internal float RibbonDolphinDrive => RibbonSteering ? ribbonHandoff.Drive : 0f;
+        internal float RibbonPaceDrive => RibbonSteering ? ribbonHandoff.PaceDrive : 0f;
         internal float RibbonDolphinDriveShown => RibbonSteering
             ? Mathf.Lerp(beforeDrive, ribbonHandoff.Drive, SwimRenderProgress) : 0f;
         internal float RibbonDolphinRate => ribbonHandoff.Rate;
@@ -178,8 +179,8 @@ namespace OtterLocomotion
             && !machine.Braking;
         internal bool CanSteerDolphinSwim => CanSteerRibbon && (machine.Gait == Gait.Dolphin
             || machine.DolphinTurnover && SwimCurveActive && rider.WaitingForDolphinTurnover);
-        internal bool CanSteerProneSwim => CanSteerRibbon && machine.Selected && machine.Gear >= Gear.Cruise
-            && machine.Gait == Gait.ProneTogether && machine.Posture == Posture.Prone
+        internal bool CanSteerProneSwim => CanSteerRibbon && machine.Posture == Posture.Prone
+            && (divePath.ChangingDepth || machine.Selected && machine.Gear >= Gear.Cruise && machine.Gait == Gait.ProneTogether)
             && brain != null && brain.Posture.Current == Posture.Prone
             && (!brain.Posture.IsFlipping || SwimCurveActive || rider.CanJoinProneRibbon);
         private bool CanSteerBackstroke => CanSteerRibbon && machine.Selected && machine.Gait == Gait.SupineAlternate
@@ -461,7 +462,7 @@ namespace OtterLocomotion
                 entryDip = SwimCurveDip;
                 entryDipRate = SwimCurveDipRate;
                 entryYaw = body.angularVelocity.y;
-                ribbonHandoff.Begin(ribbonHandoff.Drive);
+                ribbonHandoff.Begin();
                 RibbonEntryId++;
                 swimCurve.Seed(incoming, body.angularVelocity.y * length / Mathf.Max(speed, 0.2f * length), SwimCurveBankDeg);
                 swimDrivePace = speed;
@@ -480,20 +481,21 @@ namespace OtterLocomotion
                 }
             }
 
-            // One reversible handoff for the pace, chord, drag and web impulse. Prone
-            // still redirects only the travel earned by the feet; Dolphin carries its own pace.
+            // One travel budget for steering and pitch. Transfer longitudinal
+            // drag and kick impulse with it, independently of the fluke pose.
             beforeDrive = ribbonHandoff.Drive;
             beforeEntry = ribbonHandoff.Entry;
-            ribbonHandoff.Step(dolphin, dt);
+            ribbonHandoff.Step(dolphin, dt, divePath.ChangingDepth);
             float drive = ribbonHandoff.Drive;
-            swimDrivePace = drive > 0f ? Mathf.MoveTowards(swimDrivePace, wantedPace, 2f * BodyLength * dt) : speed;
-            float swimPace = Mathf.Lerp(speed, swimDrivePace, drive);
+            float paceDrive = ribbonHandoff.PaceDrive;
+            swimDrivePace = paceDrive > 0f ? Mathf.MoveTowards(swimDrivePace, wantedPace, 2f * BodyLength * dt) : speed;
+            float swimPace = Mathf.Lerp(speed, swimDrivePace, paceDrive);
             swimStepOrigin = body.position;
             beforeSwimStep = swimCurve;
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
             swimStepRoomBL = onBack ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
-            Vector3 aim = swimAim;
+            Vector3 aim = machine.Selected ? swimAim : Vector3.zero;
             swimStepAim = aim != Vector3.zero ? aim : swimCurve.Heading;
             swimError = swimCurve.SteeringError(swimStepAim);
             float from = Mathf.Lerp(40f, Mathf.Clamp(dolphinPaddleFrom, 10f, 120f), drive);
@@ -642,6 +644,7 @@ namespace OtterLocomotion
                 position = body.position, head = ribbon || CanSteerDolphinSwim || CanSteerProneSwim || CanSteerBackstroke ? SurfaceAimOrigin : HeadPoint,
                 forward = transform.forward, speedBL = v.magnitude / BodyLength,
                 underwater = divePath.Under, divingOrSurfacing = divePath.DivingOrSurfacing,
+                changingDepth = divePath.ChangingDepth,
                 airborne = rider != null && rider.JumpAirborne,
                 jumping = rider != null && rider.JumpActive,
                 maneuvering = rider != null && rider.isActiveAndEnabled && rider.Maneuvering,
@@ -669,7 +672,8 @@ namespace OtterLocomotion
             // With horizontal pace v the guide needs v² / bend of vertical acceleration.
             // Leave room for the dolphin wave, changes of pace and tracking error.
             const float diveShare = 0.60f;
-            float bend = BodyLength * gears.sprintSpeedBL * gears.sprintSpeedBL / (diveShare * PathRider.HeaveAccelBL);
+            float maxPaceBL = Mathf.Max(gears.sprintSpeedBL, gears.diveSpeedBL);
+            float bend = BodyLength * maxPaceBL * maxPaceBL / (diveShare * PathRider.HeaveAccelBL);
             var rig = rider != null && rider.isActiveAndEnabled ? rider.AppliedBend : default;
             if (divePath.Step(dive, machine.Diving, machine.Descending, moved, supine, floor, dt, held, bend, rig))
                 Emit(new ControlEvent { kind = ControlEventKind.Kick, time = Time.fixedTime, strength = dive.plungeKick });

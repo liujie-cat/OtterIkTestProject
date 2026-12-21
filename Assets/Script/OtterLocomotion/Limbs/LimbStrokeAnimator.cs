@@ -612,7 +612,7 @@ namespace OtterLocomotion
             public Transform blade;
             public Quaternion bladeRest;
             public Vector3 bladeHome;
-            /// <summary>Forepaw paddling or in the roll's stroke: where the wrist is going round the arc (world), and how square the paw is to it (ForePaddle.Square).</summary>
+            /// <summary>Forepaw tangent oriented along the push (world), and how square the pad is to it (ForePaddle.Square).</summary>
             public Vector3 sweep;
             public float square;
             /// <summary>Forepaw: how far it has gone over to its rest on the chest (0..1, ChestRest), and how much of a roll's stroke it is taking (ForeRoll).</summary>
@@ -1404,7 +1404,7 @@ namespace OtterLocomotion
                 if (!l.ik.alignEndRotation) l.paw.localRotation = l.pawRest;
                 float curving = l.curving, engaged = Mathf.Max(Mathf.Max(PaddleEngagement(l.size), l.brace), Mathf.Max(curving, l.rolling));
                 if (engaged > 1e-3f && l.sweep.sqrMagnitude > 1e-12f)
-                    l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, l.sweep, l.square), engaged);
+                    l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, (LimbId)i, l.sweep, l.square), engaged);
                 float bellyRest = BellyRest(l) * (1f - engaged);
                 if (bellyRest > 1e-3f)
                     l.paw.rotation = Quaternion.Slerp(l.paw.rotation, StreamPalm(l), bellyRest);
@@ -1429,20 +1429,18 @@ namespace OtterLocomotion
                 {
                     KickAxes(l, out _, out var back, out var outward, out _);
                     // Lead with the edge of the paw along the flow; do not square it as if pushing water.
-                    l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, -back + 0.2f * outward, 0f), l.fin);
+                    l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, (LimbId)i, -back + 0.2f * outward, 0f), l.fin);
                 }
                 if (l.gripping) l.paw.rotation = l.graspRotation;
                 if (l.digits != null)
                     l.digits.localRotation = l.gripping ? Quaternion.AngleAxis(19f * brain.controls.Cradle,
                         Vector3.Cross(l.fingersLocal, l.palmLocal)) * l.digitsRest : l.digitsRest;
-                bool limitTurn = surfaceRibbon || (onArc && !l.gripping);
+                float paddle = l.gripping ? 0f : Mathf.Max(engaged, l.fin) * (1f - supine);
+                bool limitTurn = surfaceRibbon || (onArc && !l.gripping) || paddle > 1e-3f;
                 if (limitTurn)
                 {
-                    // Near a reversal of the sweep the palm's target can switch sides.
-                    // Limit that swivel in chest space, without lagging the body's bank.
                     Quaternion target = Quaternion.Inverse(l.girdle.rotation) * l.paw.rotation;
-                    l.previousPalm = l.previousPalmReady
-                        ? Quaternion.RotateTowards(l.previousPalm, target, 640f * Time.deltaTime) : target;
+                    l.previousPalm = l.previousPalmReady ? FollowPalm(l, target, paddle, Time.deltaTime) : target;
                     l.paw.rotation = l.girdle.rotation * l.previousPalm;
                 }
                 l.previousPalmReady = limitTurn;
@@ -1504,20 +1502,38 @@ namespace OtterLocomotion
             return Quaternion.AngleAxis(Mathf.Clamp(rotation, -58f, 58f), direction) * aligned;
         }
 
-        // A paddling paw (ForePaddle): square to its sweep, the palm pressing on the water and the fingers out along the
-        // arm; edge-on through the recovery, the fingers leading and the palm toward the body. The wrist turns it only so
-        // far from where the forearm carries it.
-        private Quaternion Feathered(in Limb l, Vector3 sweep, float press)
+        // Limit swivel in chest space so a bank carries the whole paw. When
+        // the elbow opens quickly, carry the fingers with it before rolling
+        // the pad. Otherwise the smoothing itself folds the wrist backwards.
+        private static Quaternion FollowPalm(in Limb l, Quaternion target, float paddle, float dt)
         {
-            KickAxes(l, out _, out _, out var outward, out _);
+            const float swivelRate = 640f, carriedRate = 840f;
+            Quaternion previous = l.previousPalm;
+            if (paddle < 1e-3f) return Quaternion.RotateTowards(previous, target, swivelRate * dt);
+
+            Vector3 arm = l.girdle.InverseTransformDirection(l.paw.position - l.ik.mid.bone.position).normalized;
+            Vector3 tip = previous * l.fingerAxis;
+            float slack = Mathf.Lerp(15f, 45f, l.square);
+            Vector3 allowed = Vector3.RotateTowards(arm, tip, slack * Mathf.Deg2Rad, 0f);
+            Quaternion carried = Quaternion.Slerp(previous, Quaternion.FromToRotation(tip, allowed) * previous, paddle);
+            Quaternion rolled = Quaternion.RotateTowards(carried, target, swivelRate * dt);
+            return Quaternion.RotateTowards(previous, rolled, carriedRate * dt);
+        }
+
+        // The wrist travels back around the arc on recovery. Its velocity
+        // reverses, but the fingers stay on the extension of the forearm.
+        private Quaternion Feathered(in Limb l, LimbId id, Vector3 sweep, float press)
+        {
             // the sweep is as long as the paddle is taken up: fading in and out, shorter than normalized keeps (1e-5)
             sweep /= sweep.magnitude;
-            Vector3 along = Vector3.ProjectOnPlane(l.paw.position - l.ik.root.bone.position, sweep);
-            Vector3 inward = Vector3.ProjectOnPlane(-outward, sweep);
-            if (along.sqrMagnitude < 1e-10f || inward.sqrMagnitude < 1e-10f) return l.paw.rotation;
+            Vector3 arm = (l.paw.position - l.ik.mid.bone.position).normalized;
+            Vector3 along = Vector3.ProjectOnPlane(arm, sweep);
+            if (along.sqrMagnitude < 1e-8f) return l.paw.rotation;
             Quaternion fromPaw = Quaternion.Inverse(Quaternion.LookRotation(l.fingersLocal, l.palmLocal));
             Quaternion square = Quaternion.LookRotation(along, sweep) * fromPaw;
-            Quaternion edgeOn = Quaternion.LookRotation(sweep, inward) * fromPaw;
+            // Roll around the solved forearm to show the narrow edge to the flow.
+            Vector3 edge = OtterRig.Side(id) * Vector3.Cross(sweep, arm);
+            Quaternion edgeOn = Quaternion.LookRotation(arm, edge) * fromPaw;
             return Quaternion.RotateTowards(l.paw.rotation, Quaternion.Slerp(edgeOn, square, press), forePaddle.wristRange);
         }
 
@@ -2244,12 +2260,23 @@ namespace OtterLocomotion
                         shoulder + l.length * Vector3.Lerp(outward + (.8f + 2f * scoop) * back + .15f * belly,
                             .64f * outward + back, cradle), l.grasp);
             }
-            Vector3 sweep = engaged > 0f ? StrokeOffset(i, l, st, Mathf.Repeat(phase + 0.01f, 1f)) - StrokeOffset(i, l, st, phase) : Vector3.zero;
+            Vector3 sweep = Vector3.zero;
+            if (engaged > 0f)
+            {
+                // Sample within one half of the stroke, always in the power
+                // direction. Straddling the turnaround can reverse the pad.
+                float power = Mathf.Clamp(st.powerFraction, .05f, .95f);
+                bool pressing = phase < power;
+                float start = Mathf.Clamp(phase - .005f, pressing ? 0f : power, (pressing ? power : 1f) - .01f);
+                sweep = StrokeOffset(i, l, st, start + .01f) - StrokeOffset(i, l, st, start);
+                if (!pressing) sweep = -sweep;
+            }
             if (curving > 0f)
             {
                 float next = Mathf.Repeat(curve.phase + 0.01f, 1f);
                 Vector3 arc = PaddleWrist(l, curve, next, l.curve, CurveTurnAt(next)) - PaddleWrist(l, curve, curve.phase, l.curve, CurveTurnAt(curve.phase));
-                sweep = Vector3.Lerp(sweep, moved.sqrMagnitude > 1e-12f ? moved.normalized * arc.magnitude : arc, curving);
+                if (moved.sqrMagnitude > 1e-12f) arc = moved.normalized * arc.magnitude;
+                sweep = Vector3.Lerp(sweep, curve.phase < curve.powerFraction ? arc : -arc, curving);
             }
             l.sweep = Vector3.Lerp(sweep, rollSweep, l.rolling);
             float square = Mathf.Lerp(forePaddle.Square(phase, st.powerFraction), forePaddle.Square(curve.phase, curve.powerFraction), curving);

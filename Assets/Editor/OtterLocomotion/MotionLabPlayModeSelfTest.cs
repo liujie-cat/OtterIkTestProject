@@ -146,6 +146,17 @@ namespace OtterLocomotion.EditorTools
                         Check(EditorApplication.ExecuteMenuItem(CoatStudyReview.PreviewMenu), "Missing coat preview menu.");
                     if (sample == 140) live.enabled = true;
                     if (sample is 35 or 102 or 205 or 482 or 700) CheckLive();
+                    if (pictures)
+                    {
+                        if (sample == 190) live.style = CoatStyle.PixelStack;
+                        if (sample == 474) live.style = CoatStyle.PixelMantle;
+                        if (sample is 205 or 482)
+                        {
+                            Picture("live-" + live.style);
+                            Check(live.LayerCount > 0, $"No live {live.style} slices.");
+                            live.style = CoatStyle.Paper;
+                        }
+                    }
                     keys.frame = sample;
                     keys.ScreenPosition = controls.PointerCamera.WorldToScreenPoint(controls.HeadPoint +
                         2 * controls.BodyLength * controls.transform.forward);
@@ -210,6 +221,7 @@ namespace OtterLocomotion.EditorTools
                 }
                 if (sample == toes.Length + 2)
                 {
+                    if (pictures) CheckSlices();
                     review.Show(35, new MotionReview.Look { paper = true, zoom = 2.4f });
                     Picture("ball");
                     return;
@@ -361,11 +373,37 @@ namespace OtterLocomotion.EditorTools
             Debug.Log($"[MotionLab] max replay toe error {worst:G6} m");
         }
 
-        static void Picture(string label)
+        static readonly bool pictures = Environment.GetCommandLineArgs().Contains("-motionPictures");
+
+        static void CheckSlices()
         {
-            if (!Environment.GetCommandLineArgs().Contains("-motionPictures")) return;
+            var look = new MotionReview.Look { paper = true };
+            review.Show(700, look);
+            var baseline = Picture("paper");
+            var shadows = review.skin.shadowCastingMode;
+            foreach (var style in new[] { CoatStyle.PixelStack, CoatStyle.PixelMantle })
+            {
+                look.style = style;
+                review.Show(700, look);
+                var image = Picture(style.ToString());
+                Check(review.LayerCount > 0 && review.skin.shadowCastingMode == shadows,
+                    $"Missing {style} layers or renderer state leak.");
+                int changed = 0;
+                for (int i = 0; i < image.Length; i++)
+                    if (Math.Abs(image[i].r - baseline[i].r) > 5) changed++;
+                Check(changed > 100, $"No visible {style} change.");
+            }
+            look.side = true;
+            review.Show(700, look);
+            Check(review.LayerCount == 0, "Side view must fall back to paper.");
+        }
+
+        static Color32[] Picture(string label)
+        {
+            if (!pictures) return null;
             var cam = Camera.main;
             var prior = RenderTexture.active;
+            var target = cam.targetTexture;
             var rt = RenderTexture.GetTemporary(960, 540, 24);
             var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
             try
@@ -376,10 +414,11 @@ namespace OtterLocomotion.EditorTools
                 tex.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);
                 tex.Apply();
                 File.WriteAllBytes("Library/MotionLabTest/" + label + ".png", tex.EncodeToPNG());
+                return tex.GetPixels32();
             }
             finally
             {
-                cam.targetTexture = null;
+                cam.targetTexture = target;
                 RenderTexture.active = prior;
                 RenderTexture.ReleaseTemporary(rt);
                 Object.Destroy(tex);

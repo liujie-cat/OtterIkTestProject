@@ -46,6 +46,8 @@ namespace OtterLocomotion
         internal float WeightRate { get; private set; }
         /// <summary>On the way through the depth: going under, under, or coming back up.</summary>
         public bool Under => leg != Leg.Afloat;
+        // Level starts at the braking point. Keep the route moving until its tangent is flat.
+        internal bool ChangingDepth => Under && (leg != Leg.Level || Mathf.Abs(slope) > 1e-5f);
         /// <summary>Going under, from rolling onto the belly to the bottom of the plunge, or coming back up.</summary>
         public bool DivingOrSurfacing => leg == Leg.Crest || leg == Leg.Plunge || leg == Leg.Join || leg == Leg.Rise || rolling;
         /// <summary>Under, and the chest has come over the crest's top since going under.</summary>

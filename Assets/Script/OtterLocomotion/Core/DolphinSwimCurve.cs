@@ -36,21 +36,30 @@ namespace OtterLocomotion
         private const float EntryTime = 0.24f;
         private const float Response = 19f;
         private float age, drive, rate;
+        private float paceDrive, paceRate;
         internal float Drive => drive;
+        internal float PaceDrive => paceDrive;
         internal float Rate => rate;
         internal float EntryProgress => Mathf.Clamp01(age / EntryTime);
         internal float Entry => Blend(EntryProgress);
 
-        internal void Begin(float incomingDrive)
+        internal void Begin()
         {
-            this = default;
-            drive = Mathf.Clamp01(incomingDrive);
+            age = rate = paceRate = 0f;
         }
 
-        internal void Step(bool dolphin, float dt)
+        internal void Step(bool dolphin, float dt, bool changingDepth = false)
         {
             age = Mathf.Min(EntryTime, age + dt);
-            float target = dolphin ? 1f : 0f;
+            // Travel can stay on the curve across a gait change. Only Dolphin
+            // adds the travelling wave to the rig.
+            Approach(ref drive, ref rate, dolphin, dt);
+            Approach(ref paceDrive, ref paceRate, dolphin || changingDepth, dt);
+        }
+
+        private static void Approach(ref float drive, ref float rate, bool active, float dt)
+        {
+            float target = active ? 1f : 0f;
             float error = drive - target, slope = rate + Response * error;
             float decay = Mathf.Exp(-Response * dt);
             drive = Mathf.Clamp01(target + (error + slope * dt) * decay);

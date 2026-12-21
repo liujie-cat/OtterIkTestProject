@@ -417,24 +417,34 @@ namespace OtterLocomotion
                 ribbonImpulse += new Vector2(Vector3.Dot(impulse, heading), impulse.y);
                 Vector2 deliveredImpulse = ribbonImpulse * (1f - Mathf.Exp(-Time.fixedDeltaTime / 0.065f));
                 ribbonImpulse -= deliveredImpulse;
-                float paid = deliveredImpulse.x;
-                float set = PhaseSet;
-                if (paid > 0f && set > 0f)
-                {
-                    // Cap the credited wet push, not the body velocity. The short
-                    // powered catch still creates a surge, and drag owns the glide.
-                    float length = controls.BodyLength;
-                    float pace = Vector3.ProjectOnPlane(body.GetPointVelocity(body.position), Vector3.up).magnitude / length;
-                    float target = controls.Gears.SpeedBL;
-                    float room = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.80f * target, 1.09f * target, pace));
-                    float delivered = Mathf.Min(paid, 8f * length * body.mass * Time.fixedDeltaTime * room);
-                    paid = Mathf.Lerp(paid, delivered, Mathf.Clamp01(set / 0.9f));
-                }
-                force = Vector3.up * deliveredImpulse.y + tangent * ((1f - track.RibbonDolphinDrive) * paid);
+                float paid = LimitPush(deliveredImpulse.x, Mathf.Max(PhaseSet / .9f, controls.DivePath.Weight));
+                force = Vector3.up * deliveredImpulse.y + tangent * ((1f - track.RibbonPaceDrive) * paid);
             }
-            else ribbonImpulse = Vector2.zero;
+            else
+            {
+                ribbonImpulse = Vector2.zero;
+                if (controls != null && controls.isActiveAndEnabled && controls.DivePath.Weight > 0f)
+                {
+                    Vector3 heading = Vector3.ProjectOnPlane(body.rotation * Vector3.forward, Vector3.up).normalized;
+                    float push = Vector3.Dot(force, heading);
+                    force += heading * (LimitPush(push, controls.DivePath.Weight) - push);
+                }
+            }
             body.AddForce(force, ForceMode.Impulse);
             impulse = Vector3.zero;
+        }
+
+        // The surface kick fades out underwater, but its thrust budget still
+        // applies. Otherwise steep dives can feed travel back into web thrust.
+        private float LimitPush(float push, float weight)
+        {
+            if (push <= 0f || weight <= 0f) return push;
+            float length = controls.BodyLength;
+            float pace = Vector3.ProjectOnPlane(body.GetPointVelocity(body.position), Vector3.up).magnitude / length;
+            float target = controls.Gears.SpeedBL;
+            float room = target > 0f ? Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.80f * target, 1.09f * target, pace)) : 0f;
+            float delivered = Mathf.Min(push, 8f * length * body.mass * Time.fixedDeltaTime * room);
+            return Mathf.Lerp(push, delivered, weight);
         }
 
         internal void DiscardMotion()

@@ -156,7 +156,7 @@ namespace OtterLocomotion
         /// </summary>
         public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead,
             float surface = float.PositiveInfinity, float floor = float.NegativeInfinity, bool cruiseFlip = false,
-            RigCurvature rig = default)
+            RigCurvature rig = default, bool diveEntry = false)
         {
             this.surface = surface;
             this.floor = floor;
@@ -176,7 +176,7 @@ namespace OtterLocomotion
             if (posed && up != supine)
             {
                 bool continuing = coil.On;
-                BeginRoll(from, target, bodyLength, up, cruiseFlip);
+                BeginRoll(from, target, bodyLength, up, cruiseFlip, diveEntry);
                 if (!continuing && rig.Valid) coil = coil.FitBend(rig.rollLimit);
             }
             posed = true;
@@ -319,7 +319,7 @@ namespace OtterLocomotion
         // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random (a bulge's
         // sweep, way round and where it is furthest out drawn after those), rolling half a turn the way drawn; or, a
         // coil already under way, half a turn more the way it rolls, round a lap more if less than half of one is left
-        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up, bool cruiseFlip)
+        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up, bool cruiseFlip, bool diveEntry)
         {
             if (coil.On)
             {
@@ -343,6 +343,17 @@ namespace OtterLocomotion
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
             float wide = Mathf.Lerp(settings.coilDiameterBL.x, settings.coilDiameterBL.y, (float)chance.NextDouble());
             float length = Size * settings.coilLapBL * bodyLength;
+            if (diveEntry && !up)
+            {
+                // The base screw already pitches toward depth. Swing the roll
+                // sideways so the return half cannot lift the chest back up.
+                float yaw = Vector3.Cross(from.Ahead, target * Vector3.forward).y;
+                if (Mathf.Abs(yaw) > 0.05f) tieBreak = -(int)Mathf.Sign(yaw);
+                float facing = -tieBreak * .5f * Mathf.PI;
+                coil = Coil.Bulge(.5f * wide * bodyLength, facing, 0f, .5f, length,
+                    1f / (settings.minRadiusBL * bodyLength), tieBreak * Mathf.PI);
+                return;
+            }
             if (settings.coilShape != CoilShape.Bulge)
             {
                 // out toward where the body's top turns first, so it falls over into its swing: rolling the positive way

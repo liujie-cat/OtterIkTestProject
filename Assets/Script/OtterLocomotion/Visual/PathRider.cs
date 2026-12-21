@@ -511,6 +511,7 @@ namespace OtterLocomotion
         internal float BackstrokeWeight => SwimControls?.BackstrokeSteering == true ? SwimControls.RibbonEntryShown : 0f;
         internal float BackstrokePose => backstrokePose;
         internal float RibbonDolphinDrive => SwimControls?.RibbonDolphinDrive ?? 0f;
+        internal float RibbonPaceDrive => SwimControls?.RibbonPaceDrive ?? 0f;
         internal float RibbonPronePose => proneRiding;
         // The authored surface kick and its web geometry are not used to drive the dive.
         internal float ProneRibbonPose => proneRiding * (1f - Diving);
@@ -1114,7 +1115,8 @@ namespace OtterLocomotion
             planner.settings = maneuver;
             float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
             float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
-            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor, cruiseFlip, AppliedBend);
+            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor, cruiseFlip, AppliedBend,
+                diveEntry: SentUnder);
             if (planBeforeAdvance) path.Advance(pace * dt);
             coiled |= planner.Coil.On;
             // Finishing the roll's coil does not finish its pitch return. A surface flip

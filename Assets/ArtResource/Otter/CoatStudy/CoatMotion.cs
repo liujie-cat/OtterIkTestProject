@@ -10,6 +10,13 @@ namespace OtterLocomotion
     {
         [SerializeField] SkinnedMeshRenderer coatModel;
         [SerializeField] Material paper, tufts;
+        [SerializeField] Shader sliceShader;
+        public Shader SliceShader => sliceShader;
+        public CoatStyle style;
+        [Range(2f, 4f)] public float pixelSize = 2f;
+        [Range(1f, 3f)] public float layerSpacing = 1f;
+        OtterSlices slices;
+        public int LayerCount => slices?.Count ?? 0;
         [Range(0f, 2f)] public float sheen = .95f;
         public SkinnedMeshRenderer Display => skin;
         SkinnedMeshRenderer source;
@@ -51,6 +58,8 @@ namespace OtterLocomotion
 
         void OnDisable()
         {
+            slices?.Dispose();
+            slices = null;
             if (source) source.forceRenderingOff = wasHidden;
             if (skin)
             {
@@ -217,6 +226,16 @@ namespace OtterLocomotion
             bool hasBall = controls && controls.isActiveAndEnabled && controls.HasFloatBall;
             Apply(skin, props, bib, mantle, signals.Flow, signals.Drift, relief, furCards, faceFur, bellyFur, sheen,
                 hasBall ? controls.FloatBallPosition : Vector3.zero, hasBall ? controls.BallRadius : 0f);
+            if (style != CoatStyle.Paper && controls && sliceShader && sliceShader.isSupported)
+            {
+                slices ??= new OtterSlices(controls.PointerCamera, skin, sliceShader);
+                slices.Set(style, transform.position, controls.BodyLength, pixelSize, layerSpacing);
+            }
+            else if (slices != null)
+            {
+                slices.Dispose();
+                slices = null;
+            }
         }
 
         public static void Apply(SkinnedMeshRenderer skin, MaterialPropertyBlock props, int bib, int mantle,
