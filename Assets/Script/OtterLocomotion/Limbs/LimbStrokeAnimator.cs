@@ -2522,7 +2522,8 @@ namespace OtterLocomotion
         {
             if (!flipper.enabled) return 0f;
             float free = (1f - Mathf.Max(brain.Posture.SupineFraction, Upright)) * (1f - Fluke) * (1f - tuck);
-            return free * Mathf.Clamp01(1f - kicking + .36f * recovery);
+            // Keep the web closer to edge-on as the fuller calf draws forward.
+            return free * Mathf.Clamp01(1f - kicking + 0.25f * recovery);
         }
 
         private float WidthAt(float before, int i, in Limb l, float kicking, float tuck, float surface)

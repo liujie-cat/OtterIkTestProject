@@ -916,7 +916,9 @@ def construct():
     obj.data.attributes.remove(obj.data.attributes['inset'])
     if shore and not land:
         from chest_fold import add_folds
+        from hind_skin import sculpt
         add_folds(obj,rings)
+        sculpt(obj)
     make_atlas()
     bpy.context.view_layer.update()
 

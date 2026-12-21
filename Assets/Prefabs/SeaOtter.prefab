@@ -505,7 +505,7 @@ MonoBehaviour:
     kneeOut: 0.3
     turnover: 0.2
     fullLift: 3
-    lightAmplitude: 0.5
+    lightAmplitude: 0.55
     lightRate: 0.6
     fullRate: 0.9
     sweep: 35
