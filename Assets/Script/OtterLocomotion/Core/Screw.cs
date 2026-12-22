@@ -154,6 +154,11 @@ namespace OtterLocomotion
         /// <summary>How fast the turn changes a distance along the screw (rad/m², in the world).</summary>
         public Vector3 TurnChangeAt(float s)
         {
+            // At a replan the next millimetre belongs to the new aim. Evaluate the
+            // derivative of the composed rotations at the seam itself (see Solve).
+            if (s == 0f)
+                return axis * startChange + restChange + Vector3.Cross(axis * startRate, across + rest)
+                    + Vector3.Cross(across, rest);
             const float H = 1e-3f;
             float a = Mathf.Max(0f, s - H), b = s + H;
             return (TurnAt(b) - TurnAt(a)) / (b - a);

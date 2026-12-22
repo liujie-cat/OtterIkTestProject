@@ -121,11 +121,6 @@ namespace OtterLocomotion
         /// <summary>The way's slope (rise over run) a distance ahead of the chest, seen from above (m).</summary>
         public float Slope(float along) => (Height(along + 0.01f) - Height(along - 0.01f)) / 0.02f;
 
-        /// <summary>Which way the body swims on at a place along it (m ahead of the chest, seen from above): its heading
-        /// (level, unit) tilted up or down the way's slope there, as far as the body is on the way.</summary>
-        public Vector3 Tangent(Vector3 heading, float along) =>
-            Weight > 0f ? Vector3.Slerp(heading, (heading + Vector3.up * Slope(along)).normalized, Weight) : heading;
-
         /// <param name="diving">Sent under (GearMachine.Diving).</param>
         /// <param name="deeper">The dive key held: on down.</param>
         /// <param name="moved">How far the body has swum since the last step, seen from above (m).</param>

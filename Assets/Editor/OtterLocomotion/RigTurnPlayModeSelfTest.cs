@@ -26,6 +26,7 @@ namespace OtterLocomotion.EditorTools
         static OtterControls controls;
         static PathRider rider;
         static LimbStrokeAnimator strokes;
+        static WebThrust webs;
         static float earlySwing, leftSwing, rightSwing;
         static AdvancedTwoBoneIK[] chains;
         static Vector3 forward, origin;
@@ -33,6 +34,7 @@ namespace OtterLocomotion.EditorTools
         static float minLimit, maxLimit;
         static float backDistance, peakCourseError, peakBend, headingAdvance;
         static float leftHipBank, rightHipBank;
+        static Vector2 sweepLeftTurn, sweepRightTurn;
         static Vector3 lastPosition;
 
         public static void Run() => Enter(RigTurnMode.Apply);
@@ -56,6 +58,7 @@ namespace OtterLocomotion.EditorTools
             controls.InputOverride = keys = new Input();
             rider = controls.GetComponent<PathRider>();
             strokes = controls.GetComponent<LimbStrokeAnimator>();
+            webs = controls.GetComponent<WebThrust>();
             earlySwing = leftSwing = rightSwing = 0f;
             rider.rigTurn.mode = (RigTurnMode)mode;
             chains = OtterRig.FindLimbChains(controls.transform);
@@ -63,9 +66,10 @@ namespace OtterLocomotion.EditorTools
             origin = controls.transform.position;
             minLimit = float.PositiveInfinity;
             maxLimit = 0f;
+            sweepLeftTurn = sweepRightTurn = Vector2.zero;
             backDistance = peakCourseError = peakBend = headingAdvance = 0f;
             leftHipBank = rightHipBank = 0f;
-            csv = new StringBuilder("frame,gait,aim,yaw,x,z,left,right,ribbonK,kneeL,kneeR,lumbar,chest\n");
+            csv = new StringBuilder("frame,gait,aim,yaw,x,z,left,right,ribbonK,kneeL,kneeR,lumbar,chest,ankleSweepL_BL,ankleSweepR_BL,pushL_N,pushR_N\n");
             new GameObject("Rig turn test").AddComponent<MotionLabTick>().tick = Step;
         }
 
@@ -93,6 +97,7 @@ namespace OtterLocomotion.EditorTools
                 float Swing(int i) => Mathf.Asin(Mathf.Clamp(nodes[i].InverseTransformDirection(nodes[i + 1].forward).x, -1f, 1f)) * Mathf.Rad2Deg;
                 float k = 1f / (controls.DolphinTurnRadiusBL * controls.RibbonLength);
                 var gait = controls.Gears.Gait;
+                var sweep = new Vector2(strokes.HindSweepBend(LimbId.HL), strokes.HindSweepBend(LimbId.HR)) / controls.BodyLength;
                 if (f >= 155 && f < 460)
                 {
                     if (!controls.BackstrokeSteering || gait != Gait.SupineAlternate)
@@ -100,6 +105,8 @@ namespace OtterLocomotion.EditorTools
                     // Supine, HL is on the right. Allow the bend to reach the hips before the
                     // inside leg opens, even when the pointer reverses in a single tick.
                     bool right = f < 305;
+                    if (right) sweepRightTurn = Vector2.Max(sweepRightTurn, sweep);
+                    else sweepLeftTurn = Vector2.Max(sweepLeftTurn, sweep);
                     float swing = strokes.KickYaw(right ? LimbId.HL : LimbId.HR);
                     if (f - (right ? 155 : 305) < 10) earlySwing = Mathf.Max(earlySwing, Mathf.Abs(swing));
                     if (right) rightSwing = Mathf.Max(rightSwing, swing);
@@ -116,7 +123,7 @@ namespace OtterLocomotion.EditorTools
                         headingAdvance = backDistance;
                 }
                 lastPosition = pos;
-                csv.AppendLine(FormattableString.Invariant($"{f},{gait},{angle},{yaw},{pos.x},{pos.z},{bend.limit.x},{bend.limit.y},{k},{Knee(LimbId.HL)},{Knee(LimbId.HR)},{Swing(1)},{Swing(2)}"));
+                csv.AppendLine(FormattableString.Invariant($"{f},{gait},{angle},{yaw},{pos.x},{pos.z},{bend.limit.x},{bend.limit.y},{k},{Knee(LimbId.HL)},{Knee(LimbId.HR)},{Swing(1)},{Swing(2)},{sweep.x},{sweep.y},{webs.Push(LimbId.HL)},{webs.Push(LimbId.HR)}"));
                 if (f >= 90)
                 {
                     if (!bend.Valid || !(bend.limit.x > 0f && bend.limit.y > 0f) || !float.IsFinite(yaw))
@@ -138,6 +145,13 @@ namespace OtterLocomotion.EditorTools
                 if (earlySwing > .1f * strokes.hindTurn.innerYaw || Mathf.Min(leftSwing, rightSwing) <= strokes.hindTurn.outerYaw)
                     throw new Exception($"Backstroke kick started too early or stayed flat. First 0.2s {earlySwing:F1}°, L/R {leftSwing:F1}°/{rightSwing:F1}°.");
                 Debug.Log($"[Backstroke] initial swing {earlySwing:F1}°, peak L/R {leftSwing:F1}°/{rightSwing:F1}°.");
+                // A turning body and a rotated foot can still hide a straight ankle path.
+                Debug.Log($"[Backstroke] ankle sweep HL/HR in BL, left turn {sweepLeftTurn:F4}, right turn {sweepRightTurn:F4}.");
+                var both = Vector2.Min(sweepLeftTurn, sweepRightTurn);
+                if (!(both.x > .001f && both.y > .001f))
+                    throw new Exception("A backstroke ankle lost its hip-path correction during a turn.");
+                if (!(sweepLeftTurn.x > sweepLeftTurn.y && sweepRightTurn.y > sweepRightTurn.x))
+                    throw new Exception("The outside ankle did not switch sides with the bend.");
                 if (peakCourseError > 6f || pace < 0.95f || headingAdvance < 0.9f || peakBend < 0.5f)
                     throw new Exception($"Backstroke course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");
                 Debug.Log($"[Backstroke] course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");

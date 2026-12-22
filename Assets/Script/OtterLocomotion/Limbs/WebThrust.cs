@@ -42,11 +42,6 @@ namespace OtterLocomotion
         public float sampleTime = 0.0025f;
         [Tooltip("Shortest stretch of time the webs' motion is read over (s): shorter frames are taken together with the ones after them, so a pose that jumps within a frame (a foot flicked over, the body laid along a new way) moves the web through the water no faster than at about 80 frames a second, however fast the display draws.")]
         public float shortestFrame = 0.012f;
-        [Tooltip("Count the body's swing about its centre in a turn as web motion through the water. OtterControls " +
-                 "turns the body rigidly, sweeping the hind feet sideways far faster than a real otter's, whose hindquarters " +
-                 "follow its path through the bend; a web slanted to that sweep is pushed back and the otter stalls in every " +
-                 "turn. Off, the webs move through the water with the body's travel and their own strokes.")]
-        public bool sweptByTurn = false;
         [Tooltip("How hard the webs' push up and down heaves the body (0 = not at all, 1 = as they push); none in the dolphin wave, rolling over, through a maneuver or under water, where the body rides the track or the way it swims along (PathRider).")]
         public float heave = 1f;
         [Tooltip("How hard the dolphin wave drives the body on top of the webs at full drive (N): the whole body's undulation pushing on the water, which the webs alone do not model and without which the wave's slow beat would not hold the sprint. It surges with each beat, by this share of its mean either way, most as the fluke sweeps down (cycles into the beat), so the body gathers way with every stroke.")]
@@ -57,7 +52,7 @@ namespace OtterLocomotion
         private class Web
         {
             public LimbId limb;
-            public Transform bone, hip, ankle;
+            public Transform bone, ankle;
             public Vector3 normalLocal, centerLocal, previous, previousAnkle;
             /// <summary>The web over the last frames, the latest last: its mean velocity through each of the last two
             /// (m/s) and how long each ran (s), its normal at the end of each of the last three, and its spread and share
@@ -83,8 +78,8 @@ namespace OtterLocomotion
         private Vector3 impulse;
         private Vector2 ribbonImpulse; // Along the ribbon and vertical; no second steering impulse.
         private bool started;
-        private Vector3 previousPivot, previousHeading, previousHipsOff, previousWayOff, previousHipsWay;
-        private float previousRaised, lead, unread;
+        private Vector3 previousPivot, previousHeading, previousHipsOff;
+        private float previousRaised, unread;
         private float cruisePushBlend;
         private Quaternion previousHips;
 
@@ -175,7 +170,7 @@ namespace OtterLocomotion
                         // a flat spread of points: its width is about sqrt(12) standard deviations each way
                         webs[k] = new Web
                         {
-                            limb = limb, bone = bone, hip = ik.root.bone, ankle = ik.end.bone,
+                            limb = limb, bone = bone, ankle = ik.end.bone,
                             normalLocal = normal, centerLocal = center, area = 12f * extents.y * extents.z,
                             points = skin != null ? skin.Select(bone.InverseTransformPoint).ToArray() : new[] { center },
                         };
@@ -208,7 +203,7 @@ namespace OtterLocomotion
             var root = body.transform;
             Vector3 pivot = root.position, facing = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
             // where each web would be had the body only travelled since last frame, not swung round
-            Quaternion swing = sweptByTurn || previousHeading == Vector3.zero ? Quaternion.identity : Quaternion.FromToRotation(previousHeading, facing);
+            Quaternion swing = previousHeading == Vector3.zero ? Quaternion.identity : Quaternion.FromToRotation(previousHeading, facing);
             // diving, the body glides up and down its way through the depth, the webs trailing along it behind: that is
             // no stroke of theirs through the water; nor, held to the path (PathRider.Held), the way it is carried up and
             // down and across its heading, as far as it is held
@@ -217,10 +212,9 @@ namespace OtterLocomotion
             float trailing = track != null && track.isActiveAndEnabled ? track.HipsOnManeuver : 0f;
             PathPoint hip = default;
             bool onRibbon = track != null && track.FollowingCurve;
-            bool hasHipStation = onRibbon && track.TryHipSweep(0f, out hip, out _);
-            float legacyDiveShare = hasHipStation ? 0f : diving;
-            float ribbon = onRibbon ? Mathf.Max(Mathf.Max(track.SurfacePronePose, hasHipStation ? diving : 0f), track.BackstrokeWeight) : 0f;
-            float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), ribbon);
+            bool hasHipStation = track != null && track.TryHipSweep(0f, out hip, out _);
+            float ribbon = onRibbon ? Mathf.Max(Mathf.Max(track.SurfacePronePose, diving), track.BackstrokeWeight) : 0f;
+            float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), Mathf.Max(diving, ribbon));
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
@@ -229,40 +223,23 @@ namespace OtterLocomotion
             float raised = periscope != null && periscope.isActiveAndEnabled ? periscope.Raised : 0f;
             Quaternion stand = Quaternion.AngleAxis((previousRaised - raised) * (1f - hipsLying), root.right);
             Vector3 hang = chest != null ? chest.position : pivot;
-            // rolling over, the hips turn round the body's length, carrying the legs round with them, and as far as the
-            // body is held to the path or the hips still swim a maneuver's way after it (PathRider.HipsOnManeuver),
-            // every way it turns them and wherever it takes them off the body's middle: none of it a stroke; nor, as far
-            // as the body is on its way through the depth and the hips are past any maneuver's way, the way's bends
-            // taking the hips round after the chest, over the crest, down the plunge and up the rise, pitching them with
-            // its slope where they are and drawing them in, up and down off the chest, which would whip the webs through
-            // the water the faster the faster the body swims on: the strokes, the wave and the turns are still their own
-            // Only the legacy depth track needs a separate projection. With a
-            // ribbon station, the actual hip transform is the carry instead.
-            var dive = legacyDiveShare > 1e-3f ? controls.DivePath : null;
-            lead = Vector3.Dot(pivot - body.position, heading);
-            float alongHips = dive != null && hips != null && chest != null ? Vector3.Dot(hips.position - chest.position, heading) : 0f;
-            Vector3 wayOff = dive != null ? alongHips * heading + Vector3.up * (dive.Height(alongHips + lead) - dive.Height(lead)) : Vector3.zero;
-            Vector3 hipsWay = dive != null ? (heading + Vector3.up * dive.Slope(alongHips + lead)).normalized : Vector3.zero;
+            // The rig already follows the dive curve. Subtract its measured hip motion once,
+            // including the portion of a roll still travelling toward the hind legs.
             Vector3 hipsOff = hips != null ? hips.position - pivot : Vector3.zero;
-            bool carryDepth = dive != null && previousHipsWay != Vector3.zero;
-            Vector3 depthCarry = carryDepth ? legacyDiveShare * (wayOff - swing * previousWayOff) : Vector3.zero;
-            Vector3 carried = Vector3.Lerp(depthCarry, hipsOff - swing * previousHipsOff, hipsLying);
-            Quaternion bent = carryDepth ? Quaternion.Slerp(Quaternion.identity,
-                Quaternion.FromToRotation(swing * previousHipsWay, hipsWay), legacyDiveShare * (1f - trailing)) : Quaternion.identity;
+            Vector3 carried = (hipsOff - swing * previousHipsOff) * hipsLying;
             Quaternion turned = hips != null ? hips.rotation * Quaternion.Inverse(previousHips) : Quaternion.identity;
             // The ribbon hips carry the foot in world space. Root yaw was applied above, so only
             // the residual hip turn belongs here; otherwise a sharp turn is counted as a kick.
             Quaternion hipTurn = Quaternion.Slerp(turned, turned * Quaternion.Inverse(swing), ribbon);
-            Quaternion roll = bent * Quaternion.Slerp(Twist(turned, heading), hipTurn, hipsLying);
+            Quaternion roll = Quaternion.Slerp(Twist(turned, heading), hipTurn, hipsLying);
             Vector3 rollAbout = hips != null ? hips.position : pivot;
             float wave = animator != null && animator.isActiveAndEnabled ? animator.Fluke : 0f;
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave)) * (1f - ribbon);
             float standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
-            float cruiseShare = routeOwned || controls == null ? 0f : onRibbon
-                ? track.SurfacePronePose : controls.SurfaceProneCruise ? 1f : 0f;
+            float cruiseShare = !routeOwned && onRibbon ? track.SurfacePronePose : 0f;
             cruisePushBlend = Mathf.MoveTowards(cruisePushBlend, cruiseShare, dt / 0.15f);
             // The short phase-set kick sheds flow around its edges at high sweep
-            // speeds. Keep the higher speed limit and boost for the legacy hinge.
+            // speeds. Crossfade the additional surface push as the web sets.
             float set = PhaseSet;
             float setFlowLimit = (controls != null ? controls.BodyLength : 0.4f) * 3.4f;
             float flowLimit = Mathf.Lerp(maxWebSpeed, Mathf.Min(maxWebSpeed, setFlowLimit), set);
@@ -313,7 +290,7 @@ namespace OtterLocomotion
                 w.previous = p;
                 w.previousAnkle = ankle;
                 w.frames = Mathf.Min(w.frames + 1, 3);
-                Vector3 way = hasHipStation ? Vector3.Slerp(heading, hip.Ahead, Mathf.Max(diving, back)) : Way(w, heading);
+                Vector3 way = hasHipStation ? Vector3.Slerp(heading, hip.Ahead, Mathf.Max(diving, back)) : heading;
                 w.push = wetResume * Vector3.Dot(f, way);
                 if (w.push > 0f) w.push *= kickGain;
                 // A feathering web lets the flow slip during its recovery. Keep
@@ -330,8 +307,6 @@ namespace OtterLocomotion
             previousHeading = facing;
             previousRaised = raised;
             previousHipsOff = hipsOff;
-            previousWayOff = wayOff;
-            previousHipsWay = hipsWay;
             if (hips != null) previousHips = hips.rotation;
             // During a jump this is telemetry only. PathRider reads fixed-step stroke intent
             // for curve pace; no render-sampled impulse is applied or carried across release.
@@ -373,15 +348,6 @@ namespace OtterLocomotion
             float size = Mathf.Sqrt(twist.x * twist.x + twist.y * twist.y + twist.z * twist.z + twist.w * twist.w);
             if (size < 1e-6f) return Quaternion.identity;
             return new Quaternion(twist.x / size, twist.y / size, twist.z / size, twist.w / size);
-        }
-
-        // which way a web drives the body on: along the heading; diving, along the body's way down or up at its hip,
-        // which the legs pitch with, the body keeping its pace seen from above as the way takes it through the depth
-        private Vector3 Way(Web w, Vector3 heading)
-        {
-            if (controls == null || !controls.isActiveAndEnabled || chest == null || w.hip == null) return heading;
-            if (controls.DivePath.Weight <= 0f) return heading;
-            return controls.DivePath.Tangent(heading, Vector3.Dot(w.hip.position - chest.position, heading) + lead);
         }
 
         // the share of the web's skin below the surface

@@ -638,10 +638,8 @@ MonoBehaviour:
   lightPulse: 0.6
   fullPulse: 1
   pulseLength: 0.8
-  surfaceCruisePulse: 0.55
   supinePulse: 0
   pulsesOff: 0.5
-  archLength: 0.4
 --- !u!114 &531350608452581864
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -754,7 +752,6 @@ MonoBehaviour:
   areaScale: 1.12
   surfacePronePush: 2.1
   maxWebSpeed: 4
-  sweptByTurn: 0
   heave: 1
   wavePush: 0.8
   waveSurge: 0.6

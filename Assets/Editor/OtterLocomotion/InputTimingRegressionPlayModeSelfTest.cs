@@ -77,7 +77,7 @@ namespace OtterLocomotion.EditorTools
         static AdvancedTwoBoneIK[] ballForeChains;
         static System.Reflection.MethodInfo effectiveForeStroke;
         static AdvancedTwoBoneIK[] sweepChains;
-        static System.Reflection.MethodInfo lastSolvedPaw, hindSweepBend, foreSlip, braceWeight;
+        static System.Reflection.MethodInfo lastSolvedPaw, foreSlip, braceWeight;
         static readonly float[] sweepHind = new float[4], sweepFore = new float[2], sweepBrace = new float[2];
         static float traceError, rearGap, settledSlip, settledBrace;
         static int solvedPawMask;
@@ -479,7 +479,6 @@ namespace OtterLocomotion.EditorTools
             type.GetField("insideBraceStrength")?.SetValue(strokeAnimator, mode == 14 ? 0.65f : 0f);
             const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             lastSolvedPaw = type.GetMethod("TryLastSolvedPaw", flags);
-            hindSweepBend = type.GetMethod("HindSweepBend", flags);
             foreSlip = type.GetMethod("ForeSlip", flags);
             braceWeight = type.GetMethod("InsideBraceWeight", flags);
             // Chains may not be enabled until Start; find them during the first measured turn.
@@ -527,7 +526,7 @@ namespace OtterLocomotion.EditorTools
             sweepFore[direction] = Mathf.Max(sweepFore[direction], ReadSweep(foreSlip, outer) / length);
             sweepBrace[direction] = Mathf.Max(sweepBrace[direction], ReadSweep(braceWeight, inner));
             for (int i = 0; i < 2; i++)
-                sweepHind[2 * direction + i] = Mathf.Max(sweepHind[2 * direction + i], ReadSweep(hindSweepBend, (LimbId)(i + 2)) / length);
+                sweepHind[2 * direction + i] = Mathf.Max(sweepHind[2 * direction + i], strokeAnimator.HindSweepBend((LimbId)(i + 2)) / length);
         }
 
         static void SetUpTurnBones()

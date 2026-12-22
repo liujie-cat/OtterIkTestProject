@@ -139,14 +139,16 @@ namespace OtterLocomotion
             return Mathf.Lerp(pathAt[next - 1], pathAt[next], Mathf.InverseLerp(baseAt[next - 1], baseAt[next], b));
         }
 
-        /// <summary>The way last planned where a path's present is now: its frame, how fast that turns along the way
-        /// (rad/m) and how fast that changes (rad/m²; Coil.Way). False until it is planned.</summary>
-        public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 change)
+        /// <summary>Actual frame and turn on the swung path, and the base screw's
+        /// turn derivative carried into the next solve. False before the first plan.</summary>
+        public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 baseChange)
         {
             frame = path.Present.frame;
-            turn = change = Vector3.zero;
+            turn = baseChange = Vector3.zero;
             if (!planned) return false;
-            coil.Way(screw, BaseAlong(path.Travelled - plannedAt), out frame, out turn, out change);
+            float b = BaseAlong(path.Travelled - plannedAt);
+            coil.Way(screw, b, out frame, out turn);
+            baseChange = screw.TurnChangeAt(b);
             return true;
         }
 

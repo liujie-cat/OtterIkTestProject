@@ -10,7 +10,7 @@ namespace OtterLocomotion.Testing
     /// its belly's in their own colours, arrows along it the way the belly faces, the way swum (locked) dimmer than the
     /// way ahead (planned afresh every step), and the dolphin wave laid over it, the way under the wave a grey line.
     /// The pointer on the water outside the ring round the cube is where it heads; W rolls it onto the belly, S onto
-    /// the back, Space dives and comes back up, E starts and stops the wave, 1/2/3 swim slow, cruise and sprint, P
+    /// the back at the surface, Space dives and comes back up, E starts and stops the wave, 1/2/3 swim slow, cruise and sprint, P
     /// holds it where it is (the way ahead still planned), R starts again. Measured as it goes: how far anything
     /// already swum has moved since (nothing, the past being locked), the sharpest bend behind and ahead, and where
     /// each way planned afresh takes over from the one before at the cube, how far apart their frames, turns and
@@ -33,7 +33,7 @@ namespace OtterLocomotion.Testing
         public float bodyLength = 0.438f;
         [Tooltip("How fast the cube swims (body lengths/s), and what 1, 2 and 3 set it to.")]
         public float speedBL = 1.2f;
-        public float slowBL = 0.8f, cruiseBL = 1.2f, sprintBL = 2f;
+        public float slowBL = 1.15f, cruiseBL = 1.2f, sprintBL = 2f;
         public bool startSupine = true;
         [Tooltip("The pointer guides from outside this ring round the cube (body lengths); inside it the cube keeps its heading.")]
         public float ringBL = 0.6f;
@@ -82,7 +82,7 @@ namespace OtterLocomotion.Testing
 
         private SwimPath path;
         private ManeuverPlanner planner;
-        private bool supine, diving, waving, guided, paused;
+        private bool supine, diving, rising, waving, guided, paused;
         private Vector3 heading, aim;
         private Quaternion target;
         // the wave's share from each change on: (Travelled, share)
@@ -115,20 +115,20 @@ namespace OtterLocomotion.Testing
         /// <summary>The sharpest the way bends within a body length behind and ahead of the cube (1/m).</summary>
         public float BendBehind { get; private set; }
         public float BendAhead { get; private set; }
-        /// <summary>Where the way planned afresh takes over from the one before, at the cube: how far the frame it
-        /// starts in is turned from the frame the one before had there (deg), how far apart their turns are there
-        /// (rad/m), and how far apart the turns' changes (rad/m²): a corner, a bend starting short, a jolt in the bend.
-        /// Only the grid the path keeps its points on, a centimetre apart, should part them at all.</summary>
+        /// <summary>Frame and turn differences on the swept path at a replan (degrees and rad/m),
+        /// turn derivative difference on the base screw (rad/m²), and the predicted change in
+        /// pose one simulation step ahead (degrees).</summary>
         public float SeamTurn { get; private set; }
         public float SeamBend { get; private set; }
-        public float SeamChange { get; private set; }
+        public float BaseChange { get; private set; }
+        public float NextStepDegrees { get; private set; }
         /// <summary>How far the screw's end is from the aim (m).</summary>
         public float Miss { get; private set; }
         public float WorstDrift { get; private set; }
         public float WorstDriftTurn { get; private set; }
         public float WorstSeamTurn { get; private set; }
         public float WorstSeamBend { get; private set; }
-        public float WorstSeamChange { get; private set; }
+        public float WorstBaseChange { get; private set; }
         public float WorstBend { get; private set; }
         /// <summary>Everything drawn.</summary>
         public Bounds Drawn => ribbon != null ? ribbon.bounds : default;
@@ -169,7 +169,7 @@ namespace OtterLocomotion.Testing
             path = new SwimPath(pastBL * bodyLength);
             planner = new ManeuverPlanner(seed) { settings = maneuver };
             supine = startSupine;
-            diving = waving = guided = false;
+            diving = rising = waving = guided = false;
             heading = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
             heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Vector3.forward;
             target = PathPoint.Facing(heading, supine, Quaternion.LookRotation(heading));
@@ -178,8 +178,8 @@ namespace OtterLocomotion.Testing
             waveChanges.Clear();
             under.Clear();
             trail.Clear();
-            Drift = DriftTurn = SeamTurn = SeamBend = SeamChange = BendBehind = BendAhead = Miss = 0f;
-            WorstDrift = WorstDriftTurn = WorstSeamTurn = WorstSeamBend = WorstSeamChange = WorstBend = 0f;
+            Drift = DriftTurn = SeamTurn = SeamBend = BaseChange = NextStepDegrees = BendBehind = BendAhead = Miss = 0f;
+            WorstDrift = WorstDriftTurn = WorstSeamTurn = WorstSeamBend = WorstBaseChange = WorstBend = 0f;
         }
 
         /// <summary>Swims a step on (s) with these controls, plans the way ahead afresh, measures and draws it.</summary>
@@ -189,9 +189,18 @@ namespace OtterLocomotion.Testing
             if (c.gear == 1) speedBL = slowBL;
             else if (c.gear == 2) speedBL = cruiseBL;
             else if (c.gear == 3) speedBL = sprintBL;
-            if (c.belly) supine = false;
-            if (c.back) supine = true;
-            if (c.dive) diving = !diving;
+            if (c.dive)
+            {
+                diving = !diving;
+                rising = !diving;
+            }
+            // The geometry lab has no GearMachine. Respect the same surface-only
+            // backstroke boundary, including the ascent to the surface.
+            if (rising && !c.dive && planner.Base(path).position.y >= -0.01f) rising = false;
+            bool submerged = diving || rising;
+            if (submerged) speedBL = Mathf.Max(speedBL, cruiseBL);
+            if (submerged || c.belly) supine = false;
+            else if (c.back) supine = true;
             if (c.wave)
             {
                 waving = !waving;
@@ -223,6 +232,10 @@ namespace OtterLocomotion.Testing
             float pitch = Mathf.Clamp(Mathf.Atan2(rise - half * present.Ahead.y, bodyLength + half), -maxPitch * Mathf.Deg2Rad, maxPitch * Mathf.Deg2Rad);
             target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
             bool had = planner.Way(path, out Quaternion wasFrame, out Vector3 wasTurn, out Vector3 wasChange);
+            // Compare the two predictions at equal travelled distance. A re-aim may
+            // change the future, but should not snap the pose on the next frame.
+            float step = Mathf.Min(swum, path.FutureLength);
+            Quaternion predicted = path.Sample(step).frame;
             planner.settings = maneuver;
             SuggestedBend = default;
             if (rigTurn != null && rigTurn.mode != RigTurnMode.Off && chordsBL != null)
@@ -238,7 +251,10 @@ namespace OtterLocomotion.Testing
                 planner.Way(path, out Quaternion nowFrame, out Vector3 nowTurn, out Vector3 nowChange);
                 SeamTurn = Quaternion.Angle(wasFrame, nowFrame);
                 SeamBend = (wasTurn - nowTurn).magnitude;
-                SeamChange = (wasChange - nowChange).magnitude;
+                BaseChange = (wasChange - nowChange).magnitude;
+                // Quaternion.Angle rounds small differences to zero.
+                Quaternion delta = path.Sample(step).frame * Quaternion.Inverse(predicted);
+                NextStepDegrees = 2f * Mathf.Rad2Deg * Mathf.Atan2(new Vector3(delta.x, delta.y, delta.z).magnitude, Mathf.Abs(delta.w));
             }
             Measure();
             Draw();
@@ -317,7 +333,7 @@ namespace OtterLocomotion.Testing
             WorstDriftTurn = Mathf.Max(WorstDriftTurn, DriftTurn);
             WorstSeamTurn = Mathf.Max(WorstSeamTurn, SeamTurn);
             WorstSeamBend = Mathf.Max(WorstSeamBend, SeamBend);
-            WorstSeamChange = Mathf.Max(WorstSeamChange, SeamChange);
+            WorstBaseChange = Mathf.Max(WorstBaseChange, BaseChange);
             WorstBend = Mathf.Max(WorstBend, BendBehind);
         }
 
@@ -520,12 +536,12 @@ namespace OtterLocomotion.Testing
             var m = planner.Maneuvering ? $"机动中  边 {planner.Side:+0;-0}  大小 {planner.Size:F2}"
                 + (coil.On ? $"  弹簧圈 宽 {2f * coil.radius:F2} m，转了 {coil.round.Now / (2f * Mathf.PI):F2}/{coil.round.total / (2f * Mathf.PI):F0} 圈，翻了 {coil.roll.Now * Mathf.Rad2Deg:F0}/{coil.roll.total * Mathf.Rad2Deg:F0}°，还剩 {coil.end:F2} m" : "") : "—";
             string text =
-                "W 趴着   S 仰着   空格 下潜/上浮   E 海豚波   1/2/3 慢/巡航/冲刺   P 暂停   R 重来   滚轮 缩放\n" +
-                $"{(supine ? "仰泳" : "俯泳")}   {speedBL:F1} 身长/秒   {(diving ? "下潜" : "水面")}   {(waving ? "海豚波" : "")}{(paused ? "   暂停" : "")}\n" +
+                "W 趴着   S 水面仰泳   空格 下潜/上浮   E 海豚波   1/2/3 慢/巡航/冲刺   P 暂停   R 重来   滚轮 缩放\n" +
+                $"{(supine ? "仰泳" : "俯泳")}   {speedBL:F1} 身长/秒   {(diving ? "下潜" : rising ? "上浮" : "水面")}   {(waving ? "海豚波" : "")}{(paused ? "   暂停" : "")}\n" +
                 $"机动：{m}\n" +
                 $"螺旋：长 {planner.Screw.Length:F2} m  转 {Mathf.Abs(planner.Screw.Angle) * Mathf.Rad2Deg:F0}°  终点离瞄准点 {Miss:F2} m\n" +
                 $"走过的点移动：{Drift * 1000f:F3} mm、转动 {DriftTurn:F3}°（最多 {WorstDrift * 1000f:F3} mm、{WorstDriftTurn:F3}°）\n" +
-                $"接头：朝向差 {SeamTurn:F3}°（最多 {WorstSeamTurn:F3}）  转速差 {SeamBend:F3}/m（最多 {WorstSeamBend:F3}）  转速变化差 {SeamChange:F2}/m²（最多 {WorstSeamChange:F2}）\n" +
+                $"接头：朝向差 {SeamTurn:F3}°（最多 {WorstSeamTurn:F3}）  转速差 {SeamBend:F3}/m（最多 {WorstSeamBend:F3}）  基线转速变化差 {BaseChange:F2}/m²（最多 {WorstBaseChange:F2}）\n" +
                 $"最急的弯：身后 {BendBehind:F1}/m（最多 {WorstBend:F1}）  身前 {BendAhead:F1}/m  上限 {1f / Mathf.Max(1e-3f, maneuver.minRadiusBL * bodyLength):F1}/m";
             var bend = SuggestedBend;
             if (bend.Valid)

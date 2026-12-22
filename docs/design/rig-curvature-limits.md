@@ -1,6 +1,6 @@
 # 从脊柱活动范围反推游动曲率
 
-基线是 `feat/dolphin-jump` 的 `e775d18`。从水平转向开始，逐步接入下潜和翻身。鼠标决定目标朝向，控制器按可用曲率决定每米能转多少。保持速度和泳姿相同，后腿收拢时可用曲率更大，腿伸展时走更宽的弧线。若原规划器给出的弯已经够宽，就沿用它。
+鼠标决定目标朝向，控制器按可用曲率决定每米能转多少。保持速度和泳姿相同，后腿收拢时可用曲率更大，腿伸展时走更宽的弧线。若原规划器给出的弯已经够宽，就沿用它。
 
 ## 在 Unity 里看
 
@@ -31,7 +31,7 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 
 ## 仰泳和姿态切换
 
-- **仰泳**。水面交替蹬腿时，[控制器](../../Assets/Script/OtterLocomotion/Controls/OtterControls.cs) 用实际游过的距离推进曲线，胸和髋跟随走过的弧线。后腿外摆跟随髋部和胸部在已游过的路径上的切线夹角。脚踝在各自蹬水的位置读取弧线，按髋部当前的朝向区分内外侧。仰泳时左腿位于行进方向的右侧。Slow 档目标从 0.8 调到 1.15 身长/秒，后蹼入水时的正向推力系数调到 1.75，速度仍受蹬水节奏和阻力影响。
+- **仰泳**。水面交替蹬腿时，[控制器](../../Assets/Script/OtterLocomotion/Controls/OtterControls.cs) 用实际游过的距离推进曲线，胸和髋跟随走过的弧线。后腿外摆跟随髋部和胸部在已游过的路径上的切线夹角。脚踝在各自蹬水的位置读取弧线，按髋部当前的朝向区分内外侧。仰泳时左腿位于行进方向的右侧。Slow 档目标为 1.15 身长/秒，后蹼入水时的正向推力倍率由 `WebThrust.backstrokePush` 控制（默认 1.08），速度仍受蹬水节奏和阻力影响。
 - **下潜**。按髋到胸的顺序，**Pitch Degrees** 配置每个关节背屈和腹屈的角度，默认值为 (21°, 23°) 和 (24°, 26°)。下潜和回平都需要弯曲，取两个方向中较紧的一侧。[DivePath](../../Assets/Script/OtterLocomotion/Controls/DivePath.cs) 在入水、反向或接回路径时取一次半径，与设计半径、垂直加速度要求的半径三者取大。预览与实游共用这个值，避免蹬腿时刹停点漂移。
 - **翻身**。新回环开始时，取侧弯与俯仰各方向中较紧的一侧。保留速度、泳姿与伸腿余量，回环控制朝向时释放瞄准余量。[Coil](../../Assets/Script/OtterLocomotion/Core/Coil.cs) 在直线基底上采样中心线的最大曲率，按需拉长行程，最长为原长两倍。保持原有宽度、方向与滚转角。已经进入回环的动作沿原有进度继续。
 
@@ -64,21 +64,5 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunBackstrokeDive` 从慢速仰泳开始，按空格并转向 65°，检查翻身中段的胸口深度、轨迹切线、交接深度和最终朝向。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunCruiseBackstrokeDive` 从水面巡航按 F 翻到仰泳，再按空格下潜，检查交接深度、转向和俯泳档位。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunInterruptedSurface` 在 90 和 32 帧/秒之间交替，快速切换俯泳与海豚泳，同时大角度反打。切入和退出海豚泳时都要缓冲头部朝向。后蹼掠过尾巴、接触方向突然反转时，尾巴先按回落速度卸掉先前的偏转。配合 `RunSurfaceStroke` 检查常规蹬水时尾巴和后腿的重叠量。
-- `OtterLocomotion.EditorTools.RigTurnPlayModeSelfTest.RunObserve` 与 `Run` 按相同的按键和世界方向各跑 1,440 帧，输出 `Logs/RigTurn-Observe.csv` 和 `Logs/RigTurn-Apply.csv`。两种模式都检查仰泳反打后前 0.2 秒和后续弯中的内侧蹬腿外摆幅度。
+- `OtterLocomotion.EditorTools.RigTurnPlayModeSelfTest.RunObserve` 与 `Run` 按相同的按键和世界方向各跑 1,440 帧，输出 `Logs/RigTurn-Observe.csv` 和 `Logs/RigTurn-Apply.csv`。两种模式都检查仰泳反打后前 0.2 秒和后续弯中的内侧蹬腿外摆幅度。`ankleSweepL_BL` 和 `ankleSweepR_BL` 记录左右脚踝目标因髋部曲线产生的修正量，单位为身长。左右弯中两脚都应有修正，外侧脚随弯道换边。`pushL_N` 和 `pushR_N` 是两只脚蹼各自沿行进方向的推力，单位为牛顿。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest` 下的 `RunCruiseFlip` 和 `RunTurningFlip` 分别检查水面直游和持续转向时的往返翻身。最后一项交替用 90 和 45 帧/秒，在两次翻身之间一直把目标保持在身体右侧 30°。
-
-## 同输入对照
-
-左侧为 `b94fb92`，右侧为本次修改。两版在 OtterDemo 中分别从初始状态运行，每版 1,660 帧，50 Hz。按帧号从 0 开始，模拟 W（10、38、525 帧）、空格（725、950 帧）和 F（1180、1420 帧），方向依次为 0°、90°（155 帧）、−72°（300 帧）、0°（520 帧）。1180 帧还在上浮交接，两版都没有开始翻身。表中用 1420 帧发起的完整回环。
-
-| 动作 | 优化前 | 优化后 |
-|---|---|---|
-| 仰泳右转 90°，区间平均速度 | 0.70 身长/秒 | 1.09 身长/秒 |
-| 同一转弯，朝向与航向最大偏差 | 56.53° | 1.64° |
-| 同一转弯，到位距离和时间 | 0.49 身长，0.76 秒 | 1.29 身长，1.24 秒 |
-| 仰泳反打，朝向与航向最大偏差 | 57.98° | 1.89° |
-| W 升挡同时转向，胸段夹角峰值和机动时间 | 31.60°，1.96 秒 | 20.93°，2.90 秒 |
-| 下潜，最大引导深度和躯干俯冲角 | 0.80 m，56.65° | 0.80 m，54.87° |
-| F 从俯泳翻到仰泳，胸段夹角峰值和机动时间 | 24.94°，2.28 秒 | 18.34°，3.10 秒 |
-
-速度和距离按控制器身长计算。朝向是刚体前向，航向取水平速度方向，到位指首次进入目标朝向 ±15°。胸段夹角取最后两个脊柱影子节点前向的夹角，反映弯曲，不计绕自身轴线的扭转。深度为下潜引导曲线的读数。两版相同输入会产生不同的速度和入弯姿态，表中数值体现联合改动的效果。

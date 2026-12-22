@@ -700,8 +700,6 @@ namespace OtterLocomotion
         private bool started;
         /// <summary>The turn the hind kicks follow, -1..1 of a full turn, + = right.</summary>
         private float turn;
-        // the one forepaw allowed to paddle an underwater turn (-1 left, +1 right); zero while changing sides
-        private int underwaterPaddleSide;
         /// <summary>The treading's beat (cycles, the left foot's; the right runs half a cycle on), and how far toward
         /// its full size and pace the lift asked of it takes it (0..1).</summary>
         private float treadPhase, treadLift;
@@ -827,7 +825,8 @@ namespace OtterLocomotion
         /// <summary>How square a forepaw is set to press on the water (0 edge-on .. 1 square); zero for a hind foot.</summary>
         public float ForeSquare(LimbId limb) => OtterRig.IsFore(limb) ? limbs[(int)limb].square : 0f;
         internal float DolphinPaddleBend(LimbId limb) => limbs[(int)limb].dolphinBend;
-        internal float HindSweepBend(LimbId limb) => limbs[(int)limb].hindBend;
+        /// <summary>Magnitude of the hip path correction applied to this ankle target, in metres.</summary>
+        public float HindSweepBend(LimbId limb) => limbs[(int)limb].hindBend;
         internal float ForeSlip(LimbId limb) => limbs[(int)limb].waterSlip.magnitude;
         internal float InsideBraceWeight(LimbId limb) => limbs[(int)limb].brace;
 
@@ -1604,7 +1603,6 @@ namespace OtterLocomotion
                 && (track == null || !track.OnPostureManeuver && !track.HasJumpWave)
                 && (onRibbon || dive == null || !dive.DivingOrSurfacing);
             if (holding) brain.controls.DrawFloatBall();
-            SelectUnderwaterPaddle();
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1617,7 +1615,7 @@ namespace OtterLocomotion
                 if (l.blade != null) l.blade.localPosition = l.bladeHome;
                 float tuck = Tuck(l);
                 var st = brain.Rhythm.limbs[i];
-                l.size = Mathf.Lerp(l.size, (1f - tuck) * TargetSize(i, l, st), grow);
+                l.size = Mathf.Lerp(l.size, (1f - tuck) * TargetSize(i, st), grow);
                 if (!fore) l.yaw = KickYaw(l, travel);
                 else
                 {
@@ -2678,46 +2676,26 @@ namespace OtterLocomotion
                 l.carriedFlow = Vector3.zero;
                 l.flukePitch = 0f;
             }
-            underwaterPaddleSide = 0;
         }
 
-        private float TargetSize(int i, in Limb l, in LimbStroke st)
+        private float TargetSize(int i, in LimbStroke st)
         {
             // a limb with nothing left to do shrinks back to rest while its cycle runs out, e.g. forepaws folding as the otter rolls onto its back
             if (!st.active || st.parking) return 0f;
             if (!OtterRig.IsFore((LimbId)i))
                 return Mathf.Lerp(hindKick.Amplitude(st.drive), backKick.Amplitude(st.drive), brain.Posture.SupineFraction);
-            if (LegacyDivePaddling && OtterRig.Side((LimbId)i) != underwaterPaddleSide) return 0f;
-            return forePaddle.Amplitude(st.drive) * (1f - Upright) * (1f - Coiling);
-        }
-
-        private void SelectUnderwaterPaddle()
-        {
-            if (!LegacyDivePaddling)
+            // Only a stationary pivot at depth uses a single oar. Let the previous paw fold
+            // before the opposite one opens. Swimming strokes belong to the path.
+            if (brain.Intent.gait == Gait.Rest && dive?.Under == true && !dive.DivingOrSurfacing
+                && track?.FollowingCurve != true)
             {
-                underwaterPaddleSide = 0;
-                return;
+                bool left = i == (int)LimbId.FL;
+                int other = (int)(left ? LimbId.FR : LimbId.FL);
+                float opposite = brain.Rhythm.limbs[other].targetDrive;
+                if (st.targetDrive < brain.rhythmSettings.engageDrive || limbs[other].size > 0.05f
+                    || (left ? st.targetDrive < opposite : st.targetDrive <= opposite)) return 0f;
             }
-            var left = brain.Rhythm.limbs[(int)LimbId.FL];
-            var right = brain.Rhythm.limbs[(int)LimbId.FR];
-            float threshold = brain.rhythmSettings.engageDrive;
-            int wanted = Mathf.Max(left.targetDrive, right.targetDrive) < threshold ? 0
-                : left.targetDrive >= right.targetDrive ? OtterRig.Side(LimbId.FL) : OtterRig.Side(LimbId.FR);
-            underwaterPaddleSide = NextUnderwaterPaddleSide(
-                underwaterPaddleSide, wanted, limbs[(int)LimbId.FL].size, limbs[(int)LimbId.FR].size);
-        }
-
-        private bool LegacyDivePaddling => dive != null && dive.Weight > 1e-3f
-            && track?.FollowingCurve != true && track?.OnPostureManeuver != true && track?.HasJumpWave != true;
-
-        /// <summary>Chooses one underwater steering oar. A requested side waits until the opposite paw has folded,
-        /// so reversing a turn never shows two paws paddling opposite corrections together.</summary>
-        public static int NextUnderwaterPaddleSide(int active, int wanted, float leftSize, float rightSize)
-        {
-            if (wanted == 0) return 0;
-            float other = wanted < 0 ? rightSize : leftSize;
-            if (other > 0.05f || (active != 0 && active != wanted)) return 0;
-            return wanted;
+            return forePaddle.Amplitude(st.drive) * (1f - Upright) * (1f - Coiling);
         }
 
         // Share of the forelimb already in use by a stroke, brace, roll or steering fin.
@@ -3055,7 +3033,7 @@ namespace OtterLocomotion
         private void LevelAxes(in Limb l, out Vector3 back, out Vector3 belly)
         {
             KickAxes(l, out _, out var hipBack, out var outward, out var hipBelly);
-            Vector3 heading = Vector3.ProjectOnPlane(SwimWay(l), outward);
+            Vector3 heading = Vector3.ProjectOnPlane(SwimWay(), outward);
             back = heading.sqrMagnitude > 0.25f * brain.State.forward.sqrMagnitude && heading.sqrMagnitude > 1e-6f ? -heading.normalized : hipBack;
             Vector3 level = Vector3.ProjectOnPlane(hipBelly, back);
             belly = level.sqrMagnitude > 1e-6f ? level.normalized : hipBelly;
@@ -3073,15 +3051,11 @@ namespace OtterLocomotion
             belly = belly * c + b * s;
         }
 
-        private Vector3 SwimWay(in Limb l)
+        private Vector3 SwimWay()
         {
             Vector3 forward = brain.State.forward;
-            ref var fore = ref limbs[(int)LimbId.FL];
-            if (dive == null || dive.Weight <= 0f || !fore.valid) return forward;
-            if (track != null && track.FollowingCurve && track.TryHipSweep(0f, out var hip, out _))
-                return Vector3.Slerp(forward, hip.Ahead * forward.magnitude, dive.Weight);
-            Vector3 level = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
-            return dive.Tangent(level, Vector3.Dot(l.girdle.position - fore.girdle.position, level)) * forward.magnitude;
+            return dive != null && dive.Weight > 0f && track != null && track.TryHipSweep(0f, out var hip, out _)
+                ? Vector3.Slerp(forward, hip.Ahead * forward.magnitude, dive.Weight) : forward;
         }
 
 #if UNITY_EDITOR

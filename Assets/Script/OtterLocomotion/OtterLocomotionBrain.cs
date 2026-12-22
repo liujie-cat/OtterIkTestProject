@@ -175,20 +175,14 @@ namespace OtterLocomotion
             float prone = Mathf.Lerp(demandSettings.proneKickSpeedBL, demandSettings.dolphinKickSpeedBL, dolphinWave);
             float kickSpeed = Mathf.Lerp(prone, demandSettings.supineKickSpeedBL, supine) * length;
             bool holding = controls != null && controls.isActiveAndEnabled && controls.PawsBusy;
-            ForepawTurn? steering = !follow && controls != null && controls.UsesForepawSteering && !postureMachine.IsFlipping
-                && (Intent.posture == OtterLocomotion.Posture.Prone || holding)
-                ? controls.SteeringAt(Intent.requestedSpeed / length, demandLayer.SteeringError(state.headingDeg, Intent.heading))
-                : (ForepawTurn?)null;
             var demand = demandLayer.Step(demandSettings, Intent, state, Parameters, riseRate, kickSpeed,
                 2f * rhythmSettings.hindFullForce, dt, follow
                     ? Mathf.Lerp(controls.SwimCurveBaseYawRate, controls.SwimCurveYawRate, dolphinWave) : (float?)null,
-                follow ? (float?)controls.SwimCurveBankDeg : null, steering,
-                controls != null ? controls.SwimBend : default);
+                follow ? (float?)controls.SwimCurveBankDeg : null);
 
             if (!HasLimbGeometry) return;
             float speedTargetBL = demand.speedTarget / length;
-            float? cruiseAim = curve ? controls.RibbonSteeringError
-                : controls != null && controls.SurfaceProneCruise ? HeadingError(controls.Gears.Heading) : (float?)null;
+            float? cruiseAim = curve ? controls.RibbonSteeringError : (float?)null;
             actuators.Build(actuatorSettings, geometry, centerOfMass, postureMachine.RollDeg, postureMachine.SupineFraction, Parameters.mass, speedTargetBL,
                 demand.yawRateTarget, curve || Intent.gait == Gait.ProneTogether, holding, cruiseAim, 1f - dolphinWave);
             allocator.Solve(allocatorSettings, actuators, demand, Parameters);
@@ -197,8 +191,6 @@ namespace OtterLocomotion
                 cruiseAim.HasValue ? Mathf.Max(0f, state.surge) / length : (float?)null, waveShare,
                 curve ? 1f - controls.DivePath.Weight : 1f);
         }
-
-        internal float HeadingError(Vector3 heading) => demandLayer.SteeringError(State.headingDeg, heading);
 
         private LocomotionIntent ReadIntent()
         {

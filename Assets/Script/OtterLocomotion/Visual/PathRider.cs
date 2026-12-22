@@ -702,7 +702,7 @@ namespace OtterLocomotion
             for (int s = 0; s < steering.Length; s++)
                 if (steering[s] != null) steering[s].globalWeight = steeringWeight[s]
                     * (steering[s] is SpineKickSway ? kickWeight : 1f - giveWay);
-            if (packets != null) packets.globalWeight = packetsWeight * kickWeight;
+            if (packets != null) packets.globalWeight = packetsWeight * (1f - giveWay);
             laid = Mathf.Max(JumpPose, path.Present.weight);
             for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
             Lay(laid > 1e-3f);
@@ -798,13 +798,8 @@ namespace OtterLocomotion
             if (!fresh && !following && !leavingTurnover)
             {
                 Vector3 current = Flat(centreFrame * Vector3.forward);
-                float radius = turnRadiusBL * BodyLength;
-                if (SwimControls != null && SwimControls.SwimBend.Valid)
-                {
-                    float k = SwimControls.SwimBend.ForTurn(Vector3.Cross(current, Heading).y);
-                    radius = Mathf.Max(radius, 1f / Mathf.Max(1e-6f, k));
-                }
-                Quaternion carry = CarryHeadingTurn(current, Heading, step, radius);
+                // Only free pivots move the old samples with the root. Swimming keeps its travelled arc.
+                Quaternion carry = CarryHeadingTurn(current, Heading, step, turnRadiusBL * BodyLength);
                 if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
                 {
                     Vector3 pivot = path.Present.position;

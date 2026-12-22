@@ -160,7 +160,7 @@ namespace OtterLocomotion.EditorTools
                 float back = (swung[end].position - way[end].position).magnitude, faces = FrameError(swung[end].frame, to);
                 float chord = 0f, bend = 0f, longest = 0f, turnError = 0f;
                 var exact = new Vector3[swung.Count];
-                for (int k = 0; k < swung.Count; k++) coil.Way(s, along[k], out _, out exact[k], out _);
+                for (int k = 0; k < swung.Count; k++) coil.Way(s, along[k], out _, out exact[k]);
                 for (int k = 0; k + 1 < swung.Count; k++)
                 {
                     Vector3 step = swung[k + 1].position - swung[k].position;
