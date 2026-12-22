@@ -238,12 +238,17 @@ namespace OtterLocomotion.EditorTools
             Check("水面巡航按 F 翻身不换档，翻身途中再按 F 不排队", sameCruise && !s.Supine
                 && s.gears.Gear == Gear.Cruise && s.events.Count == 0, s);
 
-            s = new Sim(Gear.Cruise).Dive().Under(moving: true).Flip();
-            bool stillProne = !s.Supine;
+            s = new Sim(Gear.Cruise).Flip().Dive().Flip().Under(moving: true).Flip();
+            bool stillProne = !s.Supine && s.gears.Gait == Gait.ProneTogether;
             s.Under().Flip();
-            bool flippedAtDepth = s.Supine && s.gears.Diving;
-            s.Dive();
-            Check("只在定深潜游时接受 F，要求上浮时恢复俯身", stillProne && flippedAtDepth && !s.Supine && !s.gears.Diving, s);
+            stillProne &= !s.Supine && s.gears.Diving && s.gears.Gait == Gait.ProneTogether;
+            s.Dive().Flip().Under(moving: true).Flip();
+            stillProne &= !s.Supine && s.gears.Underwater && !s.gears.Diving;
+            s.Under(false);
+            Check("巡航仰泳入水转俯泳，下潜、定深、上浮时按 F 均不排队",
+                stillProne && !s.Supine && s.gears.Gear == Gear.Cruise && s.gears.Gait == Gait.ProneTogether, s);
+            s.Flip();
+            Check("重新出水后再次按 F 可翻回仰泳", s.Supine && s.gears.Gait == Gait.SupineAlternate, s);
 
             s = new Sim(Gear.Slow) { speedBL = 0.8f }.HoldGo(0.6f);
             Check("慢游按住 W：只升到巡航，不冲刺", s.gears.Gear == Gear.Cruise && !s.gears.Accelerating, s);
@@ -486,9 +491,9 @@ namespace OtterLocomotion.EditorTools
             Check("巡航按空格：扎猛子下潜一次，松开不上浮", s.gears.Diving && s.Dives == 1 && s.Surfacings == 0 && s.gears.Posture == Posture.Prone && s.gears.Gear == Gear.Cruise, s);
 
             s = new Sim(Gear.Slow).Dive();
-            bool rolling = s.gears.Diving && s.gears.Posture == Posture.Prone && s.gears.Gait == Gait.ProneTogether && s.gears.Gear == Gear.Slow;
+            bool rolling = s.gears.Diving && s.gears.Posture == Posture.Prone && s.gears.Gait == Gait.ProneTogether && s.gears.Gear == Gear.Cruise;
             s.Under();
-            Check("仰泳按空格：先翻成俯身，翻好入水即自己换巡航（黄圈），不用再按前进", rolling && s.gears.Gear == Gear.Cruise && s.gears.Gait == Gait.ProneTogether, s);
+            Check("慢速仰泳按空格即升巡航并翻成俯泳", rolling && s.gears.Gear == Gear.Cruise && s.gears.Gait == Gait.ProneTogether, s);
 
             s = new Sim(Gear.Cruise).Dive().Under().Back();
             parked = s.gears.Gear == Gear.Park;

@@ -118,7 +118,9 @@ namespace OtterLocomotion.EditorTools
         static bool SubmergedDolphin => mode == 30 || SubmergedHandoff;
         static bool SubmergedHandoff => mode == 31;
         static bool DivePace => mode == 32;
-        static bool BackstrokeDive => mode == 33;
+        static bool CruiseBackstrokeDive => mode == 6;
+        static bool BackstrokeDive => mode == 33 || CruiseBackstrokeDive;
+        static float deepKickPitch;
         static float midRollDepth, rollRebound, joinDepth;
         static float diveStarted, descentTime, ascentTime, surfaceTime, divePeakPace, diveFloorGap;
         static Vector3 levelStart;
@@ -134,7 +136,7 @@ namespace OtterLocomotion.EditorTools
         static SwimPath backPath;
         static bool ProneEntryTurn => mode == 22;
         static bool ForeRest => mode == 23;
-        static bool CruiseFlip => mode == 5 || mode == 6 || TurningFlip;
+        static bool CruiseFlip => mode == 5 || TurningFlip;
         static Transform[] transitionBones;
         static Quaternion[] transitionPoses, transitionSteps;
         static float[] transitionPeak;
@@ -196,7 +198,8 @@ namespace OtterLocomotion.EditorTools
 
         [MenuItem("Tools/Otter Locomotion/Self-Test Cruise Flip")]
         public static void RunCruiseFlip() => EnterPlay(5);
-        public static void RunDeepCruiseFlip() => EnterPlay(6);
+        [MenuItem("Tools/Otter Locomotion/Self-Test Cruise Backstroke into Dive")]
+        public static void RunCruiseBackstrokeDive() => EnterPlay(6);
 
         [MenuItem("Tools/Otter Locomotion/Self-Test Dolphin Curve Turn")]
         public static void RunDolphinTurn() => EnterPlay(8);
@@ -316,6 +319,7 @@ namespace OtterLocomotion.EditorTools
             {
                 water = UnityEngine.Object.FindFirstObjectByType<Water>();
                 strokeAnimator = body.GetComponent<LimbStrokeAnimator>();
+                deepKickPitch = 0f;
                 diveLostRoute = diveLostFluke = 0;
                 divePeakPace = descentTime = ascentTime = 0f;
                 levelAt = levelPace = 0f;
@@ -680,15 +684,18 @@ namespace OtterLocomotion.EditorTools
 
         static bool StepBackstrokeDive()
         {
-            PointAt(phase <= 4 ? body.transform.forward : turnAim);
-            if (phase < 4)
+            int entry = CruiseBackstrokeDive ? 8 : 4;
+            PointAt(phase <= entry ? body.transform.forward : turnAim);
+            if (phase < entry)
             {
-                StepToCruise();
+                if (StepToCruise() || PostureSeam || brain.Posture.SupineFraction > .05f) return false;
+                input.FlipDown = true;
+                Next(false);
                 return false;
             }
-            if (phase == 4)
+            if (phase == entry)
             {
-                if (Elapsed <= 1.6f || PostureSeam || brain.Posture.SupineFraction < .95f) return false;
+                if (Elapsed <= 1.6f || PostureSeam || brain.Posture.SupineFraction < .95f || !controls.BackstrokeSteering) return false;
                 turnAim = Quaternion.AngleAxis(65f, Vector3.up) * body.transform.forward;
                 input.Dive = input.DiveDown = true;
                 diveStarted = Time.time;
@@ -725,7 +732,8 @@ namespace OtterLocomotion.EditorTools
             {
                 if (!(bool)swimCurveActive.GetValue(controls) || (int)ribbonEntry.GetValue(controls) != diveRibbonEntry)
                     diveLostRoute++;
-                if (controls.Gears.Gait != Gait.ProneTogether || strokeAnimator.Fluke > 0.05f) diveLostFluke++;
+                if (controls.Gears.Gait != Gait.ProneTogether || strokeAnimator.Fluke > 0.05f
+                    || controls.BackstrokeSteering || brain.Posture.SupineFraction > .05f) diveLostFluke++;
                 var velocity = body.GetPointVelocity(body.position);
                 divePeakPace = Mathf.Max(divePeakPace, Vector3.ProjectOnPlane(velocity, Vector3.up).magnitude / length);
                 diveFloorGap = Mathf.Min(diveFloorGap, Mathf.Min(body.position.y, chest.position.y) - water.FloorY);
@@ -741,6 +749,7 @@ namespace OtterLocomotion.EditorTools
                 case 8 when Elapsed >= Tap:
                 case 11 when Elapsed >= Tap:
                     input.Dive = false;
+                    input.FlipDown = true; // F during the descent or ascent must be spent.
                     break;
                 case 9 when dive.Under && !dive.DivingOrSurfacing && dive.Depth >= controls.dive.depth - .015f:
                     descentTime = Time.time - diveStarted;
@@ -751,9 +760,11 @@ namespace OtterLocomotion.EditorTools
                     if (Elapsed < 2f) return false;
                     if (levelAt == 0f)
                     {
+                        input.FlipDown = true; // Also try F at level depth.
                         levelAt = Time.time;
                         levelStart = body.position;
                     }
+                    deepKickPitch = Mathf.Max(deepKickPitch, Mathf.Abs((float)surfaceKickPitch.Invoke(rider, new object[] { 0 })));
                     if (Time.time - levelAt < 4f) return false;
                     levelPace = Vector3.ProjectOnPlane(body.position - levelStart, Vector3.up).magnitude
                         / ((Time.time - levelAt) * controls.BodyLength);
@@ -1878,14 +1889,6 @@ namespace OtterLocomotion.EditorTools
             {
                 case 7:
                     if (Elapsed < 0.25f || PostureSeam || brain.Posture.Current != Posture.Prone) break;
-                    if (mode == 6 && !controls.DivePath.Under)
-                    {
-                        if (!controls.Gears.Diving) input.Dive = input.DiveDown = true;
-                        else input.Dive = false;
-                        break;
-                    }
-                    input.Dive = false;
-                    if (controls.DivePath.DivingOrSurfacing) break;
                     input.FlipDown = true;
                     Next(false);
                     break;
@@ -2015,7 +2018,8 @@ namespace OtterLocomotion.EditorTools
             string detail;
             if (BackstrokeDive)
             {
-                pass = completed && midRollDepth > .1f && joinDepth > midRollDepth && rollRebound < .02f
+                pass = completed && controls.Gears.Gear == Gear.Cruise && controls.Gears.Gait == Gait.ProneTogether
+                    && !controls.BackstrokeSteering && midRollDepth > .1f && joinDepth > midRollDepth && rollRebound < .02f
                     && turnError < 12f && descentTime < 3.2f && brain.Posture.SupineFraction < .05f;
                 detail = $"depth mid-roll {midRollDepth:F3}m, join {joinDepth:F3}m, peak upward tangent {rollRebound:F3}, "
                     + $"turn error {turnError:F1}°, dive {descentTime:F2}s";
@@ -2025,11 +2029,11 @@ namespace OtterLocomotion.EditorTools
                 float floorTarget = water.SurfaceY - water.FloorY - controls.dive.floorClearance;
                 float cruise = controls.gears.cruiseSpeedBL;
                 pass = completed && phase == 15 && diveLostRoute == 0 && diveLostFluke == 0 && turnError < 15f
-                    && Mathf.Abs(levelPace - cruise) < .10f * cruise
+                    && deepKickPitch > 1f && Mathf.Abs(levelPace - cruise) < .10f * cruise
                     && descentTime < 2.7f && ascentTime < 2.4f && surfaceTime < .8f
                     && divePeakPace < 2.6f && diveFloorGap > 0f && Mathf.Abs(controls.DivePath.Depth - floorTarget) < .02f;
                 detail = $"down {descentTime:F2}s up {ascentTime:F2}s last 14cm {surfaceTime:F2}s, "
-                    + $"level cruise {levelPace:F2}/{cruise:F2} BL/s, "
+                    + $"level cruise {levelPace:F2}/{cruise:F2} BL/s, kick pitch {deepKickPitch:F2}°, "
                     + $"route gaps {diveLostRoute}, gait errors {diveLostFluke}, turn error {turnError:F1}°, peak {divePeakPace:F2} BL/s, "
                     + $"depth {controls.DivePath.Depth:F2}/{floorTarget:F2}m, floor gap {diveFloorGap:F3}m";
             }
@@ -2238,11 +2242,10 @@ namespace OtterLocomotion.EditorTools
             else if (CruiseFlip)
             {
                 pass = completed && controls.Gears.Gear == Gear.Cruise && controls.Gears.Posture == Posture.Prone
-                    && controls.DivePath.Under == (mode == 6)
+                    && !controls.DivePath.Under
                     && shifts == 1 && postureChanges == 3 && maneuverStarts >= 2
                     && maxChestStep < positionLimit && maxSpineStep < positionLimit && maxTailStep < positionLimit
                     && flipExits == 2 && flipExitPeak < 12f
-                    && (mode != 6 || transitionPeak[1] < 19f)
                     && (!TurningFlip || proneReturnPeak < 14f);
                 detail = $"gear={controls.Gears.Gear}, under={controls.DivePath.Under}, shifts={shifts}, posture changes={postureChanges}, "
                     + $"maneuvers={maneuverStarts}, max chest/hip/tail step={maxChestStep:F4}/{maxSpineStep:F4}/{maxTailStep:F4} m"
@@ -2288,10 +2291,10 @@ namespace OtterLocomotion.EditorTools
                     + $", hind bends={SweepList(sweepHind)} BL, fore slip={SweepList(sweepFore)}/{settledSlip:F3} BL"
                     + $", inside brace={SweepList(sweepBrace)}/{settledBrace:F3}";
             }
-            string name = BackstrokeDive ? "BackstrokeDive" : DivePace ? "DivePace"
+            string name = CruiseBackstrokeDive ? "CruiseBackstrokeDive" : BackstrokeDive ? "BackstrokeDive" : DivePace ? "DivePace"
                 : SubmergedHandoff ? "SubmergedHandoff" : SubmergedDolphin ? "SubmergedDolphin"
                 : mode == 1 ? "EarliestDolphinJump" : mode == 2 ? "ProneRepeat"
-                : mode == 5 ? "CruiseFlip" : mode == 6 ? "DeepCruiseFlip"
+                : mode == 5 ? "CruiseFlip"
                 : mode == 4 ? "ExpiredDolphinSeamJump" : mode == 8 ? "DolphinCurveTurn" : mode == 9 ? "DolphinCurveTurnJump"
                 : mode == 10 ? "DolphinCurveTurnFromStop" : mode == 11 ? "DolphinDragReversals"
                 : mode == 12 ? "FloatBall" : mode == 13 ? "PawSweeps" : mode == 14 ? "PawSweepsWithBrace" : SurfaceSteering ? "SurfaceSteering"

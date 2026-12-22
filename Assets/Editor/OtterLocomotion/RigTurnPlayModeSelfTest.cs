@@ -25,6 +25,8 @@ namespace OtterLocomotion.EditorTools
         static Input keys;
         static OtterControls controls;
         static PathRider rider;
+        static LimbStrokeAnimator strokes;
+        static float earlySwing, leftSwing, rightSwing;
         static AdvancedTwoBoneIK[] chains;
         static Vector3 forward, origin;
         static StringBuilder csv;
@@ -53,6 +55,8 @@ namespace OtterLocomotion.EditorTools
             controls = UnityEngine.Object.FindFirstObjectByType<OtterControls>();
             controls.InputOverride = keys = new Input();
             rider = controls.GetComponent<PathRider>();
+            strokes = controls.GetComponent<LimbStrokeAnimator>();
+            earlySwing = leftSwing = rightSwing = 0f;
             rider.rigTurn.mode = (RigTurnMode)mode;
             chains = OtterRig.FindLimbChains(controls.transform);
             forward = controls.transform.forward;
@@ -93,6 +97,13 @@ namespace OtterLocomotion.EditorTools
                 {
                     if (!controls.BackstrokeSteering || gait != Gait.SupineAlternate)
                         throw new Exception($"The backstroke lost its path at frame {f}.");
+                    // Supine, HL is on the right. Allow the bend to reach the hips before the
+                    // inside leg opens, even when the pointer reverses in a single tick.
+                    bool right = f < 305;
+                    float swing = strokes.KickYaw(right ? LimbId.HL : LimbId.HR);
+                    if (f - (right ? 155 : 305) < 10) earlySwing = Mathf.Max(earlySwing, Mathf.Abs(swing));
+                    if (right) rightSwing = Mathf.Max(rightSwing, swing);
+                    else leftSwing = Mathf.Max(leftSwing, swing);
                     Vector3 step = Vector3.ProjectOnPlane(pos - lastPosition, Vector3.up);
                     backDistance += step.magnitude / controls.BodyLength;
                     if (step.sqrMagnitude > 1e-9f)
@@ -124,6 +135,9 @@ namespace OtterLocomotion.EditorTools
                 if (leftHipBank < 12f || rightHipBank < 12f)
                     throw new Exception($"Backstroke hip bank L/R {leftHipBank:F1}°/{rightHipBank:F1}°.");
                 Debug.Log($"[Backstroke] hip bank L/R {leftHipBank:F1}°/{rightHipBank:F1}°.");
+                if (earlySwing > .1f * strokes.hindTurn.innerYaw || Mathf.Min(leftSwing, rightSwing) <= strokes.hindTurn.outerYaw)
+                    throw new Exception($"Backstroke kick started too early or stayed flat. First 0.2s {earlySwing:F1}°, L/R {leftSwing:F1}°/{rightSwing:F1}°.");
+                Debug.Log($"[Backstroke] initial swing {earlySwing:F1}°, peak L/R {leftSwing:F1}°/{rightSwing:F1}°.");
                 if (peakCourseError > 6f || pace < 0.95f || headingAdvance < 0.9f || peakBend < 0.5f)
                     throw new Exception($"Backstroke course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");
                 Debug.Log($"[Backstroke] course error {peakCourseError:F1}°, pace {pace:F2} BL/s, reach {headingAdvance:F2} BL, peak {peakBend:F2}/m.");

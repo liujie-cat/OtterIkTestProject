@@ -184,8 +184,8 @@ namespace OtterLocomotion
             && brain != null && brain.Posture.Current == Posture.Prone
             && (!brain.Posture.IsFlipping || SwimCurveActive || rider.CanJoinProneRibbon);
         private bool CanSteerBackstroke => CanSteerRibbon && machine.Selected && machine.Gait == Gait.SupineAlternate
-            && machine.Posture == Posture.Supine && !machine.Underwater && !divePath.DivingOrSurfacing
-            && brain != null && brain.Posture.Current == Posture.Supine && !brain.Posture.IsFlipping;
+            && !divePath.DivingOrSurfacing && brain != null
+            && brain.Posture.Current == Posture.Supine && !brain.Posture.IsFlipping;
         /// <summary>The camera the pointer is read through: inputCamera, or the one drawn last onto the screen.</summary>
         public Camera PointerCamera
         {

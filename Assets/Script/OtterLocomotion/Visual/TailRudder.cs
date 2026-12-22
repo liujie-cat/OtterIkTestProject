@@ -290,7 +290,10 @@ namespace OtterLocomotion
                     // Bound that target before easing so opening a flipper cannot spend
                     // the whole give-way angle in a single frame.
                     Vector3 target = Vector3.ClampMagnitude(aside[j] + hips.InverseTransformDirection(axis) * angle, maxAside);
-                    aside[j] = Vector3.Lerp(aside[j], target, give);
+                    // A flipper sweeping past can reverse the contact normal for a single frame.
+                    // Unwind the old deflection at the settling rate before yielding to the other side.
+                    float response = Vector3.Dot(aside[j], target) < 0f ? Mathf.Min(settle, give) : give;
+                    aside[j] = Vector3.Lerp(aside[j], target, response);
                 }
                 else
                 {

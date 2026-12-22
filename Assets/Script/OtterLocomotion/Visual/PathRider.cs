@@ -531,7 +531,8 @@ namespace OtterLocomotion
         {
             get
             {
-                if (surfaceHandoffDuration <= 0f || surfaceGaitDolphin || !JoiningRibbonAfterJump) return 0f;
+                // Reversing the aim can redirect the preview on either side of a gait change.
+                if (surfaceHandoffDuration <= 0f || !JoiningRibbonAfterJump) return 0f;
                 float age = Mathf.Max(0f, Time.time - surfaceHandoffAt);
                 return Mathf.SmoothStep(0f, 1f, age / 0.05f)
                     * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.32f, age)));
@@ -911,7 +912,7 @@ namespace OtterLocomotion
             Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up)
             // While braking, keep the posture roll but let the brake own forward speed.
             || gears?.DolphinBrake == true
-            || (dive != null && dive.Under && !(gears?.HasCruiseFlip == true && !dive.DivingOrSurfacing))
+            || dive?.Under == true
             || (gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering);
 
         // a roll over where the body is (standing up, or on its way through the depth) between the back and the belly,
@@ -1337,7 +1338,8 @@ namespace OtterLocomotion
             float bend = 0f, twist = 0f;
             if (SurfaceStrokePose)
             {
-                bend = lead.active ? lead.drive * ProneShape * (1f - Diving) : 0f;
+                // Give the depth arc and dolphin wave room, then resume the kick at level depth.
+                bend = lead.active ? lead.drive * Mathf.Min(ProneShape, 1f - RibbonPaceDrive) : 0f;
                 float bank = Mathf.Clamp(SwimControls.SwimCurveShownBank / 35f, -1f, 1f);
                 float catchDifference = animator.EffectiveForeStroke(LimbId.FL) - animator.EffectiveForeStroke(LimbId.FR);
                 twist = RecoveryRibbonBlend * Mathf.Clamp(0.65f * bank + 0.35f * catchDifference, -1f, 1f);

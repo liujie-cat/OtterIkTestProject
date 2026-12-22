@@ -114,7 +114,7 @@ namespace OtterLocomotion
     /// under (a duck dive); held, under water or on the way, it swims deeper, and let go it keeps its depth; a tap of
     /// it under water sends it back up. Under water, and until it is back at the surface, it swims on its belly,
     /// cruising and sprinting as on the surface, and does not jump. There it has no slow gear: sent under swimming
-    /// slowly, it rolls onto its belly and cruises on once on its way down, and the go and back keys pass over slow,
+    /// slowly, it shifts to cruise as the entry roll starts, and the go and back keys pass over slow,
     /// between parked and cruising. Presses while in the air are spent.
     /// </summary>
     public sealed class GearMachine
@@ -159,13 +159,13 @@ namespace OtterLocomotion
         internal bool DolphinTurnover { get; private set; }
         internal bool DolphinBrake { get; private set; }
         /// <summary>Waiting to stand up, it lies as it lay before.</summary>
-        public Posture Posture => cruisePosture ?? (Underwater || Upright ? Posture.Prone : StandsParked ? lay : PostureOf(Gear));
+        public Posture Posture => Underwater || Upright ? Posture.Prone : cruisePosture ?? (StandsParked ? lay : PostureOf(Gear));
         public static Posture PostureOf(Gear gear) => gear <= Gear.Slow ? Posture.Supine : Posture.Prone;
         public Gait Gait => Gear switch
         {
             Gear.Park => Gait.Rest,
-            Gear.Slow => Underwater ? Gait.ProneTogether : Gait.SupineAlternate,
-            Gear.Cruise when cruisePosture == Posture.Supine => Gait.SupineAlternate,
+            Gear.Slow when Posture == Posture.Supine => Gait.SupineAlternate,
+            Gear.Cruise when Posture == Posture.Supine => Gait.SupineAlternate,
             Gear.Sprint when Dolphin => Gait.Dolphin,
             _ => Gait.ProneTogether,
         };
@@ -318,10 +318,10 @@ namespace OtterLocomotion
                         break;
                 }
             }
-            if (under && Gear == Gear.Slow) Shift(Gear.Cruise, "under water", time, events);
-            if (flipPressed && Selected && Gear == Gear.Cruise && !Braking && !b.airborne && !b.jumping
-                && !b.maneuvering && !b.postureManeuver && !b.divingOrSurfacing && !Descending
-                && (Diving == b.underwater) && !diveTap)
+            // Space commits the gear and target pose together. The body still rolls along the entry arc.
+            if (Underwater && Gear == Gear.Slow) Shift(Gear.Cruise, "dive", time, events);
+            if (flipPressed && Selected && Gear == Gear.Cruise && !Underwater && !Braking && !b.airborne && !b.jumping
+                && !b.maneuvering && !b.postureManeuver && !b.divingOrSurfacing && !b.changingDepth)
                 cruisePosture = Posture == Posture.Prone ? Posture.Supine : Posture.Prone;
 
             bool leftRiseForSwim = standAimHeld && Gear > Gear.Park;
