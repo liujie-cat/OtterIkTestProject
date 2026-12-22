@@ -366,7 +366,7 @@ namespace OtterLocomotion
         [Tooltip("Web width while pushing and while drawing forward, as multiples of its rest width: toes spread wide and drawn together.")]
         public float spread = 1.25f;
         public float fold = 0.75f;
-        [Header("Surface prone kick")]
+        [Header("Prone kick")]
         [Tooltip("How strongly the short prone kick sets the web by phase rather than waiting for water to set the hinge.")]
         [Range(0f, 1f)] public float surfaceSet = 1f;
         [Tooltip("Maximum turn from ribbon-back toward this flipper's own power sweep (deg). Zero aims only along the ribbon.")]
@@ -2351,7 +2351,7 @@ namespace OtterLocomotion
             float standing = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, f.standTime));
             float turnOut = Mathf.Lerp(f.turnOut, f.backTurnOut, brain.Posture.SupineFraction) * Mathf.Deg2Rad;
             Quaternion hipFrame = Quaternion.identity;
-            float cruise = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame) ? track.ProneRibbonPose : 0f;
+            float cruise = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame) ? track.RibbonPronePose : 0f;
             float proneWeb = cruise * (1f - Tread);
             // Leave the entering/exiting shape's kick on its existing setup
             // while the handoff still owns body pace. Take up the stronger
@@ -2751,7 +2751,7 @@ namespace OtterLocomotion
             Vector3 offset = Vector3.zero;
             if (l.size >= 1e-5f)
             {
-                float cruise = track != null && track.isActiveAndEnabled ? track.ProneRibbonPose : 0f;
+                float cruise = track != null && track.isActiveAndEnabled ? track.RibbonPronePose : 0f;
                 Vector3 ankle = HindKickAnkle(l, joint, back, outward, belly, phase, st.powerFraction, cruise);
                 offset = (ankle - rest) * KickEngagement(l.size);
             }
@@ -2769,7 +2769,10 @@ namespace OtterLocomotion
             float phase, float powerFraction, float cruise)
         {
             float amplitude = Mathf.Max(l.size, LightKick), supine = brain.Posture.SupineFraction;
-            float tailward = surfaceCruiseKickTilt * cruise, opening = surfaceCruiseKickOpening * cruise;
+            // Underwater() rotates the kick axes at depth. Fade only the surface
+            // tilt here, keeping the same catch, heel timing and toe opening.
+            float surface = cruise * (1f - (dive?.Weight ?? 0f));
+            float tailward = surfaceCruiseKickTilt * surface, opening = surfaceCruiseKickOpening * cruise;
             // Finish the heel's travel just after the web unloads, before
             // drawing it forward. Preserve the shared clock for both feet.
             float heelPower = powerFraction * (1f + 0.08f * cruise);
@@ -2788,7 +2791,7 @@ namespace OtterLocomotion
             float opened = Mathf.SmoothStep(0f, 1f, Vector3.Dot(p - tuck, push) / Mathf.Max(1e-6f, push.sqrMagnitude));
             // Let the heel finish below the rump rather than stacking it on the
             // tail. Rotate the same reach vector for the ankle and sweep samples.
-            float fall = Mathf.Min(16f, surfaceCruiseKickTilt) * cruise * (1f - supine) * opened * Mathf.Deg2Rad;
+            float fall = Mathf.Min(16f, surfaceCruiseKickTilt) * surface * (1f - supine) * opened * Mathf.Deg2Rad;
             float c = Mathf.Cos(fall), s = Mathf.Sin(fall);
             p = new Vector3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
             float yaw = l.yaw * opened * Mathf.Deg2Rad, cos = Mathf.Cos(yaw), sin = Mathf.Sin(yaw);

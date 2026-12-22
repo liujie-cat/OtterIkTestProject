@@ -91,7 +91,7 @@ namespace OtterLocomotion
         // Preserve the wet-flow calibration when the new pose turns fully square.
         private float PhaseSet => animator != null && animator.isActiveAndEnabled && animator.flipper.enabled
             && track != null && track.RibbonSteering
-            ? 0.9f * track.ProneRibbonPose * animator.flipper.surfaceSet : 0f;
+            ? 0.9f * track.RibbonPronePose * animator.flipper.surfaceSet : 0f;
 
         /// <summary>A hind web's push on the body along its heading (N, + = forward) through the last frame taken, the one before this; 0 without one.</summary>
         public float Push(LimbId limb)
@@ -219,7 +219,7 @@ namespace OtterLocomotion
             bool onRibbon = track != null && track.FollowingCurve;
             bool hasHipStation = onRibbon && track.TryHipSweep(0f, out hip, out _);
             float legacyDiveShare = hasHipStation ? 0f : diving;
-            float ribbon = onRibbon ? Mathf.Max(Mathf.Max(track.ProneRibbonPose, hasHipStation ? diving : 0f), track.BackstrokeWeight) : 0f;
+            float ribbon = onRibbon ? Mathf.Max(Mathf.Max(track.SurfacePronePose, hasHipStation ? diving : 0f), track.BackstrokeWeight) : 0f;
             float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), ribbon);
             Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
@@ -259,7 +259,7 @@ namespace OtterLocomotion
             float lifting = heave * (1f - (track != null && track.isActiveAndEnabled ? Mathf.Max(track.Weight, track.Held) : wave)) * (1f - ribbon);
             float standing = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
             float cruiseShare = routeOwned || controls == null ? 0f : onRibbon
-                ? track.ProneRibbonPose : controls.SurfaceProneCruise ? 1f : 0f;
+                ? track.SurfacePronePose : controls.SurfaceProneCruise ? 1f : 0f;
             cruisePushBlend = Mathf.MoveTowards(cruisePushBlend, cruiseShare, dt / 0.15f);
             // The short phase-set kick sheds flow around its edges at high sweep
             // speeds. Keep the higher speed limit and boost for the legacy hinge.
@@ -434,8 +434,8 @@ namespace OtterLocomotion
             impulse = Vector3.zero;
         }
 
-        // The surface kick fades out underwater, but its thrust budget still
-        // applies. Otherwise steep dives can feed travel back into web thrust.
+        // Keep the thrust budget through depth changes, even outside a steady kick.
+        // Otherwise steep dives can feed travel back into web thrust.
         private float LimitPush(float push, float weight)
         {
             if (push <= 0f || weight <= 0f) return push;

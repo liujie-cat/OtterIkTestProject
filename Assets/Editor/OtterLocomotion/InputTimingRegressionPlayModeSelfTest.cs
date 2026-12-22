@@ -121,6 +121,8 @@ namespace OtterLocomotion.EditorTools
         static bool BackstrokeDive => mode == 33;
         static float midRollDepth, rollRebound, joinDepth;
         static float diveStarted, descentTime, ascentTime, surfaceTime, divePeakPace, diveFloorGap;
+        static Vector3 levelStart;
+        static float levelAt, levelPace;
         static int diveRibbonEntry, diveLostRoute, diveLostFluke;
         static float diveMinPace, diveLeftBank, diveRightBank, diveWaveLow, diveWaveHigh, diveMaxDepth;
         static float diveWaveFrom, expectedDiveAmplitude;
@@ -316,6 +318,7 @@ namespace OtterLocomotion.EditorTools
                 strokeAnimator = body.GetComponent<LimbStrokeAnimator>();
                 diveLostRoute = diveLostFluke = 0;
                 divePeakPace = descentTime = ascentTime = 0f;
+                levelAt = levelPace = 0f;
                 diveFloorGap = surfaceTime = float.PositiveInfinity;
             }
             if (SubmergedDolphin)
@@ -742,7 +745,18 @@ namespace OtterLocomotion.EditorTools
                 case 9 when dive.Under && !dive.DivingOrSurfacing && dive.Depth >= controls.dive.depth - .015f:
                     descentTime = Time.time - diveStarted;
                     break;
-                case 10 when Elapsed > .55f:
+                case 10:
+                    // Let the entry momentum decay, then measure actual travel
+                    // over several kicks in the same units as GearSettings.
+                    if (Elapsed < 2f) return false;
+                    if (levelAt == 0f)
+                    {
+                        levelAt = Time.time;
+                        levelStart = body.position;
+                    }
+                    if (Time.time - levelAt < 4f) return false;
+                    levelPace = Vector3.ProjectOnPlane(body.position - levelStart, Vector3.up).magnitude
+                        / ((Time.time - levelAt) * controls.BodyLength);
                     diveStarted = Time.time;
                     input.Dive = input.DiveDown = true;
                     break;
@@ -2009,10 +2023,13 @@ namespace OtterLocomotion.EditorTools
             else if (DivePace)
             {
                 float floorTarget = water.SurfaceY - water.FloorY - controls.dive.floorClearance;
+                float cruise = controls.gears.cruiseSpeedBL;
                 pass = completed && phase == 15 && diveLostRoute == 0 && diveLostFluke == 0 && turnError < 15f
+                    && Mathf.Abs(levelPace - cruise) < .10f * cruise
                     && descentTime < 2.7f && ascentTime < 2.4f && surfaceTime < .8f
                     && divePeakPace < 2.6f && diveFloorGap > 0f && Mathf.Abs(controls.DivePath.Depth - floorTarget) < .02f;
                 detail = $"down {descentTime:F2}s up {ascentTime:F2}s last 14cm {surfaceTime:F2}s, "
+                    + $"level cruise {levelPace:F2}/{cruise:F2} BL/s, "
                     + $"route gaps {diveLostRoute}, gait errors {diveLostFluke}, turn error {turnError:F1}°, peak {divePeakPace:F2} BL/s, "
                     + $"depth {controls.DivePath.Depth:F2}/{floorTarget:F2}m, floor gap {diveFloorGap:F3}m";
             }

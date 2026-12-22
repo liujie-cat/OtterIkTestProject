@@ -45,6 +45,8 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 
 在海獭预制体的 `OtterControls → Gears → Dive Speed BL` 调整升降段的水平目标速度，默认每秒 1.85 个身长。普通下潜进入收平段时，速度逐渐回到当前挡位。停驻挡沿用翻身的最低机动速度，等切线恢复水平再停住。海床余量和目标深度由 `DiveSettings` 控制。
 
+定深后由脚蹼推进。俯泳时，`LimbStrokeAnimator` 和 `WebThrust` 共用 `PathRider.RibbonPronePose`，让脚蹼张开、迎水和回收的时机在水面与水下保持一致。`SurfacePronePose` 随入水淡出，只用于水面补偿。水下由 `underwaterTilt` 旋转蹬腿方向，水面的倾角随之淡出。
+
 ### 从仰泳翻身入水
 
 慢速仰泳和巡航按 F 后的仰泳都可以直接按空格。此时 `PathRider` 将目标深度和俯身朝向一起交给 `ManeuverPlanner`。基础曲线朝下弯，`Coil.Bulge` 在同一段路程中侧向展开并滚转半周，收回时不会抵消下潜。入水时已有明确转向就向该侧展开。若按空格时上一次翻身仍在进行，则延续那段翻身，保持滚转连续。
@@ -56,7 +58,7 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 在 Unity 2022.3.62f3 对同一工程执行以下入口，可使用 `-batchmode -nographics -executeMethod`。比较控制器时需要重新跑输入。[Motion Lab](motion-lab.md) 录制的姿态可用于比较不同外观。
 
 - `OtterLocomotion.EditorTools.SwimPathSelfTest.Run` 检查骨长、反向、零余量、预览一致性、垂直加速度优先级与两个方向的翻身。
-- `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunDivePace` 在巡航中轻按两次空格，计时下潜、上浮和最后 14 厘米。随后长按空格并转向 55°，检查路线连续性、泳姿、速度和距底余量。
+- `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunDivePace` 在巡航中轻按空格下潜。抵达目标深度后等待 2 秒，让入水余速消退，再用 4 秒水平位移检查实际速度是否在巡航目标的 ±10% 内。再次轻按空格，计时上浮和最后 14 厘米。随后长按空格并转向 55°，检查路线连续性、泳姿、速度和距底余量。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunBackstrokeDive` 从慢速仰泳开始，按空格并转向 65°，检查翻身中段的胸口深度、轨迹切线、交接深度和最终朝向。
 - `OtterLocomotion.EditorTools.RigTurnPlayModeSelfTest.RunObserve` 与 `Run` 按相同的按键和世界方向各跑 1,440 帧，输出 `Logs/RigTurn-Observe.csv` 和 `Logs/RigTurn-Apply.csv`。两种模式都使用新的仰泳路径。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest` 下的 `RunCruiseFlip`、`RunDeepCruiseFlip`、`RunTurningFlip` 分别检查水面、水下、持续转向时的往返翻身。最后一项交替用 90 和 45 帧/秒，在两次翻身之间一直把目标保持在身体右侧 30°。

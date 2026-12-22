@@ -512,9 +512,10 @@ namespace OtterLocomotion
         internal float BackstrokePose => backstrokePose;
         internal float RibbonDolphinDrive => SwimControls?.RibbonDolphinDrive ?? 0f;
         internal float RibbonPaceDrive => SwimControls?.RibbonPaceDrive ?? 0f;
+        // The kick and its web set follow the gait at any depth. Only the
+        // surface trim and the additional surface push fade with immersion.
         internal float RibbonPronePose => proneRiding;
-        // The authored surface kick and its web geometry are not used to drive the dive.
-        internal float ProneRibbonPose => proneRiding * (1f - Diving);
+        internal float SurfacePronePose => proneRiding * (1f - Diving);
         internal float SweepPathWeight => RibbonSteering
             ? Mathf.Max(Riding, RecoveryRibbonBlend * SwimControls.RibbonEntryShown)
             : Mathf.Max(Riding, Mathf.Max(proneRiding, BackstrokeWeight));
