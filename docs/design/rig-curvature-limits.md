@@ -43,13 +43,17 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 
 升降时由 `SwimTrajectoryHandoff.PaceDrive` 把前进速度平滑交给曲线，同时淡出对应的水平水阻和脚蹼推力。这样即使仰角很大，脚蹼的水平分力减小也不会让上浮拖慢。冲刺波形由独立的 `Drive` 权重控制。巡航下潜仍沿用巡航的肢体动作。
 
-在海獭预制体的 `OtterControls → Gears → Dive Speed BL` 调整升降段的水平目标速度，默认每秒 1.85 个身长。普通下潜进入收平段时，速度逐渐回到当前挡位。停驻挡沿用翻身的最低机动速度，等切线恢复水平再停住。海床余量和目标深度由 `DiveSettings` 控制。
+空格从停驻、直立、仰泳或俯泳进入潜游时，默认使用俯泳巡航。水下按住 W 进入海豚泳，松开后恢复巡航。从入水到上浮完成，S 点按和长按都无效。按住 S 跨过水面不会补刹车，松开后在水面巡航时重新轻点 S 即可仰泳。
 
-定深后由脚蹼推进。俯泳时，`LimbStrokeAnimator` 和 `WebThrust` 共用 `PathRider.RibbonPronePose`，让脚蹼张开、迎水和回收的时机在水面与水下保持一致。`SurfacePronePose` 随入水淡出，只用于水面补偿。水下由 `underwaterTilt` 旋转蹬腿方向，水面的倾角随之淡出。腰部随蹬腿弯曲的幅度受 `RibbonPaceDrive` 限制，在升降和海豚泳时让出，定深后恢复。
+海獭预制体的 `OtterControls → Gears → Prone Cruise Speed BL` 同时控制水面和定深俯泳，默认每秒 1.45 个身长。`Dive Speed BL` 保留升降段的最低水平目标速度，默认为每秒 1.85 个身长。收平时逐渐交还给当前泳姿。海床余量和目标深度由 `DiveSettings` 控制。
+
+定深后由脚蹼推进。俯泳时，`LimbStrokeAnimator` 和 `WebThrust` 共用 `PathRider.RibbonPronePose`，让脚蹼张开、迎水和回收的时机在水面与水下保持一致。`SurfacePronePose` 随入水淡出，只用于水面补偿。水下由 `underwaterTilt` 旋转蹬腿方向，水面的倾角随之淡出。升降时腰髋继续跟随蹬腿，只有海豚泳波形接管时才随 `RibbonDolphinDrive` 淡出。
+
+`PathRider.SurfaceTrim` 按距水面的深度，在 0.65 个身长内平滑衔接两种吃水。胸部跟踪和头颈、前爪预览使用同一条高度曲线，出水收平后不再另起一次抬升。
 
 ### 从仰泳翻身入水
 
-慢速仰泳和巡航按 F 后的仰泳都可以直接按空格。慢速档立即升为巡航，巡航档保持不变，身体沿入水弧线翻到俯身。下潜、定深、继续下潜及上浮都维持俯身，期间按 F 会被丢弃。回到水面后需要重新按 F 才能翻回仰泳。
+两种水面仰泳都可以直接按空格。慢速档立即升为巡航，巡航档保持不变，身体沿入水弧线翻到俯身。翻身最后一步已计入入水弧，深度曲线从交接点开始计算新的行程，第一段沿用入水切线。
 
 仰泳入水时，`PathRider` 将目标深度和俯身朝向一起交给 `ManeuverPlanner`。基础曲线朝下弯，`Coil.Bulge` 在同一段路程中侧向展开并滚转半周，收回时不会抵消下潜。入水时已有明确转向就向该侧展开。若按空格时上一次翻身仍在进行，则延续那段翻身，保持滚转连续。
 
@@ -60,7 +64,7 @@ a = b = L 时，κ = 2 sin(θ/2) / L ≈ θ / L
 在 Unity 2022.3.62f3 对同一工程执行以下入口，可使用 `-batchmode -nographics -executeMethod`。比较控制器时需要重新跑输入。[Motion Lab](motion-lab.md) 录制的姿态可用于比较不同外观。
 
 - `OtterLocomotion.EditorTools.SwimPathSelfTest.Run` 检查骨长、反向、零余量、预览一致性、垂直加速度优先级与两个方向的翻身。
-- `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunDivePace` 在巡航中轻按空格下潜。抵达目标深度后等待 2 秒，让入水余速消退，再用 4 秒水平位移检查实际速度是否在巡航目标的 ±10% 内。再次轻按空格，计时上浮和最后 14 厘米。分别在下潜、定深和上浮期间按 F，检查全程维持同一段俯泳曲线。随后长按空格并转向 55°，检查路线连续性、泳姿、速度和距底余量。
+- `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunDivePace` 在下潜、定深和上浮期间尝试降档和翻身，按住 S 跨越水面。检查升降中段的骨盆蹬腿幅度、出水回弹、定深 4 秒平均速度和最后 14 厘米上浮时间。随后长按空格并转向 55°，检查路线连续性、泳姿、速度和距底余量。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunBackstrokeDive` 从慢速仰泳开始，按空格并转向 65°，检查翻身中段的胸口深度、轨迹切线、交接深度和最终朝向。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunCruiseBackstrokeDive` 从水面巡航按 F 翻到仰泳，再按空格下潜，检查交接深度、转向和俯泳档位。
 - `OtterLocomotion.EditorTools.InputTimingRegressionPlayModeSelfTest.RunInterruptedSurface` 在 90 和 32 帧/秒之间交替，快速切换俯泳与海豚泳，同时大角度反打。切入和退出海豚泳时都要缓冲头部朝向。后蹼掠过尾巴、接触方向突然反转时，尾巴先按回落速度卸掉先前的偏转。配合 `RunSurfaceStroke` 检查常规蹬水时尾巴和后腿的重叠量。

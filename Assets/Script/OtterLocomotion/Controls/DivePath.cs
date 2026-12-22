@@ -43,7 +43,6 @@ namespace OtterLocomotion
 
         /// <summary>How far the body has gone over to swimming along the way (0..1).</summary>
         public float Weight { get; private set; }
-        internal float WeightRate { get; private set; }
         /// <summary>On the way through the depth: going under, under, or coming back up.</summary>
         public bool Under => leg != Leg.Afloat;
         // Level starts at the braking point. Keep the route moving until its tangent is flat.
@@ -82,7 +81,7 @@ namespace OtterLocomotion
         {
             leg = Leg.Afloat;
             travelled = height = slope = 0f;
-            Weight = WeightRate = ClimbRate = 0f;
+            Weight = ClimbRate = 0f;
             rolling = false;
             rigBend = 0f;
             captureBend = false;
@@ -132,7 +131,7 @@ namespace OtterLocomotion
         public bool Step(DiveSettings d, bool diving, bool deeper, float moved, float supine, float floor, float dt,
             bool held = false, float minBend = 0f, RigCurvature rig = default)
         {
-            float before = height, beforeWeight = Weight;
+            float before = height;
             bool kick = false;
             // Capture at a new leg. Recomputing braking distance mid-plunge can
             // move the stop past the floor or change a preview after it was used.
@@ -181,7 +180,6 @@ namespace OtterLocomotion
                 Record();
             }
             Weight = Mathf.MoveTowards(Weight, Under ? 1f : 0f, dt / Mathf.Max(1e-3f, d.blendTime));
-            WeightRate = dt > 0f ? (Weight - beforeWeight) / dt : 0f;
             ClimbRate = dt > 0f ? (height - before) / dt : 0f;
             return kick;
         }
@@ -248,7 +246,6 @@ namespace OtterLocomotion
             kicked = true;
             rolling = false;
             Weight = 1f;
-            WeightRate = 0f;
             Record();
         }
 

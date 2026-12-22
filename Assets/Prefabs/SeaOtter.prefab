@@ -802,6 +802,7 @@ MonoBehaviour:
   forepawTurnGain: 0.95
   dolphinPaddleFrom: 35
   floatBallDemo: 1
+  floatBallMaterial: {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
   grabKey: 113
   backKey: 115
   diveKey: 32

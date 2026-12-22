@@ -209,7 +209,8 @@ namespace OtterLocomotion.EditorTools
             int rolls = s.Rolls;
             waiting = !s.gears.Upright && s.gears.Posture == Posture.Prone;
             s.Wait(0.5f);
-            Check("站立按空格：下潜时不再站着；上浮回到水面俯身等一下，重新站起来，不先翻回仰姿", diving && waiting && !s.gears.Diving && s.gears.Upright && s.Rolls == rolls, s);
+            Check("站立下潜再上浮：持续俯泳巡航，不自动站立", diving && waiting && !s.gears.Diving
+                && s.gears.Gear == Gear.Cruise && !s.gears.Upright && s.Rolls == rolls, s);
 
             s = new Sim().Go().Wait(0.5f).Back();
             Check("站立点 S 解除选中：躺回仰姿", !s.gears.Selected && !s.gears.Upright && s.Supine, s);
@@ -390,8 +391,11 @@ namespace OtterLocomotion.EditorTools
             s = InWave().Run(0.5f, go: true, back: true);
             Check("水面海豚泳长按 S：仍然停车并解除选中",
                 s.gears.Gear == Gear.Park && s.gears.Braking && !s.gears.Selected && s.Supine, s);
-            s = InWave().Under().Back();
-            Check("水下海豚泳点 S：仍降回水下俯泳巡航", s.gears.Gear == Gear.Cruise && s.gears.Gait == Gait.ProneTogether && !s.Supine, s);
+            s = InWave();
+            s.underwater = true;
+            s.Run(.6f, go: true, back: true);
+            Check("水下海豚泳按住 S 不打断 W", s.gears.Gait == Gait.Dolphin && s.gears.Accelerating
+                && !s.gears.Braking && !s.gears.JumpEligible, s);
             s = InWave();
             s.jumping = true;
             s.Run(0.1f, go: true, back: true);
@@ -435,11 +439,9 @@ namespace OtterLocomotion.EditorTools
             s.Back();
             Check("灰圈解除选中后若身体尚未转正：保留一点漂移完成自然转向", !s.gears.Selected && s.gears.SpeedBL == s.settings.parkDriftBL, s);
 
-            s = new Sim().Go().Under().Guide(0.2f, Head + Vector3.left);
-            bool greenUnderTurn = s.gears.Selected && s.gears.SpeedBL == s.settings.parkDriftBL;
-            s.Back();
-            Check("水下绿圈和灰圈停驻转向：只保留自然转向所需的小幅移动",
-                greenUnderTurn && !s.gears.Selected && s.gears.SpeedBL == s.settings.parkDriftBL, s);
+            s = new Sim().Dive().Under().Guide(0.2f, Head + Vector3.left);
+            Check("未选中时直接下潜也可巡航转向", s.gears.Selected && s.gears.Guided
+                && s.gears.Gear == Gear.Cruise && Vector3.Angle(s.gears.Heading, Vector3.left) < 1f, s);
 
             s = new Sim(Gear.Slow).Run(0.3f, onOtter: true);
             Check("选中后光标在海獭上（光圈内）：不引导，朝向不变", Vector3.Angle(s.gears.Heading, Vector3.forward) < 1f && s.events.Count == 0, s);
@@ -495,19 +497,32 @@ namespace OtterLocomotion.EditorTools
             s.Under();
             Check("慢速仰泳按空格即升巡航并翻成俯泳", rolling && s.gears.Gear == Gear.Cruise && s.gears.Gait == Gait.ProneTogether, s);
 
-            s = new Sim(Gear.Cruise).Dive().Under().Back();
-            parked = s.gears.Gear == Gear.Park;
-            s.Go();
-            Check("水下没有慢游：后退从巡航直接停驻，前进从停驻直接巡航", parked && s.gears.Gear == Gear.Cruise, s);
+            s = new Sim(Gear.Cruise);
+            s.settings.surfaceProneCruiseSpeedBL = 1.52f;
+            float pronePace = s.Wait(Frame).gears.SpeedBL;
+            s.Run(.1f, back: true, dive: true).LetGo().Under(moving: true).Back();
+            Check("空格与 S 同帧或下潜途中点 S 不降档", s.gears.Gear == Gear.Cruise && s.gears.Selected
+                && s.gears.SpeedBL == s.settings.diveSpeedBL && !s.events.Any(e => e.kind == ControlEventKind.Shift), s);
+            s.Under().Back().Run(.6f, back: true);
+            Check("定深点按及长按 S 不停车，沿用水面俯泳速度", s.gears.SpeedBL == pronePace
+                && s.gears.Selected && !s.gears.Braking && s.gears.Gait == Gait.ProneTogether, s);
+            s.LetGo().Run(.4f, go: true);
+            Check("水下按住 W 进入海豚泳", s.gears.Gait == Gait.Dolphin && s.gears.SpeedBL == s.settings.sprintSpeedBL, s);
+            s.speedBL = s.settings.sprintSpeedBL;
+            s.LetGo();
+            Check("水下松 W 直接回到俯泳巡航", s.gears.Gait == Gait.ProneTogether && s.gears.SpeedBL == pronePace, s);
+            s.Dive().Under(moving: true).Run(.1f, back: true);
+            s.underwater = s.divingOrSurfacing = false;
+            s.Run(.5f, back: true).LetGo();
+            Check("上浮时开始的 S 长按不在出水后补刹车", !s.gears.Braking && s.gears.Selected
+                && s.gears.Gear == Gear.Cruise && !s.Supine, s);
+            s.Back();
+            Check("出水后新按一次 S 即可仰泳", s.gears.Gear == Gear.Slow && s.Supine, s);
 
-            s = new Sim().Dive().Under(moving: true);
-            Check("停驻按空格：下潜中至少以 diveSpeedBL 游下去", s.gears.Diving && s.gears.SpeedBL == s.settings.diveSpeedBL, s);
-            s.changingDepth = true;
-            s.Under();
-            bool finishingDive = s.gears.SpeedBL == s.settings.maneuverSpeedBL;
-            s.changingDepth = false;
-            s.Under();
-            Check("停驻下潜时保持最低机动速度直到收平", finishingDive && s.gears.SpeedBL == 0f, s);
+            s = new Sim().Run(.5f, back: true).Run(.1f, back: true, dive: true).LetGo().Under();
+            Check("从刹停直接潜水清除刹车并恢复巡航", s.gears.Selected && !s.gears.Braking && s.gears.Gear == Gear.Cruise, s);
+            s = new Sim(Gear.Slow).Run(.5f, go: true).Run(.1f, go: true, dive: true);
+            Check("从慢档按住 W 再入水，无需重按也可海豚泳", s.gears.Diving && s.gears.Gait == Gait.Dolphin, s);
 
             s = new Sim(Gear.Cruise).Run(0.6f, dive: true);
             bool deeper = s.gears.Diving && s.gears.Descending;
@@ -527,7 +542,9 @@ namespace OtterLocomotion.EditorTools
             s = new Sim(Gear.Cruise).Dive().Under().Dive().Under(moving: true).Dive();
             Check("上浮途中再点空格：重新下潜", s.gears.Diving && s.Dives == 2 && s.Surfacings == 1, s);
 
-            s = InWave().Dive().Under().Jump().Wait(0.5f);
+            s = InWave().Run(.1f, go: true, dive: true);
+            s.underwater = true;
+            s.Run(.5f, go: true, jump: true);
             Check("水下海豚段按住 W 并点 E：不起跳", s.Jumps == 0 && s.gears.Dolphin && s.gears.Gait == Gait.Dolphin, s);
 
             s = InWave().LetGo();

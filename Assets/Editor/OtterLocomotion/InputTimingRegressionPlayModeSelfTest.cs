@@ -120,7 +120,8 @@ namespace OtterLocomotion.EditorTools
         static bool DivePace => mode == 32;
         static bool CruiseBackstrokeDive => mode == 6;
         static bool BackstrokeDive => mode == 33 || CruiseBackstrokeDive;
-        static float deepKickPitch;
+        static float deepKickPitch, descentKick, ascentKick, exitPitch;
+        static float lastJoinPitch, joinPitchStep;
         static float midRollDepth, rollRebound, joinDepth;
         static float diveStarted, descentTime, ascentTime, surfaceTime, divePeakPace, diveFloorGap;
         static Vector3 levelStart;
@@ -313,13 +314,15 @@ namespace OtterLocomotion.EditorTools
             {
                 water = UnityEngine.Object.FindFirstObjectByType<Water>();
                 midRollDepth = rollRebound = joinDepth = 0f;
+                lastJoinPitch = float.NaN;
+                joinPitchStep = 0f;
                 descentTime = float.PositiveInfinity;
             }
             if (DivePace)
             {
                 water = UnityEngine.Object.FindFirstObjectByType<Water>();
                 strokeAnimator = body.GetComponent<LimbStrokeAnimator>();
-                deepKickPitch = 0f;
+                deepKickPitch = descentKick = ascentKick = exitPitch = 0f;
                 diveLostRoute = diveLostFluke = 0;
                 divePeakPace = descentTime = ascentTime = 0f;
                 levelAt = levelPace = 0f;
@@ -713,6 +716,10 @@ namespace OtterLocomotion.EditorTools
             }
             var dive = controls.DivePath;
             if (dive.Under && joinDepth == 0f) joinDepth = dive.Depth;
+            float pitch = Mathf.Asin(Mathf.Clamp(rider.Path.Present.Ahead.y, -1f, 1f)) * Mathf.Rad2Deg;
+            if (dive.Under && dive.DivingOrSurfacing && !float.IsNaN(lastJoinPitch))
+                joinPitchStep = Mathf.Max(joinPitchStep, Mathf.Abs(pitch - lastJoinPitch));
+            lastJoinPitch = pitch;
             if (Elapsed > 5f) return true;
             if (!dive.Under || dive.DivingOrSurfacing || dive.Depth < controls.dive.depth - .015f) return false;
             turnError = Vector3.Angle(turnAim, Vector3.ProjectOnPlane(body.transform.forward, Vector3.up));
@@ -727,12 +734,24 @@ namespace OtterLocomotion.EditorTools
             PointAt(phase >= 14 ? turnAim : body.transform.forward);
             if (StepToCruise()) return false;
             var dive = controls.DivePath;
+            // Tap during entry, hold at depth and keep S pressed across the waterline.
+            input.Back = phase == 9 && Elapsed < Tap || phase == 10 && Elapsed < .55f
+                || phase == 12 || phase == 13 && Elapsed < .18f;
             if (phase >= 8)
             {
                 if (!(bool)swimCurveActive.GetValue(controls) || (int)ribbonEntry.GetValue(controls) != diveRibbonEntry)
                     diveLostRoute++;
-                if (controls.Gears.Gait != Gait.ProneTogether || strokeAnimator.Fluke > 0.05f
+                if (!controls.Gears.Selected || controls.Gears.Braking || controls.Gears.Gear != Gear.Cruise
+                    || controls.Gears.Gait != Gait.ProneTogether || strokeAnimator.Fluke > 0.05f
                     || controls.BackstrokeSteering || brain.Posture.SupineFraction > .05f) diveLostFluke++;
+                if (dive.Depth > .2f && dive.Depth < .55f)
+                {
+                    float kick = Mathf.Abs((float)surfaceKickPitch.Invoke(rider, new object[] { 0 }));
+                    if (phase == 9) descentKick = Mathf.Max(descentKick, kick);
+                    if (phase == 12) ascentKick = Mathf.Max(ascentKick, kick);
+                }
+                if (phase == 13 && Elapsed < .32f)
+                    exitPitch = Mathf.Max(exitPitch, Mathf.Asin(Mathf.Clamp(rider.Path.Present.Ahead.y, -1f, 1f)) * Mathf.Rad2Deg);
                 var velocity = body.GetPointVelocity(body.position);
                 divePeakPace = Mathf.Max(divePeakPace, Vector3.ProjectOnPlane(velocity, Vector3.up).magnitude / length);
                 diveFloorGap = Mathf.Min(diveFloorGap, Mathf.Min(body.position.y, chest.position.y) - water.FloorY);
@@ -2021,18 +2040,21 @@ namespace OtterLocomotion.EditorTools
                     && !controls.BackstrokeSteering && midRollDepth > .1f && joinDepth > midRollDepth && rollRebound < .02f
                     && turnError < 12f && descentTime < 3.2f && brain.Posture.SupineFraction < .05f;
                 detail = $"depth mid-roll {midRollDepth:F3}m, join {joinDepth:F3}m, peak upward tangent {rollRebound:F3}, "
-                    + $"turn error {turnError:F1}°, dive {descentTime:F2}s";
+                    + $"turn error {turnError:F1}°, dive {descentTime:F2}s, join pitch step {joinPitchStep:F1}°";
+                pass &= joinPitchStep < 8f;
             }
             else if (DivePace)
             {
                 float floorTarget = water.SurfaceY - water.FloorY - controls.dive.floorClearance;
-                float cruise = controls.gears.cruiseSpeedBL;
+                float cruise = controls.gears.surfaceProneCruiseSpeedBL;
                 pass = completed && phase == 15 && diveLostRoute == 0 && diveLostFluke == 0 && turnError < 15f
                     && deepKickPitch > 1f && Mathf.Abs(levelPace - cruise) < .10f * cruise
+                    && Mathf.Min(descentKick, ascentKick) > 1f && exitPitch < 4f
                     && descentTime < 2.7f && ascentTime < 2.4f && surfaceTime < .8f
                     && divePeakPace < 2.6f && diveFloorGap > 0f && Mathf.Abs(controls.DivePath.Depth - floorTarget) < .02f;
                 detail = $"down {descentTime:F2}s up {ascentTime:F2}s last 14cm {surfaceTime:F2}s, "
                     + $"level cruise {levelPace:F2}/{cruise:F2} BL/s, kick pitch {deepKickPitch:F2}°, "
+                    + $"descent/ascent kick {descentKick:F2}/{ascentKick:F2}°, exit pitch {exitPitch:F2}°, "
                     + $"route gaps {diveLostRoute}, gait errors {diveLostFluke}, turn error {turnError:F1}°, peak {divePeakPace:F2} BL/s, "
                     + $"depth {controls.DivePath.Depth:F2}/{floorTarget:F2}m, floor gap {diveFloorGap:F3}m";
             }

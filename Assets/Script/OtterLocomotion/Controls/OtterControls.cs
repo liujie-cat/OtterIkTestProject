@@ -61,7 +61,7 @@ namespace OtterLocomotion
         public KeyCode jumpKey = KeyCode.E;
         [Tooltip("Rolls over once without shifting out of Cruise.")]
         public KeyCode flipKey = KeyCode.F;
-        [Tooltip("Shifts down, parked lets the otter go; held, brakes to a stop and lets it go.")]
+        [Tooltip("At the surface, tap to shift down or hold to stop. Ignored from dive entry until fully surfaced.")]
         public KeyCode backKey = KeyCode.S;
         [Tooltip("Sends the otter under (a duck dive); held, it swims deeper and let go keeps its depth; tapped under water, it comes back up.")]
         public KeyCode diveKey = KeyCode.Space;
@@ -87,6 +87,8 @@ namespace OtterLocomotion
         [Tooltip("Surface Dolphin: heading error (degrees) needed to start a forepaw sweep. It releases 10 degrees below this.")]
         [Range(10f, 120f)] public float dolphinPaddleFrom = 35f;
         public bool floatBallDemo;
+        [Tooltip("Reference the ball material explicitly. URP only supplies its default material in the editor.")]
+        public Material floatBallMaterial;
         public KeyCode grabKey = KeyCode.Q;
 
         [Header("Body")]
@@ -230,6 +232,7 @@ namespace OtterLocomotion
         private readonly ControlGestures input = new ControlGestures();
         private readonly GearMachine machine = new GearMachine();
         private readonly DivePath divePath = new DivePath();
+        private bool depthOwnedByManeuver;
         private readonly List<Gesture> gestureList = new List<Gesture>();
         private readonly List<ControlEvent> events = new List<ControlEvent>();
         private Rigidbody body;
@@ -283,7 +286,7 @@ namespace OtterLocomotion
             if (floatBallDemo && water != null && chest != null)
                 ball = new OtterFloatBall(chest.position + (.015f * chest.up + .248f * chest.forward
                     + .245f * transform.right + .08f * transform.forward) * BodyLength,
-                    water.SurfaceY, BodyLength);
+                    water.SurfaceY, BodyLength, floatBallMaterial);
         }
 
         private void OnEnable()
@@ -296,6 +299,7 @@ namespace OtterLocomotion
             ball?.SetVisible(true);
             input.Reset();
             divePath.Reset();
+            depthOwnedByManeuver = false;
             machine.Reset(Body(), initialGear);
             PointerPoint = body.position + transform.forward;
             lastPosition = body.position;
@@ -656,7 +660,10 @@ namespace OtterLocomotion
             float floor = water != null ? water.SurfaceY - water.FloorY : float.PositiveInfinity;
             float supine = brain != null ? brain.Posture.SupineFraction : 0f;
             bool held = rider != null && rider.isActiveAndEnabled && rider.Maneuvering;
-            float moved = held ? 0f : DiveTravelDistance(step, transform.forward, machine.Diving || divePath.Under);
+            // The roll already spent its last physics step reaching DivePath.Join.
+            // The first free tick measures that same step, not fresh dive travel.
+            float moved = held || depthOwnedByManeuver ? 0f : DiveTravelDistance(step, transform.forward, machine.Diving || divePath.Under);
+            depthOwnedByManeuver = held;
             // With horizontal pace v the guide needs v² / bend of vertical acceleration.
             // Leave room for the dolphin wave, changes of pace and tracking error.
             const float diveShare = 0.60f;

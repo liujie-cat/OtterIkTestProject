@@ -45,6 +45,15 @@ namespace OtterLocomotion
         public float relief = 1f;
         int bib = -1, mantle = -1;
 
+        // The browser player has no Motion Lab. Apply its default at startup,
+        // including when Unity reuses the scene from an incremental build.
+        void Awake()
+        {
+            if (Application.platform != RuntimePlatform.WebGLPlayer) return;
+            style = CoatStyle.PixelMantle;
+            enabled = true;
+        }
+
         // Both keys partition one displacement field. Fluke pressure flattens
         // the coat promptly; the existing filtered loft delays its return.
         public static Vector2 Lift(Vector4 flow)
