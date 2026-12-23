@@ -57,7 +57,8 @@ namespace OtterLocomotion.EditorTools
             playback.segments = new List<OtterInputPlayback.Segment>
             {
                 new OtterInputPlayback.Segment("idle", 0.8f, OtterInputPlayback.Action.Idle),
-                new OtterInputPlayback.Segment("tread", 6.7f, OtterInputPlayback.Action.Steer),
+                // Sample six complete cycles after settling, even at the light tread rate.
+                new OtterInputPlayback.Segment("tread", 1.15f + 6f / Mathf.Max(0.1f, animator.tread.lightRate), OtterInputPlayback.Action.Steer),
                 new OtterInputPlayback.Segment("slow", 1.8f, OtterInputPlayback.Action.Go),
                 new OtterInputPlayback.Segment("enter cruise", 1.8f, OtterInputPlayback.Action.Go),
                 new OtterInputPlayback.Segment("straight prone", 5.7f, OtterInputPlayback.Action.Steer),

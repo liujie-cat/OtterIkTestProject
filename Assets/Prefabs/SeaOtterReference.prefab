@@ -460,14 +460,14 @@ MonoBehaviour:
   surfaceCruiseKickOpening: 12
   underwaterTilt: 30
   backKick:
-    tuckedReach: 0.6
-    tuckedAngle: 57
-    stretchedReach: 0.9
-    stretchedAngle: -9
-    tuckedOut: 0.43
-    stretchedOut: 0.495
+    tuckedReach: 0.44
+    tuckedAngle: 63
+    stretchedReach: 0.94
+    stretchedAngle: -15
+    tuckedOut: 0.36
+    stretchedOut: 0.36
     pushBow: 0.055
-    drawFold: 0.17
+    drawFold: 0.1
     kneeForward: 0.44
     kneeBelly: 0.82
     kneeOut: 0.1
@@ -505,7 +505,7 @@ MonoBehaviour:
     kneeOut: 0.3
     turnover: 0.2
     fullLift: 3
-    lightAmplitude: 0.5
+    lightAmplitude: 0.55
     lightRate: 0.6
     fullRate: 0.9
     sweep: 35
@@ -615,10 +615,8 @@ MonoBehaviour:
   lightPulse: 0.6
   fullPulse: 1
   pulseLength: 0.8
-  surfaceCruisePulse: 0.55
   supinePulse: 0
   pulsesOff: 0.5
-  archLength: 0.4
 --- !u!114 &531350608452581864
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -731,7 +729,6 @@ MonoBehaviour:
   areaScale: 1.12
   surfacePronePush: 2.1
   maxWebSpeed: 4
-  sweptByTurn: 0
   heave: 1
   wavePush: 0.8
   waveSurge: 0.6
@@ -782,6 +779,7 @@ MonoBehaviour:
   forepawTurnGain: 0.95
   dolphinPaddleFrom: 35
   floatBallDemo: 1
+  floatBallMaterial: {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
   grabKey: 113
   backKey: 115
   diveKey: 32
@@ -795,7 +793,7 @@ MonoBehaviour:
     holdTime: 0.3
     releaseTime: 0.08
   gears:
-    slowSpeedBL: 0.8
+    slowSpeedBL: 1.15
     cruiseSpeedBL: 1.2
     surfaceProneCruiseSpeedBL: 1.45
     sprintSpeedBL: 2

@@ -216,6 +216,7 @@ GameObject:
   - component: {fileID: 8469317021135849895}
   - component: {fileID: 3256952115992555538}
   - component: {fileID: 3849240271387956091}
+  - component: {fileID: 6289174360153284520}
   m_Layer: 0
   m_Name: SeaOtter
   m_TagString: Untagged
@@ -223,6 +224,27 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
+--- !u!114 &6289174360153284520
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2260765732289317540}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d6968b0f8fd510a4f9b40d944257e4cb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  coatModel: {fileID: 1708473742626713286, guid: 5fb69ba230114a4b95a09161b50f05ca, type: 3}
+  paper: {fileID: 2100000, guid: 49c68b324e6f4804ab9322b30853f8ff, type: 2}
+  tufts: {fileID: 2100000, guid: 7f64a247f83c7754da50abf43ea8c017, type: 2}
+  sliceShader: {fileID: 4800000, guid: 893482398f2147bfabab986004157b20, type: 3}
+  sheen: 0.95
+  furCards: 1
+  faceFur: 1
+  bellyFur: 1
+  relief: 1
 --- !u!4 &1153797808283252380
 Transform:
   m_ObjectHideFlags: 0
@@ -460,14 +482,14 @@ MonoBehaviour:
   surfaceCruiseKickOpening: 12
   underwaterTilt: 30
   backKick:
-    tuckedReach: 0.6
-    tuckedAngle: 57
-    stretchedReach: 0.9
-    stretchedAngle: -9
-    tuckedOut: 0.43
-    stretchedOut: 0.495
+    tuckedReach: 0.44
+    tuckedAngle: 63
+    stretchedReach: 0.94
+    stretchedAngle: -15
+    tuckedOut: 0.36
+    stretchedOut: 0.36
     pushBow: 0.055
-    drawFold: 0.17
+    drawFold: 0.1
     kneeForward: 0.44
     kneeBelly: 0.82
     kneeOut: 0.1
@@ -505,7 +527,7 @@ MonoBehaviour:
     kneeOut: 0.3
     turnover: 0.2
     fullLift: 3
-    lightAmplitude: 0.5
+    lightAmplitude: 0.55
     lightRate: 0.6
     fullRate: 0.9
     sweep: 35
@@ -539,7 +561,7 @@ MonoBehaviour:
     maxTurnForward: 45
     lightAmplitude: 0.5
     sweepReach: 0.978
-    recoveryReach: 0.62
+    recoveryReach: 0.78
     sweepDepth: 0.1
     recoveryLift: 0.12
     protract: 0.03
@@ -616,10 +638,8 @@ MonoBehaviour:
   lightPulse: 0.6
   fullPulse: 1
   pulseLength: 0.8
-  surfaceCruisePulse: 0.55
   supinePulse: 0
   pulsesOff: 0.5
-  archLength: 0.4
 --- !u!114 &531350608452581864
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -732,7 +752,6 @@ MonoBehaviour:
   areaScale: 1.12
   surfacePronePush: 2.1
   maxWebSpeed: 4
-  sweptByTurn: 0
   heave: 1
   wavePush: 0.8
   waveSurge: 0.6
@@ -783,6 +802,7 @@ MonoBehaviour:
   forepawTurnGain: 0.95
   dolphinPaddleFrom: 35
   floatBallDemo: 1
+  floatBallMaterial: {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
   grabKey: 113
   backKey: 115
   diveKey: 32
@@ -796,7 +816,7 @@ MonoBehaviour:
     holdTime: 0.3
     releaseTime: 0.08
   gears:
-    slowSpeedBL: 0.8
+    slowSpeedBL: 1.15
     cruiseSpeedBL: 1.2
     surfaceProneCruiseSpeedBL: 1.45
     sprintSpeedBL: 2
@@ -806,7 +826,7 @@ MonoBehaviour:
     dolphinAfter: 1.5
     dolphinUntil: 0.4
     jumpGrace: 0.6
-    diveSpeedBL: 1
+    diveSpeedBL: 1.85
     standDelay: 0.3
     aimFade: 0.6
     headLead: 0.12
@@ -887,6 +907,7 @@ MonoBehaviour:
   maxDown: 35
   surfaceGlance: 23
   bellyCurl: 100
+  backstrokeTuck: 33
   glance: 0.35
   track: {fileID: 228881561339161709}
   rideHeight: 0.02

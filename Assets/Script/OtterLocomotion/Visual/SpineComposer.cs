@@ -44,6 +44,14 @@ namespace OtterLocomotion
         /// <summary>How many joints it lays, hips (0) to chest; 0 until it has started.</summary>
         public int Count => segment.Length;
 
+        // Relative pitch of the providers only. The path base and axial roll are applied separately.
+        internal float AddedPitch(int joint)
+        {
+            if (joint < 1 || joint >= turn.Length) return 0f;
+            float Pitch(int i) => Mathf.Asin(Mathf.Clamp((turn[i] * Vector3.forward).y, -1f, 1f));
+            return (Pitch(joint) - Pitch(joint - 1)) * Mathf.Rad2Deg;
+        }
+
         /// <summary>Lays each joint's roll at once as it is asked, neither eased onto nor taken from the joint ahead: as
         /// the swim path rolls the body over along it.</summary>
         public bool ExactRoll { get; set; }

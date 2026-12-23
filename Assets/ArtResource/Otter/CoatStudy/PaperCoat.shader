@@ -10,6 +10,7 @@ Shader "Otter/Study/Paper Coat"
         _Flow("Pressure at chest, ribs and rump, fluff", Vector) = (0.08,0.06,0.04,0.75)
         _Drift("Chest, ribs and rump drift, pulse progress", Vector) = (0,0,0,0)
         [HideInInspector] _Cull("Cull", Float) = 2
+        [HideInInspector] _FurContact("Ball centre and radius",Vector)=(0,0,0,0)
     }
     SubShader
     {
@@ -26,10 +27,12 @@ Shader "Otter/Study/Paper Coat"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "CoatFit.hlsl"
+            #include "OtterSlicePass.hlsl"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_FurBasis); SAMPLER(sampler_FurBasis);
             CBUFFER_START(UnityPerMaterial)
                 float4 _Flow, _Drift, _IvoryLocks;
+                float4 _FurContact;
                 float _Mark, _Sheen;
             CBUFFER_END
             struct InData {
@@ -51,13 +54,17 @@ Shader "Otter/Study/Paper Coat"
             OutData vert(InData a) {
                 OutData o;
                 VertexPositionInputs vp = GetVertexPositionInputs(a.vertex.xyz);
-                o.pos=vp.positionCS;
+                o.pos=_OtterPlane.w>0 ? OtterSlicePosition(vp.positionWS) : vp.positionCS;
                 o.world=vp.positionWS;
                 o.n=TransformObjectToWorldNormal(a.normal);
                 o.shadow=GetShadowCoord(vp);
                 float t=saturate((a.coat.x-.09)*1.28);
                 float3 span=float3((1-t)*(1-t), 2*t*(1-t), t*t);
                 float p=saturate(dot(span,_Flow.xyz));
+                // Compress the painted locks under the same sphere as the free tips.
+                float radius=_FurContact.w;
+                if (radius>0)
+                    p=max(p,saturate(a.mask.x)*(1-smoothstep(radius,1.32*radius,distance(o.world,_FurContact.xyz))));
                 float s=clamp(dot(span,_Drift.xyz)*(2*a.mask.y-1),-1,1);
                 float f=clamp(_Flow.w,-1,1);
                 // Advection happens in the bind-space chart, independent of world motion.
@@ -157,7 +164,8 @@ Shader "Otter/Study/Paper Coat"
                 rgb+=cover*_Sheen*float3(.145,.111,.078)*pulse*(.25+.75*sheen)*day;
                 float rim=1-saturate(dot(n,v));
                 rgb+=cover*_Sheen*(.027+.041*p)*smoothstep(.52,.88,rim)*float3(.86,.95,1);
-                return half4(MixFog(max(rgb,0),i.state.w),1);
+                half mask = _OtterPlane.w>0 && cover<.5 ? .25 : 1;
+                return half4(MixFog(max(rgb,0),i.state.w),mask);
             }
             ENDHLSL
         }

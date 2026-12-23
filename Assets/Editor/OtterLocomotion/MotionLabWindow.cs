@@ -16,6 +16,22 @@ namespace OtterLocomotion.EditorTools
         const string Folder = MotionTake.DirectoryName;
         static readonly float[] Rates = { .1f, .25f, .5f, 1, 2 };
         static readonly string[] Speeds = { "0.1×", "0.25×", "0.5×", "1×", "2×" };
+        static readonly string[] Looks = { "原版", "剪纸", "全身像素", "躯干像素" };
+
+        static CoatStyle NextStyle(CoatStyle style) => (CoatStyle)(((int)style + 1) % (Looks.Length - 1));
+
+        static void PixelPanel(CoatStyle style, ref float size, ref float spacing, int layers, bool side = false)
+        {
+            if (style == CoatStyle.Paper) return;
+            if (side) EditorGUILayout.HelpBox("水平切片适合俯视。侧面跟随时显示剪纸。", MessageType.Info);
+            else
+            {
+                size = EditorGUILayout.Slider("像素大小 · 720p", size, 2f, 4f);
+                if (style == CoatStyle.PixelStack)
+                    spacing = EditorGUILayout.Slider("拆层观察 · 间距倍数", spacing, 1f, 3f);
+                EditorGUILayout.LabelField(layers > 0 ? $"水平采样    {layers} 层" : "等待斜俯视游戏镜头", EditorStyles.miniLabel);
+            }
+        }
         string[] files = Array.Empty<string>();
         string[] titles = Array.Empty<string>();
         string playingTitle;
@@ -115,6 +131,17 @@ namespace OtterLocomotion.EditorTools
             }
             if (review != null)
             {
+                if (Input.GetKeyDown(KeyCode.F7) || Input.GetKeyDown(KeyCode.F6))
+                {
+                    if (Input.GetKeyDown(KeyCode.F6))
+                    {
+                        look.style = look.paper ? NextStyle(look.style) : CoatStyle.Paper;
+                        look.paper = true;
+                    }
+                    else look.paper = !look.paper;
+                    look.material = null;
+                    review.Show(review.index, look);
+                }
                 if (Input.GetKeyDown(KeyCode.F8)) Toggle();
                 if (running)
                 {
@@ -128,6 +155,15 @@ namespace OtterLocomotion.EditorTools
                     review.Show(review.take.At(clock), look);
                 }
                 return;
+            }
+            if (controls.TryGetComponent(out CoatMotion coat))
+            {
+                if (Input.GetKeyDown(KeyCode.F6))
+                {
+                    coat.style = coat.enabled ? NextStyle(coat.style) : CoatStyle.Paper;
+                    coat.enabled = true;
+                }
+                else if (Input.GetKeyDown(KeyCode.F7)) coat.enabled = !coat.enabled;
             }
             if (Input.GetKeyDown(KeyCode.F8)) Guard(RecordButton);
             if (capture == null) return;
@@ -250,10 +286,26 @@ namespace OtterLocomotion.EditorTools
                 if (capture != null)
                     EditorGUILayout.LabelField($"● REC    {capture.take.Duration:F2} 秒    {capture.take.frames.Count} 帧");
                 EditorGUILayout.LabelField($"{controls.Gears.Gear}   /   {controls.Gears.Gait}");
+                if (controls.TryGetComponent(out CoatMotion coat))
+                {
+                    EditorGUILayout.LabelField("实机外观    F6 换风格    F7 对照原版", EditorStyles.boldLabel);
+                    int choice = GUILayout.Toolbar(coat.enabled ? 1 + (int)coat.style : 0, Looks);
+                    if (choice > 0) coat.style = (CoatStyle)(choice - 1);
+                    coat.enabled = choice > 0;
+                    if (coat.enabled)
+                    {
+                        PixelPanel(coat.style, ref coat.pixelSize, ref coat.layerSpacing, coat.LayerCount);
+                        coat.furCards = EditorGUILayout.Toggle("毛发插片", coat.furCards);
+                        coat.relief = EditorGUILayout.Slider("绒毛体积", coat.relief, 0, 1);
+                        coat.faceFur = EditorGUILayout.Slider("脸部笔触", coat.faceFur, 0, 1.5f);
+                        coat.bellyFur = EditorGUILayout.Slider("胸腹笔触", coat.bellyFur, 0, 1.5f);
+                        coat.sheen = EditorGUILayout.Slider("光泽", coat.sheen, 0, 2);
+                    }
+                }
                 if (GUILayout.Button(capture == null ? "开始录制    F8" : "停止并保存    F8", GUILayout.Height(28)))
                     Guard(RecordButton);
             }
-            EditorGUILayout.HelpBox("保持本窗口打开，在 Game 视图按 F8 开始或结束。退出 Play Mode 也会保存。", MessageType.None);
+            EditorGUILayout.HelpBox("保持本窗口打开，在 Game 视图按 F6 切换剪纸和像素，F7 对照原版，F8 开始或结束录制。退出 Play Mode 也会保存。", MessageType.None);
             if (notice != null) EditorGUILayout.LabelField(notice, EditorStyles.miniLabel);
         }
 
@@ -308,22 +360,30 @@ namespace OtterLocomotion.EditorTools
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(8);
-            EditorGUILayout.LabelField("同帧外观对照", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("同帧外观    F6 换风格    F7 对照原版", EditorStyles.boldLabel);
             EditorGUI.BeginChangeCheck();
-            bool paper = GUILayout.Toolbar(look.paper ? 1 : 0, new[] { "原版", "剪纸毛发" }) == 1;
-            if (paper != look.paper) { look.paper = paper; look.material = null; }
+            int current = look.paper ? 1 + (int)look.style : 0;
+            int choice = GUILayout.Toolbar(current, Looks);
+            if (choice != current)
+            {
+                look.paper = choice > 0;
+                if (look.paper) look.style = (CoatStyle)(choice - 1);
+                look.material = null;
+            }
             look.side = GUILayout.Toolbar(look.side ? 1 : 0, new[] { "录制镜头", "侧面跟随" }) == 1;
             look.zoom = EditorGUILayout.Slider("放大", look.zoom, .5f, 4);
-            look.folds = EditorGUILayout.Slider("胸部形变", look.folds, 0, 1);
+            look.folds = EditorGUILayout.Slider("胸部与后腿修形", look.folds, 0, 1);
             if (look.paper)
             {
+                PixelPanel(look.style, ref look.pixelSize, ref look.layerSpacing, review.LayerCount, look.side);
                 look.cards = EditorGUILayout.Toggle("毛发插片", look.cards);
                 look.loft = EditorGUILayout.Slider("绒毛体积", look.loft, 0, 1);
                 look.face = EditorGUILayout.Slider("脸部笔触", look.face, 0, 1.5f);
                 look.belly = EditorGUILayout.Slider("胸腹笔触", look.belly, 0, 1.5f);
                 look.sheen = EditorGUILayout.Slider("光泽", look.sheen, 0, 2);
             }
-            look.material = (Material)EditorGUILayout.ObjectField("替换身体材质", look.material, typeof(Material), false);
+            if (!look.paper || look.style == CoatStyle.Paper)
+                look.material = (Material)EditorGUILayout.ObjectField("替换身体材质", look.material, typeof(Material), false);
             if (EditorGUI.EndChangeCheck()) review.Show(review.index, look);
             GUILayout.Space(6);
             if (GUILayout.Button("结束回放，返回操作", GUILayout.Height(25))) StopReview();

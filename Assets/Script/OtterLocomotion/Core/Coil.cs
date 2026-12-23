@@ -149,6 +149,23 @@ namespace OtterLocomotion
             return c;
         }
 
+        // Fit the centreline before committing a roll. Sampling positions excludes the
+        // axial twist. Stretch the travel, keeping the chosen width and handedness.
+        internal Coil FitBend(float limit)
+        {
+            if (!On || !(limit > 0f) || Sharpest(this) <= limit) return this;
+            Coil test = this;
+            float lo = end, hi = 2f * end;
+            for (int i = 0; i < 8; i++)
+            {
+                test.end = (lo + hi) * 0.5f;
+                if (Sharpest(test) > limit) lo = test.end;
+                else hi = test.end;
+            }
+            test.end = hi;
+            return test;
+        }
+
         // how sharply a coil laid over a straight way bends at most (1/m)
         private static float Sharpest(Coil c)
         {
@@ -353,25 +370,11 @@ namespace OtterLocomotion
             }
         }
 
-        /// <summary>The way swung round the coil laid over a screw a distance along the screw (m): its frame there, how
-        /// fast that turns along the swung way (rad/m, in the world) and how fast that changes (rad/m²), each measured
-        /// from a couple of steps on from there (to the second order), so a coil laid afresh partway along measures
-        /// the same; the screw's own once the coil is through.</summary>
-        public void Way(Screw screw, float b, out Quaternion frame, out Vector3 turn, out Vector3 change)
+        /// <summary>Frame and world turn (rad/m) along the swung path at base station b.</summary>
+        public void Way(Screw screw, float b, out Quaternion frame, out Vector3 turn)
         {
             frame = FrameAt(screw, b, out float stretch);
-            if (!On || b >= end)
-            {
-                const float H = 1e-4f;
-                turn = screw.TurnAt(b);
-                change = (screw.TurnAt(b + H) - turn) / H;
-                return;
-            }
-            const float K = 4e-3f;
-            turn = TurnOn(screw, b, frame, stretch);
-            Vector3 one = TurnOn(screw, b + K, FrameAt(screw, b + K, out float stretchOne), stretchOne);
-            Vector3 two = TurnOn(screw, b + 2f * K, FrameAt(screw, b + 2f * K, out float stretchTwo), stretchTwo);
-            change = (4f * one - 3f * turn - two) / (2f * K * stretch);
+            turn = !On || b >= end ? screw.TurnAt(b) : TurnOn(screw, b, frame, stretch);
         }
 
         private Quaternion FrameAt(Screw screw, float b, out float stretch) => Swing(screw.FrameAt(b), screw.TurnAt(b), b, out stretch);

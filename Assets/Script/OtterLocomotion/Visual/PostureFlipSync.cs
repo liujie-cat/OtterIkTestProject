@@ -80,7 +80,11 @@ namespace OtterLocomotion
                     track.CurveYawCurvatureLimit, track.CurveTurning)
                 : -brain.Demand.bankTargetDeg;
             if (!pathOwnsBank && brain.controls != null) wanted += brain.controls.PickupRoll;
-            tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
+            // The bank demand can change abruptly when a curve hands off to a
+            // roll. Smooth only the added bank, never the travelled roll itself.
+            float response = track != null && (track.OnPostureManeuver || brain.controls?.BackstrokeSteering == true)
+                ? Mathf.Max(tiltTime, 0.10f) : tiltTime;
+            tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, response)));
         }
 
         /// <summary>Large path maneuvers bank from their measured signed curvature; ordinary turns retain demand banking.</summary>
@@ -102,7 +106,9 @@ namespace OtterLocomotion
             float over = followsPath ? track.RollAt(index) : -brain.Posture.RollDeg;
             float bank = track != null && (track.HasJumpWave || track.TurnoverOwnsBank) ? 0f : tilt;
             float rock = idle != null ? idle.RollAt(index, n) : 0f;
-            targetLocalRot = Quaternion.Euler(0f, 0f, over + bank * Mathf.Pow(tiltDecay, n - 1 - index) + rock);
+            float tiltAtJoint = bank * Mathf.Pow(tiltDecay, n - 1 - index);
+            if (followsPath) tiltAtJoint = track.BackstrokeBank(bank, tiltAtJoint, index, n);
+            targetLocalRot = Quaternion.Euler(0f, 0f, over + tiltAtJoint + rock);
             return true;
         }
     }

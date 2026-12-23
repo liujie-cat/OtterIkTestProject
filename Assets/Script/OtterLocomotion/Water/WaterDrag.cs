@@ -49,7 +49,7 @@ public class WaterDrag : MonoBehaviour
     private void FixedUpdate()
     {
         if (rb == null || (rider != null && rider.JumpActive)) return;
-        bool onCurve = rider != null && rider.RibbonSteering;
+        bool onCurve = rider != null && rider.FollowingCurve;
 
         // Velocity drag
         Vector3 v = rb.velocity;
@@ -64,7 +64,7 @@ public class WaterDrag : MonoBehaviour
             if (onCurve)
             {
                 Vector3 heave = -Vector3.up * ((linearDrag + quadraticDrag * Mathf.Abs(v.y)) * v.y);
-                force = Vector3.Lerp(force, heave, rider.RibbonDolphinDrive);
+                force = Vector3.Lerp(force, heave, rider.RibbonPaceDrive);
             }
             rb.AddForce(force, ForceMode.Force);
         }

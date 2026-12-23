@@ -8,8 +8,7 @@ namespace OtterLocomotion.EditorTools
     /// <summary>
     /// Enters Play, drives the active otter with a scripted input (OtterInputPlayback) while LocomotionTelemetry
     /// records, writes Logs/Locomotion_&lt;label&gt;_summary.txt + CSV and, interactively, pictures at set moments
-    /// (LocomotionSnapshots), then leaves Play. Jump runs use the shipped locomotion components; the legacy
-    /// playbacks use fresh components with code defaults so runs compare.
+    /// (LocomotionSnapshots), then leaves Play. All scripts run against the scene's configured otter.
     /// It plays at the frame rate picked under Playback Frame Rate (60 fps unless picked otherwise in this editor
     /// session): in a browser it draws as fast as the display does.
     /// The scene is never modified.
@@ -122,8 +121,7 @@ namespace OtterLocomotion.EditorTools
             EditorApplication.isPlaying = true;
         }
 
-        // before the scene's first frame: its own components would pose the rig in it, and the fresh ones capture the
-        // limbs and the chest as they find them
+        // Install input and telemetry before the first simulation frame.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void BeforeFirstFrame()
         {
@@ -137,25 +135,12 @@ namespace OtterLocomotion.EditorTools
             EditorApplication.isPaused = false;
             Application.runInBackground = true;
             string script = SessionState.GetString(ScriptKey, "baseline");
-            bool jump = script == "jump";
             var body = OtterTestSceneSetup.FindBody();
             if (body == null)
             {
                 Debug.LogWarning("[LocomotionPlaybackRunner] No otter body (a Rigidbody carrying the otter's skeleton) in the scene.");
                 Stop(success: false);
                 return;
-            }
-            // The jump checks exercise the shipped rig and serialized settings. Legacy
-            // playbacks still replace their components with code defaults for comparison.
-            if (!jump)
-            {
-                var managed = OtterTestSceneSetup.Managed;
-                for (int i = managed.Length - 1; i >= 0; i--)
-                {
-                    var saved = body.GetComponent(managed[i].type);
-                    if (saved != null) Object.DestroyImmediate(saved);
-                }
-                foreach (var (type, _) in managed) body.gameObject.AddComponent(type);
             }
             var controls = body.GetComponent<OtterControls>();
             if (controls == null)
@@ -176,6 +161,7 @@ namespace OtterLocomotion.EditorTools
             telemetry.playback = playback;
             telemetry.controls = controls;
             telemetry.label = SessionState.GetString(LabelKey, "baseline");
+            bool jump = script == "jump";
             telemetry.RequireJump = jump;
             telemetry.ExpectedJumpHeightBL = jumpHeight > 0f ? jumpHeight : Application.isBatchMode && jump ? 1.25f : (float?)null;
             // Camera.Render is not supported reliably by Unity's batch-mode graphics context and can crash the

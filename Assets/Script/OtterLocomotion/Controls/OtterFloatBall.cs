@@ -28,7 +28,7 @@ namespace OtterLocomotion
         internal float ThrowSpeed { get; private set; }
         internal float ThrowDistance { get; private set; }
 
-        internal OtterFloatBall(Vector3 spawn, float surface, float length)
+        internal OtterFloatBall(Vector3 spawn, float surface, float length, Material material)
         {
             radius = 0.082f * length;
             position = new Vector3(spawn.x, surface + radius, spawn.z);
@@ -41,8 +41,8 @@ namespace OtterLocomotion
             color.SetColor("_BaseColor", orange);
             color.SetColor("_Color", orange);
             var renderer = ball.GetComponent<Renderer>();
-            var defaultMaterial = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline?.defaultMaterial;
-            if (defaultMaterial != null) renderer.sharedMaterial = defaultMaterial;
+            if (material == null) material = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline?.defaultMaterial;
+            if (material != null) renderer.sharedMaterial = material;
             renderer.SetPropertyBlock(color);
             view = ball.transform;
             view.localScale = Vector3.one * (2f * radius);
