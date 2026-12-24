@@ -1,3 +1,4 @@
+using OtterLocomotion;
 using UnityEngine;
 
 /// <summary>
@@ -33,27 +34,39 @@ public class WaterDrag : MonoBehaviour
     [Header("Plane")]
     [SerializeField] private bool horizontalOnly = true;
 
+    private PathRider rider;
+
     private void Reset() => rb = GetComponent<Rigidbody>();
 
     private void Awake()
     {
         if (rb == null) rb = GetComponent<Rigidbody>();
+        rider = rb != null ? rb.GetComponent<PathRider>() : null;
     }
+
+    private void Start() => rider = rb != null ? rb.GetComponent<PathRider>() : null;
 
     private void FixedUpdate()
     {
-        if (rb == null) return;
+        if (rb == null || (rider != null && rider.JumpActive)) return;
+        bool onCurve = rider != null && rider.FollowingCurve;
 
         // Velocity drag
         Vector3 v = rb.velocity;
         if (horizontalOnly) v.y = 0f;
 
+        float linearDrag = Mathf.Max(0f, linear), quadraticDrag = Mathf.Max(0f, quadratic);
         float speed = v.magnitude;
         if (speed > 1e-4f)
         {
             // F = -(linear + quadratic*|v|) * v
-            float coeff = Mathf.Max(0f, linear) + Mathf.Max(0f, quadratic) * speed;
-            rb.AddForce(-coeff * v, ForceMode.Force);
+            Vector3 force = -(linearDrag + quadraticDrag * speed) * v;
+            if (onCurve)
+            {
+                Vector3 heave = -Vector3.up * ((linearDrag + quadraticDrag * Mathf.Abs(v.y)) * v.y);
+                force = Vector3.Lerp(force, heave, rider.RibbonPaceDrive);
+            }
+            rb.AddForce(force, ForceMode.Force);
         }
 
         // Angular drag (optional)
@@ -63,6 +76,7 @@ public class WaterDrag : MonoBehaviour
             w.x = 0f;
             w.z = 0f;
         }
+        if (onCurve) w.y = 0f;
 
         float wMag = w.magnitude;
         if (wMag > 1e-4f)

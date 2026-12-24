@@ -15,7 +15,7 @@ namespace OtterLocomotion.Testing
     /// </summary>
     [DefaultExecutionOrder(1000)]
     [DisallowMultipleComponent]
-    public class LocomotionTelemetry : MonoBehaviour
+    public partial class LocomotionTelemetry : MonoBehaviour
     {
         public OtterInputPlayback playback;
         public OtterControls controls;
@@ -203,6 +203,7 @@ namespace OtterLocomotion.Testing
             public float[] phase, drive;
             public int[] strokes;
             public int powerMask;
+            public JumpFrame jump;
         }
 
         private struct PostureEvent
@@ -342,6 +343,7 @@ namespace OtterLocomotion.Testing
             }
             controls.Gestured += OnGesture;
             controls.Control += OnControl;
+            StartJumpRecording();
         }
 
         private static LineRenderer MakeTrail(Transform girdle, Color color)
@@ -368,6 +370,7 @@ namespace OtterLocomotion.Testing
 
         private void OnDestroy()
         {
+            StopJumpRecording();
             foreach (var f in feet)
                 if (f.trail != null)
                 {
@@ -401,7 +404,9 @@ namespace OtterLocomotion.Testing
 
         private void OnControl(ControlEvent e)
         {
-            if (Recording) inputEvents.Add(new InputEvent { t = Time.time, seg = playback.SegmentIndex, text = "=> " + e, kick = e.kind == ControlEventKind.Kick });
+            if (!Recording) return;
+            inputEvents.Add(new InputEvent { t = Time.time, seg = playback.SegmentIndex, text = "=> " + e, kick = e.kind == ControlEventKind.Kick });
+            if (e.kind == ControlEventKind.Jump) jumpReport.requests++;
         }
 
         private void OnPower(LimbId limb, LimbStroke stroke)
@@ -628,6 +633,7 @@ namespace OtterLocomotion.Testing
                         if (r[i].InPower) s.powerMask |= 1 << i;
                 }
             }
+            s.jump = RecordJumpFrame(s.t, dt, s.gait, s.speedFwd, s.flukePhase);
             kickThisFrame = false;
             pulseThisFrame = false;
             samples.Add(s);
@@ -756,6 +762,8 @@ namespace OtterLocomotion.Testing
                 // phase -1 = resting; pw 1 = in the power phase
                 for (int i = 0; i < OtterRig.LimbCount; i++) sb.Append($",{(LimbId)i}_ph,{(LimbId)i}_dr,{(LimbId)i}_pw");
             }
+            bool jumpOutput = HasJumpOutput;
+            if (jumpOutput) sb.Append(JumpColumns);
             sb.AppendLine();
             float t0 = samples.Count > 0 ? samples[0].t : 0f;
             foreach (var s in samples)
@@ -833,6 +841,7 @@ namespace OtterLocomotion.Testing
                         else sb.Append(",-1,0,0");
                     }
                 }
+                if (jumpOutput) AppendJumpCsv(sb, s.jump, t0);
                 sb.AppendLine();
             }
             return sb.ToString();
@@ -881,6 +890,7 @@ namespace OtterLocomotion.Testing
             if (webThrust != null && webThrust.isActiveAndEnabled)
                 sb.AppendLine($"# web thrust: water push {webThrust.waterPush:F0} face-on, {webThrust.slicePush:F0} slicing N/(m^2 (m/s)^2), area x{webThrust.areaScale:F2}, " +
                               $"HL {webThrust.Area(LimbId.HL) * 1e4f:F1} cm^2, HR {webThrust.Area(LimbId.HR) * 1e4f:F1} cm^2");
+            AppendJumpReport(sb);
             for (int seg = 0; seg < playback.segments.Count; seg++)
             {
                 var idx = Enumerable.Range(0, samples.Count).Where(i => samples[i].seg == seg).ToList();

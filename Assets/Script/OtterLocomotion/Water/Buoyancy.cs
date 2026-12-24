@@ -29,10 +29,12 @@ namespace OtterLocomotion
         public float Stiffness { get; private set; }
         /// <summary>The water's push up on the body this physics step, its lift less the damping of the bob (N).</summary>
         public float Push { get; private set; }
+        internal bool SupportingHeave => started && isActiveAndEnabled && water != null;
 
         private Rigidbody body;
         private Water water;
         private SkinVolume skin;
+        private PathRider rider;
         private bool started;
 
         /// <summary>The height <paramref name="body"/>'s position floats still at on a surface at <paramref name="surfaceY"/>, its skin as posed now; null without a skin.</summary>
@@ -50,7 +52,13 @@ namespace OtterLocomotion
         // on Start: when added while the scene loads, the skin is not posed yet, and the controls hold the height as they wake
         private void Start()
         {
+            if (!started) MeasureHull(GetComponent<PathRider>());
+        }
+
+        private void MeasureHull(PathRider track)
+        {
             body = GetComponent<Rigidbody>();
+            rider = track;
             water = FindObjectOfType<Water>();
             var renderer = SkinVolume.FindSkin(transform);
             if (water == null || renderer == null)
@@ -65,28 +73,40 @@ namespace OtterLocomotion
             if (Volume <= 0f)
             {
                 Debug.LogWarning($"[Buoyancy] The skin under '{name}' holds no volume; the body keeps its height.", this);
+                skin.Release();
+                skin = null;
                 enabled = false;
                 return;
             }
             // afloat from the first step, not dropped in from wherever the scene left it
             float level = skin.Level(density);
-            Vector3 p = body.position;
-            p.y = water.SurfaceY - level;
-            body.position = p;
-            transform.position = p;
+            if (rider == null || !rider.JumpActive)
+            {
+                Vector3 p = body.position;
+                p.y = water.SurfaceY - level;
+                body.position = p;
+                transform.position = p;
+            }
             const float step = 0.002f;
             float area = (skin.Below(level + step) - skin.Below(level - step)) / (2f * step);
-            Stiffness = body.mass * -Physics.gravity.y * area / (density * Volume);
+            Stiffness = body.mass * Mathf.Max(0f, -Physics.gravity.y) * area / (density * Volume);
             started = true;
             Float(true);
         }
 
         private void OnEnable()
         {
-            if (started) Float(true);
+            if (started) Float(water != null);
+            // A first enable during a jump must be ready at the fixed-step handoff.
+            // Measure the already posed hull now without applying the startup draft.
+            else if (TryGetComponent(out PathRider owner) && owner.JumpActive) MeasureHull(owner);
         }
 
-        private void OnDisable() => Float(false);
+        private void OnDisable()
+        {
+            Push = 0f;
+            Float(false);
+        }
 
         private void OnDestroy() => skin?.Release();
 
@@ -94,6 +114,8 @@ namespace OtterLocomotion
         private void Float(bool on)
         {
             if (body == null) return;
+            // Toggling the force producer does not change the route's command or saved body settings.
+            if (rider != null && rider.JumpActive) return;
             body.useGravity = on;
             if (on)
             {
@@ -107,11 +129,21 @@ namespace OtterLocomotion
         }
 
         // after the pose is made for the frame
-        private void LateUpdate() => skin.Bake();
+        private void LateUpdate() => skin?.Bake();
 
         private void FixedUpdate()
         {
+            if (water == null || skin == null)
+            {
+                Submerged = Push = 0f;
+                return;
+            }
             Submerged = skin.Below(water.SurfaceY - body.position.y) / Volume;
+            if (rider != null && rider.JumpActive)
+            {
+                Push = 0f;
+                return;
+            }
             float lift = Submerged / density;
             // the water stills the bob the more of the body is in it
             float damping = 2f * heaveDamping * Mathf.Sqrt(Stiffness * body.mass) * Mathf.Min(1f, lift);

@@ -196,6 +196,7 @@ namespace OtterLocomotion
             float upright = periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
             float stroke = limbs != null ? 0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * limbs.TreadBeat) : 1f;
             float bend = Mathf.Lerp(rudder * turn + kickSway * HindBend.Now(brain, fullMoment), -scull * turn * stroke, upright);
+            if (track != null) bend *= 1f - track.JumpPose;
             Shape(-bend / n, tracked && track.Laid > 1e-3f, upright);
 
             if (!settled || (goal[n] - point[n]).sqrMagnitude > 1f)
@@ -285,7 +286,14 @@ namespace OtterLocomotion
                 {
                     Quaternion.FromToRotation(now, clear).ToAngleAxis(out float angle, out Vector3 axis);
                     if (angle > 180f) angle -= 360f;
-                    aside[j] += hips.InverseTransformDirection(axis) * (angle * give);
+                    // Several contacts on a segment can request more than it can give.
+                    // Bound that target before easing so opening a flipper cannot spend
+                    // the whole give-way angle in a single frame.
+                    Vector3 target = Vector3.ClampMagnitude(aside[j] + hips.InverseTransformDirection(axis) * angle, maxAside);
+                    // A flipper sweeping past can reverse the contact normal for a single frame.
+                    // Unwind the old deflection at the settling rate before yielding to the other side.
+                    float response = Vector3.Dot(aside[j], target) < 0f ? Mathf.Min(settle, give) : give;
+                    aside[j] = Vector3.Lerp(aside[j], target, response);
                 }
                 else
                 {
@@ -394,6 +402,20 @@ namespace OtterLocomotion
                     if (length < 1e-5f) continue;
                     float lift = (Mathf.Asin(Mathf.Clamp((goal[i + 1].y - bone.position.y) / length, -1f, 1f)) - Mathf.Asin(Mathf.Clamp(piece.y / length, -1f, 1f))) * Mathf.Rad2Deg;
                     bone.rotation = Quaternion.AngleAxis(lift, side) * bone.rotation;
+                }
+            }
+            if (riding && track != null)
+            {
+                float distance = 0f, previous = 0f;
+                for (int i = 0; i < k; i++)
+                {
+                    float station = distance + 0.5f * length[i];
+                    float roll = track.TailTurnDelta(previous, station);
+                    Transform bone = bones[knot[i]];
+                    Vector3 forward = (bone.position - End(i + 1)).normalized;
+                    bone.rotation = Quaternion.AngleAxis(roll, forward) * bone.rotation;
+                    distance += length[i];
+                    previous = station;
                 }
             }
             for (int j = 0; j <= k; j++) goal[j] = End(j);

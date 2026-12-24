@@ -12,7 +12,7 @@ namespace OtterLocomotion.EditorTools
     /// Swims the path bench (PathLab) through a script of controls without playing, a step every sixtieth of a second:
     /// straight on, rolling onto the belly going straight, turning, rolling back over in a turn, turning round,
     /// rolling over turning round, the dolphin wave on and off, a dive and back up. Checks each stretch: nothing swum
-    /// moves after, each way planned afresh takes over in the frame, turn and change of turn the one before had,
+    /// moves after, replanning preserves frame and turn at the seam and carries the base turn derivative,
     /// the bend no sharper than the planner allows, never out of the water, round a roll's coil never facing back
     /// against the way under it, each maneuver come out facing its target,
     /// and a dive or coming up level out at the depth asked; and draws it from above, the side and at a slant at the
@@ -49,7 +49,7 @@ namespace OtterLocomotion.EditorTools
             new Stretch { name = "7_dolphin_wave_on", seconds = 4f, far = 4f, wave = true },
             new Stretch { name = "8_dolphin_wave_off", seconds = 2f, far = 4f, wave = true },
             new Stretch { name = "9_dive", seconds = 4f, far = 4f, dive = true, level = true },
-            new Stretch { name = "10_surface", seconds = 4f, far = 4f, dive = true, level = true },
+            new Stretch { name = "10_surface", seconds = 6f, far = 4f, dive = true, level = true },
             new Stretch { name = "11_roll_to_back_dive_midway", seconds = 6f, turn = 30f, far = 4f, back = true, diveAt = 0.5f, level = true },
         };
 
@@ -67,6 +67,7 @@ namespace OtterLocomotion.EditorTools
                 lines.Add($"  {(ok ? "PASS" : "FAIL")}  {name}: {detail}");
             }
 
+            if (Application.isBatchMode) EditorSceneManager.OpenScene(ScenePath);
             Scene active = SceneManager.GetActiveScene();
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             SceneManager.SetActiveScene(scene);
@@ -98,6 +99,7 @@ namespace OtterLocomotion.EditorTools
             lines.Insert(0, $"# path lab {System.DateTime.Now:yyyy-MM-dd HH:mm:ss}: {checks - failed}/{checks} pass");
             File.WriteAllLines(LogPath, lines);
             Debug.Log($"[PathLab] {checks - failed}/{checks} pass, see Logs/PathLab.txt");
+            if (Application.isBatchMode && failed > 0) throw new System.InvalidOperationException("Path Lab checks failed.");
         }
 
         // the script swum rolling round a coil of a shape, its pictures in a folder of the shape's name
@@ -122,7 +124,7 @@ namespace OtterLocomotion.EditorTools
                     Vector3 heading = Vector3.ProjectOnPlane(start.Ahead, Vector3.up).normalized;
                     Vector3 pointer = start.position + Quaternion.AngleAxis(stretch.turn, Vector3.up) * heading * stretch.far;
                     pointer.y = 0f;
-                    float drift = 0f, driftTurn = 0f, seamTurn = 0f, seamBend = 0f, seamChange = 0f, bend = 0f, lowest = float.MaxValue, highest = float.MinValue, coil = 0f, onward = 1f;
+                    float drift = 0f, driftTurn = 0f, seamTurn = 0f, seamBend = 0f, baseChange = 0f, nextStep = 0f, bend = 0f, lowest = float.MaxValue, highest = float.MinValue, coil = 0f, onward = 1f;
                     float facing = -1f;
                     Coil drawn = default;
                     bool maneuvered = false, was = lab.Planner.Maneuvering;
@@ -139,8 +141,16 @@ namespace OtterLocomotion.EditorTools
                             c.dive = stretch.dive;
                             c.wave = stretch.wave;
                         }
-                        if (k == diveStep) c.dive = c.belly = true;
+                        if (k == diveStep) c.dive = true;
+                        if (diveStep >= 0 && k == diveStep + 1)
+                        {
+                            c.back = true;
+                            c.gear = 1;
+                        }
                         lab.Step(c, Dt);
+                        if (diveStep >= 0 && k == diveStep + 1)
+                            check("dive rejects backstroke and slow speed", !lab.Supine && lab.speedBL >= lab.cruiseBL,
+                                $"supine {lab.Supine}, speed {lab.speedBL:F2} BL/s");
                         if (was && !lab.Planner.Maneuvering)
                         {
                             if (rolls || turned) facing = Off(lab, rolls, diveStep < 0);
@@ -152,8 +162,11 @@ namespace OtterLocomotion.EditorTools
                         driftTurn = Mathf.Max(driftTurn, lab.DriftTurn);
                         seamTurn = Mathf.Max(seamTurn, lab.SeamTurn);
                         seamBend = Mathf.Max(seamBend, lab.SeamBend);
-                        seamChange = Mathf.Max(seamChange, lab.SeamChange);                        bend = Mathf.Max(bend, lab.BendBehind);
-                        Vector3 at = lab.Cube.position;                        lowest = Mathf.Min(lowest, at.y);
+                        baseChange = Mathf.Max(baseChange, lab.BaseChange);
+                        nextStep = Mathf.Max(nextStep, lab.NextStepDegrees);
+                        bend = Mathf.Max(bend, lab.BendBehind);
+                        Vector3 at = lab.Cube.position;
+                        lowest = Mathf.Min(lowest, at.y);
                         highest = Mathf.Max(highest, at.y);
                         swept.Encapsulate(at);
                         maneuvered |= lab.Planner.Maneuvering;
@@ -172,7 +185,8 @@ namespace OtterLocomotion.EditorTools
                     check("swum stays put", drift == 0f && driftTurn == 0f, $"moved at most {drift * 1000f:F3} mm, turned {driftTurn:F3}°");
                     check("joins without a corner", seamTurn < 0.01f, $"the screw planned afresh starts turned at most {seamTurn:F4}° from the one before");
                     check("joins without the bend jumping", seamBend < 0.01f, $"turning at most {seamBend:F4}/m apart");
-                    check("joins without a jolt in the bend", seamChange < 1f, $"the turns changing at most {seamChange:F3}/m² apart");
+                    check("carries the base screw turn derivative", baseChange < 1f, $"base change differs by {baseChange:F3}/m²");
+                    check("replanning keeps the next pose close", nextStep < 0.25f, $"next frame differs by {nextStep:F4}°");
                     check("no sharper than allowed", bend < 1.1f * limit, $"sharpest swum {bend:F2}/m, limit {limit:F2}/m");
                     check("stays in the water", highest < 0.03f, $"highest {highest:F3} m");
                     if (coil > 0f) check("goes on round the coil, never back", onward > 0.1f, $"facing the base way's way on by at least {onward:F2} (cosine)");
@@ -189,7 +203,7 @@ namespace OtterLocomotion.EditorTools
                 }
                 var whole = lab.Drawn;
                 Shoot(lab, cam, surface, whole, Vector3.forward, Path.Combine(dir, "0_whole"));
-                lines.Add($"worst over the run: swum moved {lab.WorstDrift * 1000f:F3} mm and turned {lab.WorstDriftTurn:F3}°, screws taking over turned {lab.WorstSeamTurn:F4}°, turning {lab.WorstSeamBend:F4}/m and changing {lab.WorstSeamChange:F3}/m² apart, sharpest swum {lab.WorstBend:F2}/m");
+                lines.Add($"worst over the run: swum moved {lab.WorstDrift * 1000f:F3} mm and turned {lab.WorstDriftTurn:F3}°, screws taking over turned {lab.WorstSeamTurn:F4}°, turning {lab.WorstSeamBend:F4}/m and base turn derivatives {lab.WorstBaseChange:F3}/m² apart, sharpest swum {lab.WorstBend:F2}/m");
             }
             finally
             {

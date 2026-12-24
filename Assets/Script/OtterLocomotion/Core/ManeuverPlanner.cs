@@ -127,14 +127,28 @@ namespace OtterLocomotion
             return stretch;
         }
 
-        /// <summary>The way last planned where a path's present is now: its frame, how fast that turns along the way
-        /// (rad/m) and how fast that changes (rad/m²; Coil.Way). False until it is planned.</summary>
-        public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 change)
+        internal Coil CoilAt(SwimPath path) => coil.Advanced(BaseAlong(path.Travelled - plannedAt));
+
+        private float ArcAt(float b)
+        {
+            int next = baseAt.BinarySearch(b);
+            if (next >= 0) return pathAt[next];
+            next = ~next;
+            if (next == 0) return b;
+            if (next >= baseAt.Count) return pathAt[next - 1] + b - baseAt[next - 1];
+            return Mathf.Lerp(pathAt[next - 1], pathAt[next], Mathf.InverseLerp(baseAt[next - 1], baseAt[next], b));
+        }
+
+        /// <summary>Actual frame and turn on the swung path, and the base screw's
+        /// turn derivative carried into the next solve. False before the first plan.</summary>
+        public bool Way(SwimPath path, out Quaternion frame, out Vector3 turn, out Vector3 baseChange)
         {
             frame = path.Present.frame;
-            turn = change = Vector3.zero;
+            turn = baseChange = Vector3.zero;
             if (!planned) return false;
-            coil.Way(screw, BaseAlong(path.Travelled - plannedAt), out frame, out turn, out change);
+            float b = BaseAlong(path.Travelled - plannedAt);
+            coil.Way(screw, b, out frame, out turn);
+            baseChange = screw.TurnChangeAt(b);
             return true;
         }
 
@@ -143,7 +157,8 @@ namespace OtterLocomotion
         /// screw's end; a bulge begun now kept below surface and above floor (world heights, m).
         /// </summary>
         public void Plan(SwimPath path, Quaternion target, Vector3 aim, float bodyLength, float ahead,
-            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity)
+            float surface = float.PositiveInfinity, float floor = float.NegativeInfinity, bool cruiseFlip = false,
+            RigCurvature rig = default, bool diveEntry = false)
         {
             this.surface = surface;
             this.floor = floor;
@@ -160,18 +175,52 @@ namespace OtterLocomotion
                 from.turnChange = screw.TurnChangeAt(since);
             }
             bool up = (target * Vector3.down).y > 0f;
-            if (posed && up != supine) BeginRoll(from, target, bodyLength, up);
+            if (posed && up != supine)
+            {
+                bool continuing = coil.On;
+                BeginRoll(from, target, bodyLength, up, cruiseFlip, diveEntry);
+                if (!continuing && rig.Valid) coil = coil.FitBend(rig.rollLimit);
+            }
             posed = true;
             supine = up;
             // the base way under a coil keeps lying as the body did when the coil began
             if (coil.On) target = PathPoint.Facing(target * Vector3.forward, baseSupine, target);
-            if (!turning && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn) BeginTurn(from, target, bodyLength);
+            bool starting = !turning && Vector3.Angle(from.Ahead, target * Vector3.forward) > settings.bigTurn;
+            if (starting) BeginTurn();
 
             float entry = settings.entryBL * bodyLength, least = settings.minLengthBL * bodyLength;
             Vector3 side = turning ? keepSide : Vector3.zero;
             Screw probe = Screw.Solve(from, target, least, entry, side, tieBreak, settings.sideFreedom);
             float bendRadius = settings.minRadiusBL * bodyLength + (coil.On ? 2f * coil.radius : 0f);
             float bends = Screw.ShortestLength(probe.Angle, probe.Axis, from.Ahead, bendRadius), length;
+            // Project the tangent change onto horizontal steering. Pitch and roll
+            // alone consume no lateral budget. Coils retain their own clearance.
+            if (rig.Valid && !coil.On && !cruiseFlip)
+            {
+                Vector3 right = Vector3.Cross(Vector3.up, from.Ahead).normalized;
+                float yaw = Vector3.Dot(Vector3.Cross(probe.SignedAxis, from.Ahead), right);
+                float k = rig.ForTurn(yaw);
+                // A blocked side must not allocate an arbitrarily long future. Plan only
+                // the reachable part of the turn, reconsidering the original aim next tick.
+                float horizon = 12f * bodyLength;
+                float needed = Screw.ShortestLength(probe.Angle * yaw, Vector3.up, Vector3.forward, 1f);
+                if (needed > horizon * k)
+                {
+                    target = Quaternion.AngleAxis(probe.Angle * Mathf.Rad2Deg * (horizon * k / needed), probe.Axis) * from.frame;
+                    probe = Screw.Solve(from, target, least, entry, side, tieBreak, settings.sideFreedom);
+                    bends = k == 0f ? 0f : horizon;
+                }
+                else if (k > 0f) bends = Mathf.Max(bends, needed / k);
+            }
+            if (starting)
+            {
+                float initial = coil.On
+                    ? Screw.ShortestLength(probe.Angle, probe.Axis, from.Ahead, settings.minRadiusBL * bodyLength)
+                    : bends;
+                endAt = along + Size * Mathf.Max(least, initial);
+                fittedTo = target;
+                fitted = true;
+            }
             bool turned = Quaternion.Angle(fittedTo, target) > settings.refitAngle;
             if (turning)
             {
@@ -208,13 +257,18 @@ namespace OtterLocomotion
             planned = true;
             End = screw.End();
             path.Plan(screw, screw.Length + ahead, coil, baseAt);
+            Index(path);
+            if (!turning) return;
+            keepSide = screw.SignedAxis;
+            if (Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) turning = false;
+        }
+
+        private void Index(SwimPath path)
+        {
             pathAt.Clear();
             var future = path.Future;
             for (int i = 0; i < future.Count; i++) pathAt.Add(future[i].s);
             plannedAt = path.Travelled;
-            if (!turning) return;
-            keepSide = screw.SignedAxis;
-            if (Mathf.Abs(screw.Angle) * Mathf.Rad2Deg < settings.doneWithin) turning = false;
         }
 
         /// <summary>Lets the path go, to be moved some other way until it is planned again, which then starts afresh
@@ -228,10 +282,46 @@ namespace OtterLocomotion
             this.supine = supine;
         }
 
+        // One committed Screw + Coil, with yaw, bank and heave each carried exactly once.
+        internal float PlanDolphinTurnover(SwimPath path, float bodyLength, float approachRatio, Vector3 aim,
+            float phase, float amplitude, float stride, float home, float floor)
+        {
+            PathPoint from = path.Present;
+            Release(false);
+            baseSupine = false;
+            Size = Mathf.Clamp(approachRatio, 1f, 1.85f);
+            float length = Mathf.Lerp(0.70f, 1f, Mathf.InverseLerp(1f, 1.85f, Size)) * settings.coilLapBL * bodyLength;
+            float radius = 0.25f * (settings.coilDiameterBL.x + settings.coilDiameterBL.y) * Size * bodyLength;
+            float bank = Mathf.DeltaAngle(0f, from.roll);
+            tieBreak = Mathf.Abs(bank) > 2f ? (int)Mathf.Sign(bank) : from.turn.y > 0f ? -1 : 1;
+            coil = Coil.Lap(radius, -tieBreak, length, tieBreak * Mathf.PI);
+            coil.roll.left -= bank * Mathf.Deg2Rad;
+            float room = Mathf.Max(0.001f * bodyLength, 0.5f * (from.position.y - floor));
+            Vector3 incoming = Vector3.ProjectOnPlane(from.Ahead, Vector3.up);
+            float grade = from.Ahead.y / Mathf.Max(0.01f, incoming.magnitude);
+            coil.ShapeDolphinTurnover(Mathf.Min(0.12f * bodyLength, room), amplitude,
+                phase, stride, 0.36f * bodyLength, grade, home - from.position.y);
+
+            float lead = Mathf.Clamp(Vector3.SignedAngle(incoming, aim, Vector3.up), -30f, 30f);
+            Vector3 heading = Quaternion.AngleAxis(lead, Vector3.up) * incoming;
+            from.frame = PathPoint.Facing(incoming, false, from.frame);
+            // A two-render-frame derivative is not a stable curvature for a whole turn.
+            float yaw = Mathf.Clamp(from.turn.y, -1.2f / bodyLength, 1.2f / bodyLength);
+            from.turn = Vector3.up * yaw;
+            from.turnChange = Vector3.zero;
+            screw = Screw.Solve(from, PathPoint.Facing(heading, false, from.frame), length,
+                settings.entryBL * bodyLength, Vector3.zero, tieBreak, settings.sideFreedom);
+            End = screw.End() + Vector3.up * (home - from.position.y);
+            planned = supine = true;
+            path.Plan(screw, length + bodyLength, coil, baseAt, path.Present.surfacePose, 0.55f * bodyLength);
+            Index(path);
+            return ArcAt(length);
+        }
+
         // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random (a bulge's
         // sweep, way round and where it is furthest out drawn after those), rolling half a turn the way drawn; or, a
         // coil already under way, half a turn more the way it rolls, round a lap more if less than half of one is left
-        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up)
+        private void BeginRoll(PathPoint from, Quaternion target, float bodyLength, bool up, bool cruiseFlip, bool diveEntry)
         {
             if (coil.On)
             {
@@ -239,11 +329,33 @@ namespace OtterLocomotion
                 coil = coil.RolledOn(Mathf.Sign(coil.roll.total) * Mathf.PI);
                 return;
             }
+            baseSupine = !up;
+            if (cruiseFlip)
+            {
+                // Otter.html's Lap: one C³ loop below the base line, with a half roll on the same phase.
+                float yawRate = from.turn.y;
+                int side = yawRate < -1e-3f ? -1 : 1;
+                float radius = Mathf.Clamp(0.5f * (from.position.y - floor), 0.001f * bodyLength, 0.21f * bodyLength);
+                tieBreak = -side;
+                Size = 1f;
+                coil = Coil.Lap(radius, side, 2.8f * bodyLength, -side * Mathf.PI);
+                return;
+            }
             tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
             float wide = Mathf.Lerp(settings.coilDiameterBL.x, settings.coilDiameterBL.y, (float)chance.NextDouble());
-            baseSupine = !up;
             float length = Size * settings.coilLapBL * bodyLength;
+            if (diveEntry && !up)
+            {
+                // The base screw already pitches toward depth. Swing the roll
+                // sideways so the return half cannot lift the chest back up.
+                float yaw = Vector3.Cross(from.Ahead, target * Vector3.forward).y;
+                if (Mathf.Abs(yaw) > 0.05f) tieBreak = -(int)Mathf.Sign(yaw);
+                float facing = -tieBreak * .5f * Mathf.PI;
+                coil = Coil.Bulge(.5f * wide * bodyLength, facing, 0f, .5f, length,
+                    1f / (settings.minRadiusBL * bodyLength), tieBreak * Mathf.PI);
+                return;
+            }
             if (settings.coilShape != CoilShape.Bulge)
             {
                 // out toward where the body's top turns first, so it falls over into its swing: rolling the positive way
@@ -295,17 +407,12 @@ namespace OtterLocomotion
 
         // a turn further than bigTurn: its side and size drawn, ending as far on as it needs to bend no tighter than
         // minRadius
-        private void BeginTurn(PathPoint from, Quaternion target, float bodyLength)
+        private void BeginTurn()
         {
             turning = true;
             keepSide = Vector3.zero;
             tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
             Size = 1f + settings.variance * (2f * (float)chance.NextDouble() - 1f);
-            float least = settings.minLengthBL * bodyLength;
-            Screw alone = Screw.Solve(from, target, least, settings.entryBL * bodyLength, Vector3.zero, tieBreak, settings.sideFreedom);
-            endAt = along + Size * Mathf.Max(least, Screw.ShortestLength(alone.Angle, alone.Axis, from.Ahead, settings.minRadiusBL * bodyLength));
-            fittedTo = target;
-            fitted = true;
         }
 
         // how far along the screw last planned the path's present is, gone on a distance along the path since (m)

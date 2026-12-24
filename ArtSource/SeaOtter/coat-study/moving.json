@@ -1,0 +1,54 @@
+{
+  "samples": 45,
+  "heldOut": 16,
+  "testSeed": 711,
+  "texture": [
+    512,
+    256
+  ],
+  "source": "overlapping cut paper locks, scalar contrast",
+  "projection": {
+    "0": {
+      "rmse": 0.028832723790230746,
+      "varianceRetained": 0.0
+    },
+    "1": {
+      "rmse": 0.025311130365931456,
+      "varianceRetained": 0.22935966115583106
+    },
+    "2": {
+      "rmse": 0.02277778280358554,
+      "varianceRetained": 0.3759037806048634
+    },
+    "3": {
+      "rmse": 0.021835143222827112,
+      "varianceRetained": 0.4264903277001505
+    },
+    "4": {
+      "rmse": 0.02066632060470411,
+      "varianceRetained": 0.486246277286297
+    },
+    "6": {
+      "rmse": 0.018528877558360374,
+      "varianceRetained": 0.5870220351447794
+    },
+    "8": {
+      "rmse": 0.017551148032452,
+      "varianceRetained": 0.6294560597796952
+    }
+  },
+  "fittedRGBA8": {
+    "rmse": 0.022286903890918728,
+    "varianceRetained": 0.4025134444884526
+  },
+  "lowerRank": {
+    "1": {
+      "rmse": 0.025366042296883787,
+      "varianceRetained": 0.22601226009280617
+    },
+    "2": {
+      "rmse": 0.022883474654762412,
+      "varianceRetained": 0.37009856934804075
+    }
+  }
+}

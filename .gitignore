@@ -5,6 +5,7 @@
 [Bb]uild/
 [Bb]uilds/
 [Ll]ogs/
+/MotionTakes/
 
 # Visual Studio / Rider
 .vs/

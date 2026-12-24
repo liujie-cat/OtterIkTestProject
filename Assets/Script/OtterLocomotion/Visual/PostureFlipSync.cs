@@ -16,6 +16,8 @@ namespace OtterLocomotion
     [DisallowMultipleComponent]
     public class PostureFlipSync : ExpSpinePoseProviderBase
     {
+        const float CurveBankLimit = 28f;
+
         [Tooltip("Found on this object when empty.")]
         public OtterLocomotionBrain brain;
         [Tooltip("Found in the scene when empty.")]
@@ -28,12 +30,14 @@ namespace OtterLocomotion
         public float tiltTime = 0.025f;
 
         private ExpSpineRollFlipProvider replaced;
+        private FloatingIdle idle;
         private bool added;
         // + = left side down
         private float tilt;
 
         private void Awake()
         {
+            idle = GetComponent<FloatingIdle>();
             if (brain == null) brain = GetComponent<OtterLocomotionBrain>();
             if (composer == null)
                 composer = FindObjectsByType<SpineComposer>(FindObjectsSortMode.None).FirstOrDefault(c => c.isActiveAndEnabled);
@@ -63,8 +67,31 @@ namespace OtterLocomotion
         private void Update()
         {
             if (brain == null) return;
-            // the bank + = right side down
-            tilt = Mathf.Lerp(tilt, -brain.Demand.bankTargetDeg, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, tiltTime)));
+            // A jump's transported frames already contain its geometric bank. Keep raw demand
+            // suppressed until the route releases the whole ridden body, not merely the chest pose.
+            // Keep the outgoing tilt through the gap between physics owners.
+            // Evaluate fades it by station with the rest of the old pose.
+            bool returningProne = track != null && track.CanJoinProneRibbon && brain.controls?.CanSteerProneSwim == true;
+            if (returningProne || track != null && track.RibbonSteering && track.SurfaceBankAt(0) < 0.999f) return;
+            bool pathOwnsBank = track != null && (track.HasJumpWave || track.SwimCurveBanked || track.TurnoverOwnsBank);
+            float swim = pathOwnsBank ? 0f : track != null ? 1f - track.JumpPose : 1f;
+            float wanted = pathOwnsBank ? 0f : track != null
+                ? TurnBank(brain.Demand.bankTargetDeg, track.CurveYawCurvature,
+                    track.CurveYawCurvatureLimit, track.CurveTurning)
+                : -brain.Demand.bankTargetDeg;
+            if (!pathOwnsBank && brain.controls != null) wanted += brain.controls.PickupRoll;
+            // The bank demand can change abruptly when a curve hands off to a
+            // roll. Smooth only the added bank, never the travelled roll itself.
+            float response = track != null && (track.OnPostureManeuver || brain.controls?.BackstrokeSteering == true)
+                ? Mathf.Max(tiltTime, 0.10f) : tiltTime;
+            tilt = Mathf.Lerp(tilt, swim * wanted, 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, response)));
+        }
+
+        /// <summary>Large path maneuvers bank from their measured signed curvature; ordinary turns retain demand banking.</summary>
+        public static float TurnBank(float rawBankDeg, float signedYawCurvature, float curvatureLimit, bool curveTurn)
+        {
+            if (!curveTurn || !(curvatureLimit > 1e-5f)) return -rawBankDeg;
+            return -CurveBankLimit * Mathf.Clamp(signedYawCurvature / curvatureLimit, -1f, 1f);
         }
 
         public override bool Evaluate(int index, SpineChainDefinition spine, Transform jointOrShadow, Quaternion bindLocalRot, out Quaternion targetLocalRot, out float weight)
@@ -73,9 +100,15 @@ namespace OtterLocomotion
             weight = 0f;
             int n = composer != null && composer.decoupler != null ? composer.decoupler.shadowNodes.Count : 0;
             if (brain == null || index < 0 || index >= n) return false;
-            float over = track != null && track.isActiveAndEnabled ? track.RollAt(index) : -brain.Posture.RollDeg;
-            targetLocalRot = Quaternion.Euler(0f, 0f, over + tilt * Mathf.Pow(tiltDecay, n - 1 - index));
-            weight = 1f;
+            bool followsPath = track != null && track.isActiveAndEnabled;
+            weight = followsPath ? 1f - track.SurfaceBankAt(index) : 1f;
+            if (weight <= 1e-5f) return false;
+            float over = followsPath ? track.RollAt(index) : -brain.Posture.RollDeg;
+            float bank = track != null && (track.HasJumpWave || track.TurnoverOwnsBank) ? 0f : tilt;
+            float rock = idle != null ? idle.RollAt(index, n) : 0f;
+            float tiltAtJoint = bank * Mathf.Pow(tiltDecay, n - 1 - index);
+            if (followsPath) tiltAtJoint = track.BackstrokeBank(bank, tiltAtJoint, index, n);
+            targetLocalRot = Quaternion.Euler(0f, 0f, over + tiltAtJoint + rock);
             return true;
         }
     }

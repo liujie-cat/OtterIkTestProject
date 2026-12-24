@@ -3,8 +3,7 @@ using UnityEngine;
 namespace OtterLocomotion
 {
     /// <summary>
-    /// The camera looking down on the otter: follows it without turning, more stiffly the faster it swims, and keeps
-    /// it within a small circle round the middle of the screen.
+    /// Fixed oblique surface follow for the ribbon demo, or the original damped follow for other scenes.
     /// </summary>
     [DefaultExecutionOrder(500)]
     [RequireComponent(typeof(Camera))]
@@ -23,18 +22,35 @@ namespace OtterLocomotion
         [Tooltip("Time to bring the otter back within that circle (s).")]
         public float keepTime = 0.06f;
 
+        [Header("Ribbon view")]
+        [Tooltip("Use the fixed oblique view, anchored to the otter on the water plane.")]
+        public bool ribbonView;
+        public float ribbonYaw = -90f;
+
+        internal static readonly Vector2 RibbonAnchor = new Vector2(0.52f, 0.54f);
+        private static readonly float RibbonPitch = Mathf.Asin(0.45f) * Mathf.Rad2Deg;
         private Camera view;
         private Rigidbody body;
+        private Water water;
         private Vector3 followVelocity, keepVelocity;
         private bool placed;
 
-        private void Awake() => view = GetComponent<Camera>();
+        private void Awake()
+        {
+            view = GetComponent<Camera>();
+            water = FindFirstObjectByType<Water>();
+        }
 
         private void LateUpdate()
         {
             // found again when the controls are swapped for fresh ones (scripted playback)
             if (controls == null) controls = FindFirstObjectByType<OtterControls>();
             if (controls == null) return;
+            if (ribbonView)
+            {
+                FollowOnWater();
+                return;
+            }
             if (body == null) body = controls.GetComponent<Rigidbody>();
             float dt = Time.deltaTime;
             Vector3 otter = controls.transform.position;
@@ -60,6 +76,36 @@ namespace OtterLocomotion
             var level = new Plane(Vector3.up, otter);
             Vector3 correction = Vector3.ProjectOnPlane(OnLevel(level, seen) - OnLevel(level, middle + off * (radius / off.magnitude)), Vector3.up);
             transform.position = Vector3.SmoothDamp(transform.position, transform.position + correction, ref keepVelocity, Mathf.Max(1e-4f, keepTime), Mathf.Infinity, dt);
+        }
+
+        private void FollowOnWater()
+        {
+            // Read the interpolated rig root. Follow exactly in XZ; leave all elevation,
+            // including the wave and the jump, visible relative to the water.
+            Quaternion angle = Quaternion.Euler(RibbonPitch, ribbonYaw, 0f);
+            Vector3 origin = controls.transform.position;
+            origin.y = water != null ? water.SurfaceY : 0f;
+            view.orthographic = true;
+            view.orthographicSize = 0.5f * controls.RibbonLength
+                * Mathf.Max(1f / 0.245f, 1f / (0.215f * Mathf.Max(0.01f, view.aspect)));
+            Vector2 shift = (2f * RibbonAnchor - Vector2.one) * view.orthographicSize;
+            Vector3 off = new Vector3(shift.x * view.aspect, shift.y, Mathf.Max(0.1f, offset.y) / 0.45f);
+            transform.SetPositionAndRotation(origin - angle * off, angle);
+        }
+
+        internal bool TryRibbonPointer(Vector2 screen, Vector3 root, out Vector3 point, out bool idle)
+        {
+            point = default;
+            idle = true;
+            if (!view.pixelRect.Contains(screen)) return false;
+            Vector2 anchor = view.ViewportToScreenPoint(RibbonAnchor);
+            idle = (screen - anchor).sqrMagnitude < 7f * 7f;
+            var level = new Plane(Vector3.up, new Vector3(0f, water != null ? water.SurfaceY : 0f, 0f));
+            // Project the delta from the fixed anchor, not from last frame's camera
+            // position. This also works before LateUpdate follows this frame's root.
+            Vector3 delta = OnLevel(level, screen) - OnLevel(level, anchor);
+            point = root + delta;
+            return true;
         }
 
         private Vector3 OnLevel(Plane level, Vector2 screen)

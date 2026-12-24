@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -24,8 +25,15 @@ namespace OtterLocomotion.EditorTools
             void Check(string name, bool ok, string detail)
             {
                 lines.Add($"{(ok ? "PASS" : "FAIL")}  {name}: {detail}");
-                if (!ok) failed++;
+                if (!ok)
+                {
+                    failed++;
+                    Debug.LogError($"[SwimPathSelfTest] {lines[lines.Count - 1]}");
+                }
             }
+
+            CheckRigCurvature(Check);
+            CheckTransitionCurvature(Check);
 
             // a half turn level, back to belly, turning round: a half loop about the body's side, head down first
             {
@@ -152,7 +160,7 @@ namespace OtterLocomotion.EditorTools
                 float back = (swung[end].position - way[end].position).magnitude, faces = FrameError(swung[end].frame, to);
                 float chord = 0f, bend = 0f, longest = 0f, turnError = 0f;
                 var exact = new Vector3[swung.Count];
-                for (int k = 0; k < swung.Count; k++) coil.Way(s, along[k], out _, out exact[k], out _);
+                for (int k = 0; k < swung.Count; k++) coil.Way(s, along[k], out _, out exact[k]);
                 for (int k = 0; k + 1 < swung.Count; k++)
                 {
                     Vector3 step = swung[k + 1].position - swung[k].position;
@@ -288,6 +296,34 @@ namespace OtterLocomotion.EditorTools
                     $"locked as planned {locked}, spacing off by at most {worstGap:E1} m, kept {path.PastLength} m back {kept}, across the present {worstJump:E1} m over 0.2 mm");
             }
 
+            // a boundary knot can be a few micrometres beyond both the grid sample and this step's end
+            {
+                var path = new SwimPath(2f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                const float Knot = 1.120005f, FirstAdvance = 1.120001f;
+                var point = At(Vector3.forward * Knot, Quaternion.identity);
+                point.s = Knot;
+                var further = At(Vector3.forward * (Knot + 0.01f), Quaternion.identity);
+                further.s = Knot + 0.01f;
+                typeof(SwimPath).GetMethod("ReplaceFuture", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(path, new object[] { new[] { point, further } });
+
+                path.Advance(FirstAdvance);
+                float lastBeforeKnot = path.Past[path.Past.Count - 1].s;
+                bool strictlyBehind = lastBeforeKnot < 0f && path.Future[0].s == Knot - FirstAdvance;
+                path.Advance(path.Future[0].s);
+                path.Advance(0.021f);
+                bool ordered = true;
+                int copies = 0;
+                for (int i = 0; i < path.Past.Count; i++)
+                {
+                    ordered &= path.Past[i].s < 0f && (i == 0 || path.Past[i - 1].s < path.Past[i].s);
+                    if (path.Past[i].position.z == Knot) copies++;
+                }
+                Check("Advance never appends an untravelled near-grid knot or a duplicate", strictlyBehind && ordered && copies <= 1,
+                    $"last Past at {FirstAdvance:F6} m was {lastBeforeKnot * 1e6:F2} µm from Present; ordered {ordered}, exact {Knot:F6} m knot copies {copies}");
+            }
+
             // moved on point to point round a circle, as where the chest really is each frame: the points it passes lie
             // on the circle, a centimetre apart
             {
@@ -311,6 +347,141 @@ namespace OtterLocomotion.EditorTools
                 }
                 Check("逐帧移到实际位置：经过的点在弧上、间距 1 cm", off < 2e-4f && gap < 2e-4f,
                     $"off the circle by at most {off:E1} m, spacing off by at most {gap:E1} m, {past.Count} points kept");
+            }
+
+            // A chest can be pushed backwards while its display frame continues facing forward.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                path.Plan(Screw.Solve(path.Present, Quaternion.identity, Length, Entry, Vector3.zero, 1), Length);
+                const float Distance = 0.1f;
+                PathPoint measured = At(Vector3.back * Distance, Quaternion.identity);
+                path.RecordContactMotion(new[] { measured });
+
+                float forward = 0f, overshoot = 0f, reversal = 0f, previous = 0f;
+                bool carried = true;
+                for (int i = 0; i <= 200; i++)
+                {
+                    PathPoint p = path.Sample(-Distance + Distance * i / 200f);
+                    forward = Mathf.Max(forward, p.position.z);
+                    overshoot = Mathf.Max(overshoot, measured.position.z - p.position.z);
+                    reversal = Mathf.Max(reversal, p.position.z - previous);
+                    previous = p.position.z;
+                    carried &= FrameError(p.frame, Quaternion.identity) < 1e-6f;
+                }
+                Check("backward contact does not invent forward motion or overshoot",
+                    forward < 1e-6f && overshoot < 1e-6f && reversal < 1e-6f && carried
+                    && path.Present.position.Equals(measured.position) && path.Travelled == Distance && path.Future.Count == 0,
+                    $"forward excursion {forward * 1000f:F3} mm, overshoot {overshoot * 1000f:F3} mm, frame unchanged {carried}");
+            }
+
+            // A sharp series of measured moves must retain even off-grid vertices and the whole prior history.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                path.Plan(Screw.Solve(path.Present, Quaternion.identity, Length, Entry, Vector3.zero, 1), Length);
+                path.Advance(0.037f);
+                PathPoint start = path.Present;
+                var prior = new List<PathPoint>(path.Past);
+                float travelled = path.Travelled;
+                PathPoint side = At(start.position + Vector3.right * 0.033f, Quaternion.Euler(0f, 0.5f, 0f));
+                PathPoint back = At(side.position + Vector3.back * 0.027f, Quaternion.Euler(0f, 1f, 0f));
+                PathPoint end = At(back.position + Vector3.right * 0.019f, Quaternion.Euler(0f, 1.3f, 0f));
+                float total = Vector3.Distance(start.position, side.position) + Vector3.Distance(side.position, back.position)
+                    + Vector3.Distance(back.position, end.position);
+                path.RecordContactMotion(new[] { side, back, end });
+
+                bool priorUnchanged = path.Past.Count > prior.Count;
+                for (int i = 0; priorUnchanged && i < prior.Count; i++)
+                {
+                    PathPoint old = prior[i], rebased = path.Past[i];
+                    priorUnchanged = old.position.Equals(rebased.position) && old.frame.Equals(rebased.frame)
+                        && old.turn.Equals(rebased.turn) && old.turnChange.Equals(rebased.turnChange)
+                        && old.weight == rebased.weight && old.roll == rebased.roll
+                        && Mathf.Abs(rebased.s - (old.s - total)) < 1e-6f;
+                }
+                bool ordered = path.Past.Count > prior.Count + 3;
+                for (int i = 0; i < path.Past.Count; i++)
+                    ordered &= path.Past[i].s < 0f && (i == 0 || path.Past[i - 1].s < path.Past[i].s);
+                bool Has(PathPoint measured)
+                {
+                    foreach (PathPoint p in path.Past)
+                        if (p.position.Equals(measured.position) && p.frame.Equals(measured.frame)) return true;
+                    return false;
+                }
+                bool vertices = Has(start) && Has(side) && Has(back) && path.Present.position.Equals(end.position)
+                    && path.Present.frame.Equals(end.frame);
+                float middle = -Vector3.Distance(back.position, end.position) - 0.5f * Vector3.Distance(side.position, back.position);
+                PathPoint interpolated = path.Sample(middle);
+                float deviation = Vector3.Distance(interpolated.position, 0.5f * (side.position + back.position));
+                bool display = FrameError(interpolated.frame, Quaternion.Slerp(side.frame, back.frame, 0.5f)) < 1e-6f;
+                bool travelledExactly = Mathf.Abs(path.Travelled - travelled - total) < 1e-6f && path.Future.Count == 0;
+                float actual = path.Travelled - travelled;
+                path.Plan(Screw.Solve(path.Present, end.frame, Length, Entry, Vector3.zero, 1), Length);
+                const float AfterContact = 0.003f;
+                path.Advance(AfterContact);
+                PathPoint savedEnd = path.Sample(-AfterContact);
+                bool keptEnd = savedEnd.position.Equals(end.position) && savedEnd.frame.Equals(end.frame);
+                Check("sharp contact retains all measured vertices and the earlier Past",
+                    priorUnchanged && ordered && vertices && display && deviation < 1e-6f && travelledExactly && keptEnd,
+                    $"earlier history unchanged {priorUnchanged}, all measured vertices {vertices}, ordered {ordered}, "
+                    + $"between-point deviation {deviation * 1000f:F3} mm, travelled {actual:F3} m (expected {total:F3}), "
+                    + $"last measurement survived normal advance {keptEnd}");
+            }
+
+            // Contact with no displacement cancels stale motion but cannot spend a frame correction in zero metres.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                path.Plan(Screw.Solve(path.Present, Quaternion.identity, Length, Entry, Vector3.zero, 1), Length);
+                int count = path.Past.Count;
+                path.RecordContactMotion(new[] { At(Vector3.zero, Quaternion.Euler(0f, 5f, 0f)) });
+                Check("stationary contact invalidates Future without changing Present or Travelled",
+                    path.Travelled == 0f && path.Past.Count == count && path.Future.Count == 0
+                    && path.Present.frame.Equals(Quaternion.identity), $"travelled {path.Travelled:F3} m, frame {Turned(path.Present.frame, Quaternion.identity):F3}°");
+            }
+
+            // A roll can finish after the otter has come to a complete stop.
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity, 0.8f);
+                path.MoveTo(new PathPoint { position = Vector3.forward * 0.06f, frame = Quaternion.identity, weight = 0.8f });
+                float travelled = path.Travelled;
+                Vector3 at = path.Present.position;
+                path.Fade(0.2f, 0.25f);
+                float first = path.Present.weight;
+                path.Fade(0.2f, 0.5f);
+                Check("原地翻身结束：当前点和历史点都能淡出，不需要继续前移",
+                    Mathf.Approximately(first, 0.55f) && Mathf.Approximately(path.Present.weight, 0.2f)
+                    && Mathf.Approximately(path.Sample(-0.03f).weight, 0.2f) && path.Travelled == travelled && path.Present.position == at,
+                    $"present {first:F2} → {path.Present.weight:F2}, past {path.Sample(-0.03f).weight:F2}");
+            }
+
+            // The ordinary posed tip and the physical launch can differ at the same station.
+            foreach (bool contactFirst in new[] { false, true })
+            {
+                var path = new SwimPath(0.5f);
+                path.Reset(Vector3.zero, Quaternion.identity, 0.25f);
+                path.MoveTo(new PathPoint { position = 0.007f * Vector3.forward, frame = Frame(9f, 5f, false), weight = 0.8f });
+                const float Behind = -0.0002f;
+                PathPoint before = path.Sample(Behind), anchor = path.Present;
+                float travelled = path.Travelled;
+                anchor.position += new Vector3(0.05f, -0.035f, 0.015f);
+                anchor.frame = Frame(-20f, -12f, false);
+                typeof(SwimPath).GetMethod("AnchorPresent", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(path, new object[] { anchor });
+                bool same = before.Equals(path.Sample(Behind)) && path.Travelled == travelled;
+                bool startsHere = path.Sample(0f).position.Equals(anchor.position)
+                    && path.Sample(0.005f).position.Equals(anchor.Straight(0.005f).position);
+                const float Step = 0.019f;
+                if (contactFirst) path.RecordContactMotion(new[] { anchor.Straight(Step) });
+                else path.Advance(Step);
+                float from = travelled - path.Travelled;
+                PathPoint oldBranch = path.Sample(from + Behind), newBranch = path.Sample(from + 0.0002f);
+                float change = Vector3.Distance(before.position, oldBranch.position);
+                Check($"launch anchor preserves the off-grid history tip through {(contactFirst ? "contact" : "advance")}",
+                    same && startsHere && change < 1e-6f && Vector3.Distance(newBranch.position, anchor.position) < 0.0003f,
+                    $"immediate history bit-stable={same}, rebased history error={change:E2} m, new route starts on actual chest={startsHere}");
             }
 
             // a rigid body's heading can turn much faster than its spine can bend when it is moving slowly. The way
@@ -375,6 +546,99 @@ namespace OtterLocomotion.EditorTools
             Directory.CreateDirectory("Logs");
             File.WriteAllLines(Path.Combine("Logs", "SwimPath_SelfTest.txt"), lines);
             Debug.Log($"[SwimPathSelfTest] {lines.Count - 1 - failed}/{lines.Count - 1} pass, see Logs/SwimPath_SelfTest.txt");
+            if (Application.isBatchMode) EditorApplication.Exit(failed == 0 ? 0 : 1);
+        }
+
+        static void CheckTransitionCurvature(System.Action<string, bool, string> check)
+        {
+            var settings = new RigTurnSettings();
+            float[] spans = { 0.041f, 0.080f, 0.079f };
+            var rig = RigCurvature.Solve(settings, spans, null, Vector2.one, 1.45f, 0f);
+            var loose = RigCurvature.Solve(settings, spans, null, Vector2.zero, 0.6f, 0f);
+            check("extension reserves space for dives and rolls", rig.diveLimit > 0f && rig.diveLimit < loose.diveLimit
+                && rig.rollLimit > 0f && rig.rollLimit < loose.rollLimit, $"{rig.diveLimit:F2}, {rig.rollLimit:F2}/m");
+            var dive = new DivePath();
+            var d = new DiveSettings();
+            dive.Step(d, true, false, 0f, 0f, 1.5f, 0.02f, rig: rig);
+            float radius = dive.BendRadius;
+            float preview = dive.Height(0.6f);
+            for (int i = 0; i < 60; i++) dive.Step(d, true, false, 0.01f, 0f, 1.5f, 0.02f, rig: loose);
+            check("pitch radius held through the crest and plunge", Mathf.Abs(radius * rig.diveLimit - 1f) < 1e-4f
+                && dive.BendRadius == radius && Mathf.Abs(dive.Height(0f) - preview) < 0.001f, $"radius={radius:F3} m");
+            dive.Step(d, false, false, 0.01f, 0f, 1.5f, 0.02f, minBend: 0.8f, rig: loose);
+            check("heave authority still wins", Mathf.Abs(dive.BendRadius - 0.8f) < 1e-4f, $"radius={dive.BendRadius:F3} m");
+            foreach (bool back in new[] { false, true })
+            {
+                var path = new SwimPath(1f);
+                path.Reset(Vector3.zero, Frame(0f, 0f, back), 0f, back ? 180f : 0f);
+                var planner = new ManeuverPlanner(1);
+                planner.Release(back);
+                planner.Plan(path, Frame(0f, 0f, !back), Vector3.forward, Length, 0.2f, cruiseFlip: true, rig: rig);
+                float peak = 0f;
+                foreach (var point in path.Future) peak = Mathf.Max(peak, point.Curvature);
+                var loop = planner.Coil;
+                check($"roll from supine={back} fits without reducing twist", peak <= 1.02f * rig.rollLimit
+                    && loop.end > 2.8f * Length && Mathf.Abs(Mathf.Abs(loop.roll.total) - Mathf.PI) < 1e-4f,
+                    $"length={loop.end:F3} m, peak={peak:F2} / {rig.rollLimit:F2}");
+            }
+        }
+
+        static void CheckRigCurvature(System.Action<string, bool, string> check)
+        {
+            const float angle = 20f * Mathf.Deg2Rad;
+            float equal = RigCurvature.ChordLimit(0.1f, 0.1f, 20f);
+            float k = RigCurvature.ChordLimit(0.04f, 0.08f, 20f);
+            float angleBack = Mathf.Asin(0.02f * k) + Mathf.Asin(0.04f * k);
+            check("chord inversion and scaling", Mathf.Abs(equal - 20f * Mathf.Sin(angle * 0.5f)) < 1e-5f
+                && Mathf.Abs(angleBack - angle) < 1e-5f
+                && Mathf.Abs(2f * RigCurvature.ChordLimit(0.08f, 0.16f, 20f) - k) < 1e-5f, $"k={k}");
+
+            var settings = new RigTurnSettings { bendDegrees = new[] { new Vector2(8, 25), new Vector2(25, 12) } };
+            float[] lengths = { 0.06f, 0.08f, 0.08f };
+            RigCurvature Solve(float speed, float reach, float up = 0f) =>
+                RigCurvature.Solve(settings, lengths, null, Vector2.one * reach, speed, up);
+            var folded = Solve(0.6f, 0f);
+            var extended = Solve(0.6f, 1f);
+            var fast = Solve(2f, 1f);
+            var back = Solve(0.6f, 0f, 1f);
+            check("directional joints and supine reversal", folded.leftJoint == 1 && folded.rightJoint == 2
+                && back.rightJoint == 1 && back.leftJoint == 2, $"{folded.limit} / {back.limit}");
+            check("reach and speed widen the arc independently", folded.limit.x > extended.limit.x
+                && extended.limit.x > fast.limit.x, $"{folded.limit} / {extended.limit} / {fast.limit}");
+            check("missing profile falls back", !RigCurvature.Solve(settings, new float[3], null, default, 0f, 0f).Valid
+                && !RigCurvature.Solve(settings, new float[2], null, default, 0f, 0f).Valid
+                && float.IsPositiveInfinity(default(RigCurvature).ForTurn(1f)), "invalid spans");
+            var blocked = RigCurvature.Solve(settings, lengths, new[] { 9f, 0f }, default, 0f, 0f);
+            check("pitch can exhaust one side only", blocked.Valid && blocked.limit.x == 0f && blocked.limit.y > 0f, $"{blocked.limit}");
+
+            var steering = new ForepawTurn(1f, 1f, 0f, 1f, fast, 0.66f);
+            var curve = new DolphinSwimCurve();
+            curve.Seed(Vector3.forward, 0f, 0f);
+            for (int i = 0; i < 50; i++) curve.Step(Vector3.left, 0.02f, 0f, steering);
+            check("ribbon converts rad/m to rad/ribbon length", Mathf.Abs(steering.Limit(-1f) - fast.limit.x * 0.66f) < 1e-5f
+                && curve.CurvatureBL >= -steering.Limit(-1f) && curve.CurvatureBL < 0f, $"{curve.CurvatureBL}");
+            curve.Seed(Vector3.forward, 0f, 0f);
+            curve.Step(Vector3.left, 0.2f, 0f, new ForepawTurn(1f, 1f, 0f, 1f, blocked));
+            check("zero bend keeps finite straight ribbon", curve.Heading == Vector3.forward && curve.BankDeg == 0f, $"{curve.Heading}");
+
+            foreach (float yaw in new[] { -145f, 90f, 145f })
+            {
+                var path = new SwimPath(1f);
+                path.Reset(Vector3.zero, Quaternion.identity);
+                Quaternion target = Frame(yaw, 0f, false);
+                var planner = new ManeuverPlanner(1);
+                planner.Plan(path, target, target * Vector3.forward, Length, 0.2f, rig: folded);
+                var s = planner.Screw;
+                float peak = Mathf.Abs(s.TurnAt(0.5f * s.Length).y);
+                check($"bounded turn {yaw} degrees hits aim", peak <= folded.ForTurn(yaw) + 1e-4f
+                    && Turned(target, s.FrameAt(s.Length)) < 0.01f, $"peak={peak} / {folded.ForTurn(yaw)}");
+            }
+            var straight = new SwimPath(1f);
+            straight.Reset(Vector3.zero, Quaternion.identity);
+            var stop = new ManeuverPlanner(1);
+            stop.Plan(straight, Frame(-90f, 0f, false), Vector3.left, Length, 0.2f, rig: blocked);
+            check("blocked steering has finite planning horizon", stop.Screw.Length <= 12f * Length
+                && Mathf.Abs(stop.Screw.Angle) < 1e-4f, $"length={stop.Screw.Length}");
         }
 
         // facing a heading (deg, from +Z toward +X) pitched down (deg), on the belly or the back

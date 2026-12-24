@@ -60,6 +60,7 @@ namespace OtterLocomotion
         public bool HasLimbGeometry { get; private set; }
         /// <summary>Measured nose-to-rump length (m); 0 if the head or tail bone was not found.</summary>
         public float BodyLength { get; private set; }
+        internal float RibbonLength { get; private set; }
         public LimbGeometry[] Geometry => geometry;
         public Vector3 CenterOfMass => centerOfMass;
 
@@ -150,6 +151,7 @@ namespace OtterLocomotion
             var head = OtterRig.FindActiveBone(transform, OtterRig.Head);
             var tail = OtterRig.FindActiveBone(transform, OtterRig.TailRoot);
             BodyLength = head != null && tail != null ? Vector3.Distance(head.position, tail.position) * headLengthRatio : 0f;
+            RibbonLength = OtterRig.RibbonSpan(transform, head, tail, BodyLength > 0f ? BodyLength : fallbackBodyLength);
         }
 
         private void FixedUpdate()
@@ -166,16 +168,28 @@ namespace OtterLocomotion
 
             float supine = postureMachine.SupineFraction;
             float riseRate = Mathf.Lerp(demandSettings.speedRiseRateBL, postureSettings.supineRiseRateBL, supine) * length;
-            float prone = Intent.gait == Gait.Dolphin ? demandSettings.dolphinKickSpeedBL : demandSettings.proneKickSpeedBL;
+            bool curve = controls != null && controls.RibbonSteering;
+            bool follow = controls != null && controls.FollowingCurve;
+            float? waveShare = curve ? controls.RibbonDolphinDrive : (float?)null;
+            float dolphinWave = waveShare ?? (Intent.gait == Gait.Dolphin ? 1f : 0f);
+            float prone = Mathf.Lerp(demandSettings.proneKickSpeedBL, demandSettings.dolphinKickSpeedBL, dolphinWave);
             float kickSpeed = Mathf.Lerp(prone, demandSettings.supineKickSpeedBL, supine) * length;
-            var demand = demandLayer.Step(demandSettings, Intent, state, Parameters, riseRate, kickSpeed, 2f * rhythmSettings.hindFullForce, dt);
+            bool holding = controls != null && controls.isActiveAndEnabled && controls.PawsBusy;
+            var demand = demandLayer.Step(demandSettings, Intent, state, Parameters, riseRate, kickSpeed,
+                2f * rhythmSettings.hindFullForce, dt, follow
+                    ? Mathf.Lerp(controls.SwimCurveBaseYawRate, controls.SwimCurveYawRate, dolphinWave) : (float?)null,
+                follow ? (float?)controls.SwimCurveBankDeg : null);
 
             if (!HasLimbGeometry) return;
             float speedTargetBL = demand.speedTarget / length;
+            float? cruiseAim = curve ? controls.RibbonSteeringError : (float?)null;
             actuators.Build(actuatorSettings, geometry, centerOfMass, postureMachine.RollDeg, postureMachine.SupineFraction, Parameters.mass, speedTargetBL,
-                demand.yawRateTarget, Intent.gait == Gait.ProneTogether);
+                demand.yawRateTarget, curve || Intent.gait == Gait.ProneTogether, holding, cruiseAim, 1f - dolphinWave);
             allocator.Solve(allocatorSettings, actuators, demand, Parameters);
-            rhythm.Step(rhythmSettings, allocator, Intent.gait, demand.yawRateTarget, Mathf.Max(demand.speedTarget, state.surge) / length, dt);
+            rhythm.Step(rhythmSettings, allocator, Intent.gait, demand.yawRateTarget, Mathf.Max(demand.speedTarget, state.surge) / length, dt,
+                curve ? controls.RibbonTurnPaddle : 0f,
+                cruiseAim.HasValue ? Mathf.Max(0f, state.surge) / length : (float?)null, waveShare,
+                curve ? 1f - controls.DivePath.Weight : 1f);
         }
 
         private LocomotionIntent ReadIntent()

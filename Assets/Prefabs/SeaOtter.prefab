@@ -215,6 +215,8 @@ GameObject:
   - component: {fileID: 228881561339161709}
   - component: {fileID: 8469317021135849895}
   - component: {fileID: 3256952115992555538}
+  - component: {fileID: 3849240271387956091}
+  - component: {fileID: 6289174360153284520}
   m_Layer: 0
   m_Name: SeaOtter
   m_TagString: Untagged
@@ -222,6 +224,27 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
+--- !u!114 &6289174360153284520
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2260765732289317540}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d6968b0f8fd510a4f9b40d944257e4cb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  coatModel: {fileID: 1708473742626713286, guid: 5fb69ba230114a4b95a09161b50f05ca, type: 3}
+  paper: {fileID: 2100000, guid: 49c68b324e6f4804ab9322b30853f8ff, type: 2}
+  tufts: {fileID: 2100000, guid: 7f64a247f83c7754da50abf43ea8c017, type: 2}
+  sliceShader: {fileID: 4800000, guid: 893482398f2147bfabab986004157b20, type: 3}
+  sheen: 0.95
+  furCards: 1
+  faceFur: 1
+  bellyFur: 1
+  relief: 1
 --- !u!4 &1153797808283252380
 Transform:
   m_ObjectHideFlags: 0
@@ -393,6 +416,7 @@ MonoBehaviour:
       coupling: 3
     kickStrideBL: 0.6
     kickPushTime: 0.065
+    surfaceProneKickCadence: 0.75
     dolphin:
       minHz: 0.4
       maxHz: 1.6
@@ -440,33 +464,35 @@ MonoBehaviour:
   brain: {fileID: 9168428576822680048}
   periscope: {fileID: 0}
   hindKick:
-    tuckedReach: 0.42
-    tuckedAngle: 125
+    tuckedReach: 0.56
+    tuckedAngle: 118
     stretchedReach: 0.98
-    stretchedAngle: 45
+    stretchedAngle: 36
     tuckedOut: 0.15
     stretchedOut: 0.2
     pushBow: 0.05
-    drawFold: 0.35
+    drawFold: 0.28
     kneeForward: 1
     kneeBelly: 0.3
     kneeOut: 0.15
     lightAmplitude: 0.5
     turnover: 0.5
     midlineReach: 0.6
+  surfaceCruiseKickTilt: 24
+  surfaceCruiseKickOpening: 12
   underwaterTilt: 30
   backKick:
-    tuckedReach: 0.35
-    tuckedAngle: -120
-    stretchedReach: 0.92
-    stretchedAngle: -25
-    tuckedOut: 0.3
-    stretchedOut: 0.35
-    pushBow: 0.05
-    drawFold: 0.35
-    kneeForward: 1
-    kneeBelly: 0.6
-    kneeOut: 0.2
+    tuckedReach: 0.44
+    tuckedAngle: 63
+    stretchedReach: 0.94
+    stretchedAngle: -15
+    tuckedOut: 0.36
+    stretchedOut: 0.36
+    pushBow: 0.055
+    drawFold: 0.1
+    kneeForward: 0.44
+    kneeBelly: 0.82
+    kneeOut: 0.1
     lightAmplitude: 1
     turnover: 0.5
     midlineReach: 0.6
@@ -480,8 +506,8 @@ MonoBehaviour:
   fluke:
     enabled: 1
     blendTime: 0.3
-    reach: 0.96
-    angle: 40
+    reach: 0.994
+    angle: 23
     apart: 0.005
     sweep: 44
     lag: 0.75
@@ -501,7 +527,7 @@ MonoBehaviour:
     kneeOut: 0.3
     turnover: 0.2
     fullLift: 3
-    lightAmplitude: 0.5
+    lightAmplitude: 0.55
     lightRate: 0.6
     fullRate: 0.9
     sweep: 35
@@ -526,6 +552,7 @@ MonoBehaviour:
     standTime: 0.25
     spread: 1.25
     fold: 0.75
+    surfaceSweepAim: 76
   forePaddle:
     catchAngle: 10
     finishAngle: 155
@@ -533,10 +560,10 @@ MonoBehaviour:
     maxTurnBack: 35
     maxTurnForward: 45
     lightAmplitude: 0.5
-    sweepReach: 0.95
-    recoveryReach: 0.5
+    sweepReach: 0.978
+    recoveryReach: 0.78
     sweepDepth: 0.1
-    recoveryLift: 0.15
+    recoveryLift: 0.12
     protract: 0.03
     retract: 0.02
     lift: 0.012
@@ -548,10 +575,14 @@ MonoBehaviour:
   chestRest:
     enabled: 1
     sprintTuck: 1
-    apart: 0.4
+    apart: 0.65
     reach: 0.9
-    lift: 0.012
-    inward: 25
+    lift: 0.02
+    inward: 35
+    proneTuck: 1
+    proneApart: 0.5
+    proneBack: 0.88
+    proneDrop: 0.43
   foreFollow:
     enabled: 1
     lagTime: 0.08
@@ -609,7 +640,6 @@ MonoBehaviour:
   pulseLength: 0.8
   supinePulse: 0
   pulsesOff: 0.5
-  archLength: 0.4
 --- !u!114 &531350608452581864
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -719,9 +749,9 @@ MonoBehaviour:
   animator: {fileID: 1693708013196542713}
   waterPush: 600
   slicePush: 800
-  areaScale: 1.75
+  areaScale: 1.12
+  surfacePronePush: 2.1
   maxWebSpeed: 4
-  sweptByTurn: 0
   heave: 1
   wavePush: 0.8
   waveSurge: 0.6
@@ -768,6 +798,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   goKey: 119
+  jumpKey: 101
+  forepawTurnGain: 0.95
+  dolphinPaddleFrom: 35
+  floatBallDemo: 1
+  floatBallMaterial: {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
+  grabKey: 113
   backKey: 115
   diveKey: 32
   inputCamera: {fileID: 0}
@@ -780,8 +816,9 @@ MonoBehaviour:
     holdTime: 0.3
     releaseTime: 0.08
   gears:
-    slowSpeedBL: 0.8
+    slowSpeedBL: 1.15
     cruiseSpeedBL: 1.2
+    surfaceProneCruiseSpeedBL: 1.45
     sprintSpeedBL: 2
     parkDriftBL: 0.1
     parkDriftAngle: 20
@@ -789,9 +826,7 @@ MonoBehaviour:
     dolphinAfter: 1.5
     dolphinUntil: 0.4
     jumpGrace: 0.6
-    wideTurn: 60
-    backInWave: 20
-    diveSpeedBL: 1
+    diveSpeedBL: 1.85
     standDelay: 0.3
     aimFade: 0.6
     headLead: 0.12
@@ -807,6 +842,22 @@ MonoBehaviour:
     plungeKick: 1
     kickPast: 0.1
     blendTime: 0.15
+  dolphinJump:
+    apexHeightBL: 1.25
+    launchLengthBL: 1.4
+    airborneLengthBL: 4
+    reentryAngleDeg: 35
+    reentryDepthBL: 0.35
+    recoveryLengthBL: 2.2
+    minRadiusBL: 0.45
+    steerAngleDeg: 22
+    steerRateDeg: 60
+    steerLookAheadBL: 0.4
+    clearanceBL: 0.2
+    collisionLookAheadBL: 2
+    contactFrameBlendBL: 0.8
+    rejoinLengthBL: 1.8
+    forceBlendBL: 0.5
   turnResponse: 0.1
   brakeBL: 4
   logEvents: 1
@@ -854,7 +905,9 @@ MonoBehaviour:
   maxSide: 60
   maxUp: 35
   maxDown: 35
-  bellyCurl: 125
+  surfaceGlance: 23
+  bellyCurl: 100
+  backstrokeTuck: 33
   glance: 0.35
   track: {fileID: 228881561339161709}
   rideHeight: 0.02
@@ -892,6 +945,7 @@ MonoBehaviour:
   composer: {fileID: 3467172103659240246}
   middle: -0.035
   rise: 0.065
+  proneDraftBL: 0.055
   hipsCrest: 0.4
   holdFrequency: 4
   holdDamping: 1
@@ -939,6 +993,25 @@ MonoBehaviour:
   holdDamping: 1
   bob: 0.008
   uprightDrag: 18
+--- !u!114 &3849240271387956091
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2260765732289317540}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6385f612bfc44da7b3377e65a9627252, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  globalWeight: 1
+  composer: {fileID: 3467172103659240246}
+  breathSeconds: 3.8
+  breathPitch: 5.5
+  rockDegrees: 3.4
+  nearNoticeRadiusBL: 0.85
+  noticeDegrees: 14
 --- !u!1 &2469300951309130709
 GameObject:
   m_ObjectHideFlags: 0

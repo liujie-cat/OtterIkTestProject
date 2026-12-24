@@ -3,16 +3,14 @@ using UnityEngine;
 namespace OtterLocomotion
 {
     /// <summary>
-    /// What the controls show, at the pointer's level and drawn over everything as a cursor is: the ring round the otter,
-    /// coloured by the state of the controls and swelling a moment at each kick, jump, shift, pick-up and let-go;
-    /// picked up and guided from outside the ring, an arrow in the ring's colour from it to the guide point, along the
-    /// line the head looks down.
+    /// A small screen-space pointer in the ribbon view. The world ring and guide remain available for debugging.
     /// </summary>
     [DefaultExecutionOrder(210)]
     [DisallowMultipleComponent]
     public class ControlsOverlay : MonoBehaviour
     {
         public OtterControls controls;
+        public bool debugWorldGuide;
         [Header("State colours")]
         [Tooltip("未选中: not picked up, lying parked on its back.")]
         public Color unselectedColor = new Color(1f, 1f, 1f, 0.6f);
@@ -24,9 +22,8 @@ namespace OtterLocomotion
         public Color cruiseColor = new Color(1f, 0.92f, 0.016f, 1f);
         [Tooltip("海豚冲刺: sprinting, kicking up to the dolphin wave and in it.")]
         public Color sprintColor = new Color(1f, 0.45f, 0.1f, 1f);
-        [Tooltip("海豚跳: flashed for jumpFlash seconds at a jump.")]
+        [Tooltip("海豚跳就绪: held while the dolphin gait can jump.")]
         public Color jumpColor = new Color(1f, 0.3f, 0.9f, 1f);
-        public float jumpFlash = 0.6f;
         [Tooltip("How long (s) the ring takes to change colour.")]
         public float colorTime = 0.15f;
         [Tooltip("Each kick, jump, shift, pick-up and let-go swells the ring's line to this many times its width, easing back over pulseTime (s).")]
@@ -41,7 +38,9 @@ namespace OtterLocomotion
         private LineRenderer ring, shaft, tip;
         private Material material;
         private Color shown;
-        private float pulsedAt = float.NegativeInfinity, jumpedAt = float.NegativeInfinity;
+        private float pulsedAt = float.NegativeInfinity;
+        private Texture2D pointerRing;
+        private bool drawsPointer, replacedCursor, cursorWasVisible;
 
         /// <summary>Everything drawn, for cameras that show only chosen renderers.</summary>
         public Renderer[] Renderers => new Renderer[] { ring, shaft, tip };
@@ -49,6 +48,11 @@ namespace OtterLocomotion
         private void Awake()
         {
             if (controls == null) controls = GetComponent<OtterControls>();
+            shown = unselectedColor;
+        }
+
+        private void CreateWorldGuide()
+        {
             material = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.DontSave, renderQueue = 4000 };
             material.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
             material.SetInt("_ZWrite", 0);
@@ -57,7 +61,6 @@ namespace OtterLocomotion
             ring.loop = true;
             shaft = Line("Guide arrow", 2);
             tip = Line("Guide arrow head", 2);
-            shown = unselectedColor;
         }
 
         private void OnEnable()
@@ -68,13 +71,12 @@ namespace OtterLocomotion
         private void OnControl(ControlEvent e)
         {
             pulsedAt = Time.time;
-            if (e.kind == ControlEventKind.Jump) jumpedAt = Time.time;
         }
 
         private Color StateColor(GearMachine gears)
         {
-            if (Time.time - jumpedAt < jumpFlash) return jumpColor;
             if (!gears.Selected) return unselectedColor;
+            if (gears.JumpEligible) return jumpColor;
             return gears.Gear switch
             {
                 Gear.Park => selectedColor,
@@ -103,9 +105,16 @@ namespace OtterLocomotion
         private void LateUpdate()
         {
             bool on = controls != null && controls.isActiveAndEnabled;
-            ring.enabled = on;
+            var view = on ? controls.RibbonPointerCamera : null;
+            bool showGuide = on && (view == null || debugWorldGuide);
+            drawsPointer = view != null && !debugWorldGuide && controls.InputOverride == null && Application.isFocused
+                && controls.PointerCamera.pixelRect.Contains(Input.mousePosition);
+            SetCursorReplacement(drawsPointer);
+            if (showGuide && ring == null) CreateWorldGuide();
+            if (ring == null) return;
+            ring.enabled = showGuide;
             shaft.enabled = tip.enabled = false;
-            if (!on) return;
+            if (!showGuide) return;
             var gears = controls.Gears;
             Vector3 centre = controls.GrabPoint;
             float radius = controls.RingRadius;
@@ -145,10 +154,53 @@ namespace OtterLocomotion
 
         private void OnDisable()
         {
+            drawsPointer = false;
+            SetCursorReplacement(false);
             if (controls != null) controls.Control -= OnControl;
             if (ring != null) ring.enabled = false;
             if (shaft != null) shaft.enabled = false;
             if (tip != null) tip.enabled = false;
+        }
+
+        private void OnGUI()
+        {
+            if (controls == null || !controls.isActiveAndEnabled) return;
+            if (controls.HasFloatBall) GUI.Label(new Rect(16f, Screen.height - 32f, 420f, 24f), controls.FloatBallStatus);
+            if (!drawsPointer || Event.current.type != EventType.Repaint) return;
+            if (pointerRing == null) pointerRing = MakePointerRing();
+            Vector3 pixel = Input.mousePosition;
+            GUI.DrawTexture(new Rect(pixel.x - 8f, Screen.height - pixel.y - 8f, 16f, 16f), pointerRing);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) return;
+            drawsPointer = false;
+            SetCursorReplacement(false);
+        }
+
+        private void SetCursorReplacement(bool replace)
+        {
+            if (replace == replacedCursor) return;
+            replacedCursor = replace;
+            if (replace) cursorWasVisible = Cursor.visible;
+            Cursor.visible = !replace && cursorWasVisible;
+        }
+
+        private static Texture2D MakePointerRing()
+        {
+            const int size = 32;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float d = Mathf.Abs(new Vector2(x + 0.5f - size / 2f, y + 0.5f - size / 2f).magnitude - 14f);
+                pixels[y * size + x] = new Color(0.8f, 0.92f, 0.89f, Mathf.Clamp01(1.7f - d));
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(false, true);
+            return texture;
         }
 
         private void OnDestroy()
@@ -157,6 +209,7 @@ namespace OtterLocomotion
             if (shaft != null) Destroy(shaft.gameObject);
             if (tip != null) Destroy(tip.gameObject);
             if (material != null) Destroy(material);
+            if (pointerRing != null) Destroy(pointerRing);
         }
     }
 }

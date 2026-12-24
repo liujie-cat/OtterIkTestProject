@@ -32,7 +32,7 @@ namespace OtterLocomotion
     /// speeding up into it no faster than handOverYawAccel), from the height the maneuver left the chest at onto the
     /// track's over settleBL swum. Sent under as it swims (onto its belly for the
     /// dive), the maneuver's way makes for the depth the dive levels off at instead, and the dive's way goes on from
-    /// where it leaves the chest (DivePath.Join). Standing up, sent under parked or on its way through the depth it
+    /// where it leaves the chest (DivePath.Join). Standing up or on its way through the depth it
     /// rolls over where it is instead, in the time it takes to swim half round a circle rollDiameterBL wide at cruising
     /// speed or faster and at rest the forepaws' slowest stroke, eased in and out, as much of the roll laid on the
     /// chest's way on as the body swims near cruising and the rest turning the whole body at once. Each joint rolls over where it lies
@@ -42,7 +42,7 @@ namespace OtterLocomotion
     [DefaultExecutionOrder(910)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Rigidbody))]
-    public class PathRider : MonoBehaviour
+    public partial class PathRider : MonoBehaviour
     {
         [Tooltip("Found on this object when empty.")]
         public LimbStrokeAnimator animator;
@@ -51,6 +51,16 @@ namespace OtterLocomotion
         [Tooltip("The track's middle height above the water's surface along the spine (m): below it, so the back breaks the surface over the crests and goes under in the troughs; and how far it rises and falls about that (m).")]
         public float middle = -0.035f;
         public float rise = 0.065f;
+        [Tooltip("Chest draft (BL, positive down) on the prone surface ribbon.")]
+        [Min(0f)] public float proneDraftBL = 0.055f;
+        [Tooltip("Peak secondary bend in the waist and hips from the prone kick (degrees). This does not change the swim route.")]
+        [Range(0f, 12f)] public float surfaceKickBend = 7f;
+        [Tooltip("Tail-down pitch at the pelvis during backstroke (degrees). The chest stays on the path.")]
+        [Range(0f, 25f)] public float backstrokePitch = 18f;
+        [Tooltip("Alternating pelvic roll into the loaded foot on the back (degrees).")]
+        [Range(0f, 10f)] public float backstrokeRock = 5f;
+        [Tooltip("Extra torso twist into a turn, over the bank of the swim route (degrees).")]
+        [Range(0f, 15f)] public float surfaceTurnTwist = 8f;
         [Tooltip("Where in the fluke's beat the hips go over a crest (cycles), which sets when the legs push on the wave.")]
         [Range(0f, 1f)] public float hipsCrest = 0.4f;
         [Tooltip("How stiffly the body is held to the track's height: the frequency (Hz) and damping (share of critical) it settles onto it with.")]
@@ -70,6 +80,7 @@ namespace OtterLocomotion
         [Header("Maneuvers")]
         [Tooltip("How the way is planned through a maneuver: rolling over between the back and the belly swimming at the surface.")]
         public ManeuverSettings maneuver = new ManeuverSettings { doneWithin = 1f };
+        public RigTurnSettings rigTurn = new RigTurnSettings();
         [Tooltip("How far the chest swims into a maneuver (body lengths) while the body comes to lie along its way, and over how much of the roll and pitch still to come at its end (deg) it lets go.")]
         public float lieInBL = 0.3f;
         public float letGoDeg = 20f;
@@ -104,6 +115,9 @@ namespace OtterLocomotion
         // the wave's phase at the chest (cycles), how much of it the chest swims, and how far the hind feet beat it:
         // dying away once they stop, so the body glides on straight rather than swimming a wave nothing beats
         private float wavePhase, waveSize, waving;
+        private float proneRiding;
+        private float strokeBend, strokePhase, strokeTwist;
+        private float backstrokePose, pelvicRock;
         private Vector3 lastPosition, lastShown, going = Vector3.forward;
         // the track's middle line where the chest is, which the wave rises and falls about across the way it goes
         private Vector3 centre;
@@ -119,10 +133,21 @@ namespace OtterLocomotion
         private Vector3[] restSegment, restOff;
         private Quaternion[] restSegmentFrame;
         private Quaternion restBody;
-        private float hipsAlong;
+        private float hipsAlong, lumbarAlong;
+        private int lumbarJoint = -1;
         // where along the path each joint lies (m from the chest; behind it, so negative), and how far it is rolled over
         // there (deg about the shadows' own length, which runs the body's way or against it: rollSign)
-        private float[] laidAt = new float[0], rollAt = new float[0];
+        private float[] laidAt = new float[0], rollAt = new float[0], surfaceAt = new float[0];
+        private int surfaceJoinId = -1;
+        private float surfaceJoinHeight, surfaceJoinHeightRate, surfaceJoinRoll, surfaceJoinRollRate, surfaceJoinWeight;
+        private int surfaceHoldId = -1;
+        private float surfaceHoldHeight, surfaceHoldRate;
+        private int surfaceGaitEntry = -1;
+        private bool surfaceGaitDolphin;
+        private float surfaceHandoffAt, surfaceHandoffDuration;
+        private Vector2 surfaceHandoffOffset;
+        private float ribbonReturnAt, ribbonReturnPace;
+        private float maneuverEntryWeight;
         private float rollSign = 1f;
         // the posture the path has rolled over to and its roll there (deg, PathPoint.roll); whether the chest is on its
         // way over and whether it stands up as it goes, how far through the roll it is (0..1), the roll it goes from, the
@@ -141,13 +166,17 @@ namespace OtterLocomotion
         // it started and the last one ended, the height above the water the chest floated at then (m), and how far the
         // body lies along it (0..1); the frame it is planned toward
         private ManeuverPlanner planner;
-        private bool maneuvering, trailing, coiled;
+        private bool maneuvering, trailing, coiled, cruiseFlip;
         private float maneuverFrom, maneuverEnded = float.NegativeInfinity, floatHeight, lying, maneuverPace;
         private Quaternion target = Quaternion.identity;
+        private Vector3 flipReturnHeading;
         // whether the heading is still being handed back to the brain's turning, and how fast the body was left
         // turning the step before (rad/s)
         private bool handingOver;
         private float yawWas;
+        private bool dolphinTurnover, trailingDolphinTurnover;
+        private float turnoverEntryPace, turnoverEnd;
+        internal bool WaitingForDolphinTurnover => recording && !maneuvering && !rolling && rolledTo == Posture.Prone;
         private float restFlexibility, restDamping;
         // the other providers that turn the spine, and their weights; and the kick's wave packets
         private ExpSpinePoseProviderBase[] steering = new ExpSpinePoseProviderBase[0];
@@ -156,7 +185,8 @@ namespace OtterLocomotion
         private float packetsWeight;
 
         /// <summary>How far the body has gone over to swimming along the track (0..1): the dolphin wave's or the dive's.</summary>
-        public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled ? Mathf.Max(animator.Fluke, Diving) : 0f;
+        public float Weight => shadows != null && animator != null && animator.isActiveAndEnabled
+            ? Mathf.Max(Mathf.Max(animator.Fluke, Diving), JumpPose) : 0f;
 
         /// <summary>How far the spine's own give and bends and the head go over to the track (0..1): its weight
         /// (Weight), coming on no faster than the dive's blendTime, so a way that takes the body at once
@@ -165,6 +195,39 @@ namespace OtterLocomotion
 
         /// <summary>Swimming a maneuver along the way planned for it (ManeuverPlanner).</summary>
         public bool Maneuvering => maneuvering;
+        internal bool CurveTurning => !JumpActive && maneuvering && planner != null && planner.Turning;
+        internal float CurveYawCurvature => path == null ? 0f : Vector3.Dot(path.Present.turn, Vector3.up);
+        internal float CurveYawCurvatureLimit => Mathf.Min(1f / Mathf.Max(1e-4f, maneuver.minRadiusBL * BodyLength),
+            planner != null && !planner.Coil.On ? AppliedBend.ForTurn(CurveYawCurvature) : float.PositiveInfinity);
+
+        public RigCurvature SuggestedBend { get; private set; }
+        internal RigCurvature AppliedBend => rigTurn?.mode == RigTurnMode.Apply ? SuggestedBend : default;
+        private float[] segmentLengths, extraPitch, backstrokePitchWeight;
+        private Vector2 hindReach;
+        private float bendSpeed;
+
+        // One snapshot per physics tick, shared by planning, actual steering and sweep previews.
+        // Blend the two legs to keep alternating kicks from steering the body left and right.
+        private void MeasureBend(float dt)
+        {
+            if (segmentLengths == null || rigTurn == null || rigTurn.mode == RigTurnMode.Off)
+            {
+                SuggestedBend = default;
+                return;
+            }
+            float alpha = 1f - Mathf.Exp(-dt / 0.22f);
+            var reach = new Vector2(animator.HindExtension(LimbId.HL), animator.HindExtension(LimbId.HR));
+            hindReach = Vector2.Lerp(hindReach, Vector2.Lerp(reach, new Vector2(reach.y, reach.x), 0.3f), alpha);
+            bendSpeed = Mathf.Lerp(bendSpeed, Flat(body.velocity).magnitude / BodyLength, alpha);
+            for (int i = 0; i < extraPitch.Length; i++)
+            {
+                float kick = SurfaceStrokePose ? SurfaceKickPitch(i + 2) - SurfaceKickPitch(i + 1) : 0f;
+                float trim = BackstrokePitch(i + 2) - BackstrokePitch(i + 1);
+                float pitch = Mathf.Abs(composer.AddedPitch(i + 2) + kick + trim);
+                extraPitch[i] = Mathf.Lerp(extraPitch[i], pitch, alpha);
+            }
+            SuggestedBend = RigCurvature.Solve(rigTurn, segmentLengths, extraPitch, hindReach, bendSpeed, brain.Posture.SupineFraction);
+        }
 
         /// <summary>How far the body lies along a maneuver's way that swings round a roll's coil (0..1): coming to lie
         /// along it as the maneuver begins and letting go as it ends.</summary>
@@ -172,11 +235,145 @@ namespace OtterLocomotion
 
         /// <summary>How far through its roll a maneuver's coil is (0..1): all of it once the coil is through, none off
         /// one.</summary>
-        public float CoilRolled => !(maneuvering && coiled) ? 0f : !planner.Coil.On ? 1f
-            : 1f - Mathf.Abs(planner.Coil.roll.left) / Mathf.Max(1e-4f, Mathf.Abs(planner.Coil.roll.total));
+        public float CoilRolled
+        {
+            get
+            {
+                if (!(maneuvering && coiled)) return 0f;
+                Coil coil = dolphinTurnover ? planner.CoilAt(path) : planner.Coil;
+                return !coil.On ? 1f : 1f - Mathf.Abs(coil.roll.left) / Mathf.Max(1e-4f, Mathf.Abs(coil.roll.total));
+            }
+        }
 
         /// <summary>Where the way the chest swims along is a distance on from the chest along it (m).</summary>
-        public Vector3 WayAhead(float distance) => path.Sample(distance).position;
+        public Vector3 WayAhead(float distance) => path.SamplePose(distance + JumpShownAt).position;
+
+        internal bool TryRibbonFrame(float ahead, out Quaternion frame)
+        {
+            if (dolphinTurnover)
+            {
+                frame = path.SamplePose(TurnoverShownAt + ahead).frame;
+                return true;
+            }
+            bool found = TryRibbonPose(ahead, out var pose);
+            frame = found ? pose.frame : Quaternion.identity;
+            return found;
+        }
+
+        // laidAt[0] is the station of the displayed hip, not an estimate from the root heading.
+        // Both samples must be behind the chest so a new aim cannot rewrite the hind sweep early.
+        internal bool TryHipSweep(float fromHip, out PathPoint hip, out PathPoint end)
+        {
+            hip = end = default;
+            if (!recording || path == null || laidAt.Length == 0 || OnPostureManeuver || HasJumpWave) return false;
+            bool onRibbon = FollowingCurve;
+            bool atDepth = dive != null && dive.Under && !dive.DivingOrSurfacing;
+            if (!onRibbon && !atDepth) return false;
+            float at = laidAt[0], other = at + fromHip;
+            if (path.Past.Count == 0 || at > 0f || other > 0f || Mathf.Min(at, other) < path.Past[0].s) return false;
+            hip = path.SamplePose(at);
+            end = path.SamplePose(other);
+            return true;
+        }
+
+        internal bool TrySurfaceHipFrame(out Quaternion frame)
+        {
+            frame = Quaternion.identity;
+            if (!RibbonSteering || !TryHipSweep(0f, out var hip, out _)) return false;
+            frame = SurfaceFrame(SurfaceHipAxis(0f), hip.Ahead) * Quaternion.AngleAxis(hip.roll, Vector3.forward);
+            return true;
+        }
+
+        private readonly PathPoint[] ribbonPreview = new PathPoint[65];
+        private int ribbonPreviewFrame = -1;
+        private bool ribbonPreviewValid;
+
+        // All appendages sample one preview by actual 3D arc length. Reintegrating
+        // separately at s±epsilon repartitions the Coil steps and makes the tangent jump.
+        internal bool TryRibbonPose(float ahead, out PathPoint pose)
+        {
+            pose = default;
+            var controls = SwimControls;
+            if (controls == null || !recording || path == null || RecoveryRibbonBlend <= 0f || rolling || !RibbonSteering)
+                return false;
+            if (ribbonPreviewFrame != Time.frameCount)
+            {
+                ribbonPreviewFrame = Time.frameCount;
+                ribbonPreviewValid = BuildRibbonPreview(controls);
+            }
+            if (!ribbonPreviewValid) return false;
+            if (ahead <= 0f)
+            {
+                pose = path.SamplePose(ahead);
+                return true;
+            }
+            int lo = 0, hi = ribbonPreview.Length - 1;
+            if (ahead >= ribbonPreview[hi].s)
+            {
+                pose = ribbonPreview[hi].Straight(ahead - ribbonPreview[hi].s);
+                return true;
+            }
+            while (hi - lo > 1)
+            {
+                int mid = (hi + lo) / 2;
+                if (ahead < ribbonPreview[mid].s) hi = mid; else lo = mid;
+            }
+            pose = PathPoint.Between(ribbonPreview[lo], ribbonPreview[hi], ahead);
+            return true;
+        }
+
+        private bool BuildRibbonPreview(OtterControls controls)
+        {
+            if (!controls.TryPreviewRibbon(out var curve, out var aim, out float room, out var steering)) return false;
+            const float stepBL = 0.018f;
+            float length = Mathf.Max(0.1f, controls.RibbonLength), lead = Lead;
+            float amplitude = waveSize * waving;
+            bool handoff = surfaceHandoffDuration > 0f && surfaceGaitEntry == controls.RibbonEntryId;
+            float age = Time.time - surfaceHandoffAt;
+            float retarget = handoff ? Mathf.SmoothStep(0f, 1f, age / 0.26f) : 0f;
+            float pace = Mathf.Max(0.25f * BodyLength, Flat(body.GetPointVelocity(body.position)).magnitude);
+            float RiseAt(float metres)
+            {
+                float height = DiveHeight(lead + metres);
+                float trim = SurfaceTrim(height, 0f).x;
+                float draft = height + (controls.CarryLift - DraftBias) * trim;
+                float wave = amplitude * Wave(lead + metres, wavePhase) + waveSize * DraftBias * trim;
+                if (retarget <= 0f) return draft + wave;
+                // The neck and forepaws should see the same height connection as
+                // the chest; fade the lookahead rather than switching its entire
+                // future segment on the first frame of a new gait.
+                float elapsed = Mathf.Max(0f, age + metres / pace);
+                float joined = GaitHeaveSample(elapsed, new Vector3(wave, 0f, 0f)).x;
+                return draft + Mathf.Lerp(wave, joined, retarget);
+            }
+            float rise = RiseAt(0f), bankAt = curve.BankDeg;
+            PathPoint present = ribbonPreview[0] = path.Present;
+            Vector3 offset = Vector3.zero;
+            for (int i = 1; i < ribbonPreview.Length; i++)
+            {
+                offset += length * curve.Step(aim, stepBL, room, steering);
+                float metres = i * stepBL * length;
+                float join = Mathf.SmoothStep(0f, 1f, metres / (0.12f * length));
+                Vector3 next = present.position + Vector3.Lerp(present.Ahead * metres,
+                    offset + Vector3.up * (RiseAt(metres) - rise), join);
+                var previous = ribbonPreview[i - 1];
+                ribbonPreview[i] = new PathPoint
+                {
+                    s = previous.s + Vector3.Distance(previous.position, next),
+                    position = next,
+                    roll = present.roll - (curve.BankDeg - bankAt),
+                    weight = present.weight
+                };
+            }
+            Quaternion frame = present.Level;
+            for (int i = 1; i < ribbonPreview.Length; i++)
+            {
+                Vector3 chord = ribbonPreview[Mathf.Min(i + 1, ribbonPreview.Length - 1)].position - ribbonPreview[i - 1].position;
+                if (chord.sqrMagnitude > 1e-10f) frame = SurfaceFrame(chord, frame * Vector3.forward);
+                ribbonPreview[i].frame = frame * Quaternion.AngleAxis(ribbonPreview[i].roll, Vector3.forward);
+            }
+            return true;
+        }
 
         /// <summary>How the way round a roll's coil turns the body that rides it, on average between two whiles from now
         /// (s): the coil and any turn under it as one, its roll about its own length too, as the body's own turn (rad/s,
@@ -212,11 +409,11 @@ namespace OtterLocomotion
 
         // how fast the chest goes along a maneuver's way (m/s): round the coil as much faster than its pace as the way
         // there is longer than the base way under it, so the base way goes on at its pace
-        private float Pace => maneuverPace * planner.Stretch(path);
+        private float Pace => dolphinTurnover ? maneuverPace : maneuverPace * planner.Stretch(path);
 
         /// <summary>How far the body is held to the path, carried wherever it goes (0..1): all of it through a
         /// maneuver; rolling over where it is, as far as it lies along the roll; none where it stands up.</summary>
-        public float Held => maneuvering ? 1f : rollLying;
+        public float Held => maneuvering || JumpActive ? 1f : rollLying;
 
         /// <summary>How far the hips still swim along a maneuver's way (0..1): all of it through the maneuver, and after
         /// it until they have swum on past where it ended, letting go over lieInBL further.</summary>
@@ -239,8 +436,26 @@ namespace OtterLocomotion
         public float RollAt(int index) => index >= 0 && index < rollAt.Length ? rollAt[index] : 0f;
 
         /// <summary>How high above the water's surface the track runs (m) where a point is along the body, now.</summary>
-        public float Height(Vector3 point) =>
-            middle + Track(Vector3.Dot(point - shadows[shadows.Length - 1].position, Heading) + Lead, wavePhase);
+        public float Height(Vector3 point)
+        {
+            if (water == null || shadows == null) return 0f;
+            if (JumpActive) return JumpHeight(point);
+            float along = Vector3.Dot(point - shadows[shadows.Length - 1].position, Heading);
+            if (blendingJumpHeave)
+            {
+                if (maneuvering) return path.SamplePose(along + JumpShownAt).position.y - water.SurfaceY;
+                return RecoveryPoint(along, Flat(path.Present.Ahead).normalized, point, Weight).position.y - water.SurfaceY;
+            }
+            return middle + Track(along + Lead, wavePhase);
+        }
+
+        private float JumpHeight(Vector3 point)
+        {
+            float at = JumpShownAt;
+            PathPoint now = path.SamplePose(at);
+            float along = Vector3.Dot(point - shadows[shadows.Length - 1].position, now.Ahead);
+            return path.SamplePose(at + along).position.y - water.SurfaceY;
+        }
 
         /// <summary>How far the way the hips came rises above the line straight back from them along their slope (m)
         /// where a point is behind them, as far as the hips lie along it: what trails straight back from the hips lies
@@ -249,10 +464,20 @@ namespace OtterLocomotion
         {
             if (laid <= 0f || path == null) return 0f;
             Vector3 heading = Heading;
-            PathPoint hips = path.Sample(laidAt[0]);
+            PathPoint hips = path.SamplePose(laidAt[0]);
             float w = hips.weight;
+            // The hips and tail are still on older stations while the chest
+            // turns. A projection onto the new heading can skip a bend.
+            float arcShare = dolphinTurnover || trailing && trailingDolphinTurnover ? 1f : hips.surfacePose;
+            float liftByStation = 0f;
+            if (arcShare > 0f)
+            {
+                float distance = Vector3.Distance(point, shadows[0].position);
+                liftByStation = path.SamplePose(laidAt[0] - distance).position.y - hips.position.y + hips.Ahead.y * distance;
+                if (arcShare >= 1f) return w * liftByStation;
+            }
             float behind = Vector3.Dot(point - shadows[0].position, heading);
-            if (behind >= 0f) return 0f;
+            if (behind >= 0f) return w * arcShare * liftByStation;
             Vector3 hipsWay = hips.Ahead;
             float slope = hipsWay.y / Mathf.Max(1e-4f, Flat(hipsWay).magnitude);
             // the point on the way back from the hips as far behind them along the body
@@ -260,12 +485,12 @@ namespace OtterLocomotion
             for (int k = 0; k < 14; k++)
             {
                 float mid = 0.5f * (near + far);
-                PathPoint p = path.Sample(mid);
+                PathPoint p = path.SamplePose(mid);
                 y = p.position.y;
                 if (Vector3.Dot(p.position - hips.position, heading) > behind) near = mid;
                 else far = mid;
             }
-            return w * (y - hips.position.y - slope * behind);
+            return w * Mathf.Lerp(y - hips.position.y - slope * behind, liftByStation, arcShare);
         }
 
         private Vector3 Heading => Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
@@ -279,6 +504,42 @@ namespace OtterLocomotion
         private float Lead => Vector3.Dot(Flat(transform.position - body.position), Heading);
 
         private float Diving => dive != null ? dive.Weight : 0f;
+        private OtterControls SwimControls => brain != null && brain.controls != null && brain.controls.isActiveAndEnabled
+            ? brain.controls : null;
+        private float SwimDip => SwimControls?.SwimCurveDip ?? 0f;
+        private float ShownSwimDip => SwimControls?.SwimCurveShownDip ?? 0f;
+        internal bool RibbonSteering => SwimControls?.RibbonSteering == true;
+        internal bool FollowingCurve => SwimControls?.FollowingCurve == true;
+        internal float BackstrokeWeight => SwimControls?.BackstrokeSteering == true ? SwimControls.RibbonEntryShown : 0f;
+        internal float BackstrokePose => backstrokePose;
+        internal float RibbonDolphinDrive => SwimControls?.RibbonDolphinDrive ?? 0f;
+        internal float RibbonPaceDrive => SwimControls?.RibbonPaceDrive ?? 0f;
+        // The kick and its web set follow the gait at any depth. Only the
+        // surface trim and the additional surface push fade with immersion.
+        internal float RibbonPronePose => proneRiding;
+        internal float SurfacePronePose => proneRiding * (1f - Diving);
+        internal float SweepPathWeight => RibbonSteering
+            ? Mathf.Max(Riding, RecoveryRibbonBlend * SwimControls.RibbonEntryShown)
+            : Mathf.Max(Riding, Mathf.Max(proneRiding, BackstrokeWeight));
+        private float ProneShape => Mathf.SmoothStep(0f, 1f, proneRiding);
+        internal bool SwimCurveBanked => SwimControls != null && !SwimControls.BackstrokeSteering
+            && (SwimControls.SwimCurveActive || Mathf.Abs(SwimControls.SwimCurveBankDeg) > 1e-3f);
+        internal bool TurnoverOwnsBank => dolphinTurnover || trailing && trailingDolphinTurnover;
+        internal bool CanJoinProneRibbon => trailing && !maneuvering && !rolling;
+        internal float SurfaceBankAt(int index) => index >= 0 && index < surfaceAt.Length ? surfaceAt[index] : 0f;
+        internal float RibbonNeckWeight => dolphinTurnover ? path.SamplePose(TurnoverShownAt).surfacePose
+            : RibbonSteering ? RecoveryRibbonBlend * SwimControls.RibbonEntryShown : 0f;
+        internal float SurfaceNeckHandoff
+        {
+            get
+            {
+                // Reversing the aim can redirect the preview on either side of a gait change.
+                if (surfaceHandoffDuration <= 0f || !JoiningRibbonAfterJump) return 0f;
+                float age = Mathf.Max(0f, Time.time - surfaceHandoffAt);
+                return Mathf.SmoothStep(0f, 1f, age / 0.05f)
+                    * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.32f, age)));
+            }
+        }
 
         private float Standing => periscope != null && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
 
@@ -300,11 +561,11 @@ namespace OtterLocomotion
         private float Phase(float time) => animator.FlukePhaseAt(time) - hipsCrest - hipsAlong / Stride;
 
         // the track's middle height in the world at a place along the body (m ahead of the chest): the dive's way
-        private float Middle(float along) => water.SurfaceY + middle + (dive != null ? dive.Height(along) : 0f);
+        private float Middle(float along) => water.SurfaceY + middle + (dive != null ? dive.Height(along) : 0f) + ShownSwimDip;
 
         // how far above its middle the track runs at a place along the body (m ahead of the chest), at a phase: the
         // dive's way and the wave about it
-        private float Track(float along, float phase) => (dive != null ? dive.Height(along) : 0f) + WaveShare * Wave(along, phase);
+        private float Track(float along, float phase) => (dive != null ? dive.Height(along) : 0f) + ShownSwimDip + WaveShare * Wave(along, phase);
 
         private float Wave(float along, float phase) => rise * Mathf.Cos(2f * Mathf.PI * (phase + along / Stride));
 
@@ -316,6 +577,7 @@ namespace OtterLocomotion
             body = GetComponent<Rigidbody>();
             buoyancy = GetComponent<Buoyancy>();
             periscope = GetComponent<Periscope>();
+            jumpControls = GetComponent<OtterControls>();
         }
 
         // after SpineDecouplerWithShadows has made the shadows in Awake
@@ -337,21 +599,35 @@ namespace OtterLocomotion
             restBody = Quaternion.LookRotation(root.InverseTransformDirection(Heading), root.InverseTransformDirection(Vector3.up));
             Vector3 line = restBody * Vector3.forward, up = restBody * Vector3.up;
             restSegment = new Vector3[n];
+            segmentLengths = new float[n - 1];
+            backstrokePitchWeight = new float[n];
+            extraPitch = new float[n - 2];
             restSegmentFrame = new Quaternion[n];
             restOff = new Vector3[n];
             laidAt = new float[n];
             rollAt = new float[n];
+            surfaceAt = new float[n];
+            Transform lumbar = decoupler.spineJoints.FirstOrDefault(joint => joint != null && joint.name == OtterRig.Lumbar);
+            lumbarJoint = lumbar == null ? -1 : System.Array.IndexOf(shadows, lumbar.parent);
             rollSign = Vector3.Dot(root.forward, Heading) >= 0f ? 1f : -1f;
             // the composer sets each shadow off the one ahead by its segment turned with that one, which it may have done already
             Vector3 fromChest = Vector3.zero;
             for (int i = n - 2; i >= 0; i--)
             {
                 restSegment[i] = Quaternion.Inverse(shadows[i + 1].rotation) * (shadows[i].position - shadows[i + 1].position);
+                segmentLengths[i] = restSegment[i].magnitude;
                 restSegmentFrame[i] = Quaternion.Inverse(Quaternion.LookRotation(-restSegment[i], up));
                 fromChest += restSegment[i];
+                backstrokePitchWeight[i] = Vector3.Dot(fromChest, line);
+                if (i == lumbarJoint) lumbarAlong = Vector3.Dot(fromChest, line);
                 restOff[i] = Quaternion.Inverse(restBody) * (fromChest - line * Vector3.Dot(fromChest, line));
             }
             hipsAlong = Vector3.Dot(fromChest, line);
+            for (int i = 0; i < n; i++)
+            {
+                float along = backstrokePitchWeight[i] / Mathf.Min(-1e-4f, hipsAlong);
+                backstrokePitchWeight[i] = Mathf.SmoothStep(0f, 1f, 1.5f * along);
+            }
             restFlexibility = composer.flexibility;
             restDamping = composer.dampingHalfLife;
             steering = composer.providers.OfType<ExpShadowAimProvider>().Cast<ExpSpinePoseProviderBase>()
@@ -366,12 +642,24 @@ namespace OtterLocomotion
         {
             chance = new System.Random(seed);
             planner = new ManeuverPlanner(seed);
+            if (jumpControls != null) jumpControls.Control += OnControl;
             if (brain != null && shadows != null) brain.Posture.Tracked = true;
         }
 
         private void OnDisable()
         {
-            recording = maneuvering = trailing = false;
+            SuggestedBend = default;
+            hindReach = Vector2.zero;
+            bendSpeed = 0f;
+            if (extraPitch != null) System.Array.Clear(extraPitch, 0, extraPitch.Length);
+            if (jumpControls != null) jumpControls.Control -= OnControl;
+            if (jumpSteps != null) StopCoroutine(jumpSteps);
+            jumpSteps = null;
+            CancelJump();
+            recording = maneuvering = trailing = dolphinTurnover = trailingDolphinTurnover = false;
+            proneRiding = strokeBend = strokePhase = strokeTwist = 0f;
+            backstrokePose = pelvicRock = 0f;
+            surfaceJoinId = surfaceHoldId = -1;
             if (shadows == null) return;
             brain.Posture.Tracked = false;
             composer.flexibility = restFlexibility;
@@ -386,36 +674,55 @@ namespace OtterLocomotion
         // the spine along the path, before the composer lays it in its LateUpdate
         private void Update()
         {
-            if (shadows == null) return;
+            if (shadows == null || water == null) return;
             float w = Weight, standing = Standing;
             var controls = brain.controls;
             Riding = controls != null ? Mathf.Min(w, Riding + Time.deltaTime / Mathf.Max(1e-3f, controls.dive.blendTime)) : w;
-            composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(Riding, standing));
-            composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(Riding, standing));
+            float ribbonBlend = RibbonSteering ? RecoveryRibbonBlend : 0f;
+            bool onRibbon = ribbonBlend > 0f;
+            proneRiding = onRibbon ? ribbonBlend * (1f - SwimControls.RibbonDolphinDriveShown)
+                : Mathf.MoveTowards(proneRiding, 0f, 5f * Time.deltaTime);
+            float ride = SweepPathWeight;
+            composer.flexibility = Mathf.Lerp(restFlexibility, waveFlexibility, Mathf.Max(ride, standing));
+            composer.dampingHalfLife = Mathf.Lerp(restDamping, waveDamping, Mathf.Max(ride, standing));
             Record(w);
+            StartRequestedJump();
+            UpdateSurfaceStrokePose(Time.deltaTime);
             // the kick's packets bend the spine one way only, which a roll would turn up out of the water; and through a
             // maneuver the body lies along its way, as it does after it until the hips have swum through or the track
             // takes them
             float hipsLie = maneuvering || trailing ? Mathf.Max(0f, path.Sample(laidAt[0]).weight - Riding) : 0f;
-            if (!maneuvering && hipsLie <= 1e-3f) trailing = false;
+            // Either swimming curve keeps its own path weights at one. Release the old
+            // maneuver by travelled hip station even when those weights never fade.
+            if (!maneuvering && (hipsLie <= 1e-3f || FollowingCurve && HipsOnManeuver <= 1e-3f)) trailing = false;
             float lies = Mathf.Max(rollLying, maneuvering ? lying : 0f, hipsLie);
             // Cross-fade from the same first frame as the path's base pose. Waiting until the raw track weight passed
             // halfway left both poses driving the hips during a dive or the start of the dolphin wave.
-            float giveWay = Mathf.Max(Riding, standing, lies);
+            float giveWay = Mathf.Max(Mathf.Max(ride, JumpPose), standing, lies);
+            // The curve owns yaw. Keep the alternating kick's small sway and pitch on top of it.
+            float kickWeight = Mathf.Max(1f - giveWay, BackstrokeWeight * 0.55f);
             for (int s = 0; s < steering.Length; s++)
-                if (steering[s] != null) steering[s].globalWeight = steeringWeight[s] * (1f - giveWay);
+                if (steering[s] != null) steering[s].globalWeight = steeringWeight[s]
+                    * (steering[s] is SpineKickSway ? kickWeight : 1f - giveWay);
             if (packets != null) packets.globalWeight = packetsWeight * (1f - giveWay);
-            laid = path.Present.weight;
+            laid = Mathf.Max(JumpPose, path.Present.weight);
             for (int i = 0; i < path.Past.Count; i++) laid = Mathf.Max(laid, path.Past[i].weight);
             Lay(laid > 1e-3f);
             // the posture as far over as the hips are, which carry the legs: held to the path as its frames have it, over
             // the top of a loop as well, and let go as they lie in the world
-            PathPoint hipsAt = path.Sample(laidAt[0]);
-            brain.Posture.Roll(-Mathf.Lerp(WorldRoll(hipsAt), hipsAt.roll, hipsAt.weight));
+            PathPoint hipsAt = path.SamplePose(laidAt[0]);
+            // The ribbon's geometric bank is not progress through a posture flip.
+            float hipsPosture = Mathf.LerpAngle(WorldRoll(hipsAt), hipsAt.roll, hipsAt.weight);
+            if (onRibbon && !maneuvering && brain.Posture.Current == Posture.Prone)
+                hipsPosture = Mathf.LerpAngle(hipsPosture, 0f, hipsAt.surfacePose);
+            brain.Posture.Roll(-hipsPosture);
             // the roll goes down the body as the path has it, not trailing down the chain or after it as well
             twist = 0f;
             for (int i = 0; i < rollAt.Length; i++) twist = Mathf.Max(twist, Mathf.Abs(Mathf.DeltaAngle(rollAt[i], rollAt[rollAt.Length - 1])));
-            composer.ExactRoll = rolling || maneuvering || twist > 0.5f;
+            // Backstroke already filters bank in PostureFlipSync. A second roll
+            // filter between two flips would snap to the target on re-entry.
+            composer.ExactRoll = rolling || maneuvering || trailing || JumpActive || SwimCurveBanked
+                || controls?.BackstrokeSteering == true || twist > 0.5f;
         }
 
         // the chest's way on: as far as the body is shown to have swum, any way, along the way the body faces, to the
@@ -430,27 +737,51 @@ namespace OtterLocomotion
         // the chest along its way instead (Steer), until it is over, or the body stands up or goes under
         private void Record(float w)
         {
-            rollLying = 0f;
+            var swim = SwimControls;
+            // Input, posture and physics ownership can change on different frames.
+            // Don't insert a default-pose sample while waiting for the new owner.
+            if (!maneuvering && swim?.Gears.HasCruiseFlip == true && swim.Gears.Posture != brain.Posture.Current) return;
+            if (CanJoinProneRibbon && swim?.CanSteerProneSwim == true && !swim.SwimCurveActive) return;
             Vector3 chest = shadows[shadows.Length - 1].position, shown = transform.position;
-            Vector3 moved = Flat(body.position - lastPosition), went = Flat(shown - lastShown);
+            Vector3 actual = body.position - lastPosition;
+            Vector3 moved = Flat(actual), went = Flat(shown - lastShown);
             lastPosition = body.position;
             lastShown = shown;
+            if (JumpActive || blendingJumpHeave) return;
+            bool curve = swim != null && swim.RibbonSteering;
+            bool backstroke = swim != null && swim.BackstrokeSteering;
+            bool following = curve || backstroke;
+            rollLying = 0f;
             bool fresh = !recording || moved.magnitude > 0.5f || went.magnitude > 0.5f;
             float travel = fresh ? 0f : moved.magnitude / Stride, t = Time.time, dt = Mathf.Max(1e-4f, Time.deltaTime);
             float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
             float slip = Mathf.Abs(Mathf.Log(Mathf.Max(1e-3f, beat * Stride) / Mathf.Max(1e-3f, Vector3.Dot(Flat(body.velocity), Heading))));
             float behind = Mathf.Repeat(Phase(t) - wavePhase - travel + 0.5f, 1f) - 0.5f;
             float pull = Mathf.Clamp(Mathf.InverseLerp(0.4f, 0.2f, slip) * behind * (1f - Mathf.Exp(-dt / waveCatchUp)), -0.25f * travel, 0.25f * travel);
-            wavePhase = w <= 1e-3f || fresh ? Mathf.Repeat(Phase(t), 1f) : Mathf.Repeat(wavePhase + travel + pull, 1f);
-            waveSize = w <= 1e-3f || fresh ? animator.Fluke : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
+            // Prone and Dolphin share the travelled station even when no Dolphin wave is visible.
+            wavePhase = fresh || (!curve && w <= 1e-3f) ? Mathf.Repeat(Phase(t), 1f)
+                : Mathf.Repeat(wavePhase + travel + pull * (curve ? RibbonDolphinDrive : 1f), 1f);
+            waveSize = curve ? swim.RibbonDolphinDriveShown : w <= 1e-3f || fresh ? animator.Fluke
+                : Mathf.MoveTowards(waveSize, animator.Fluke, travel / Mathf.Max(1e-3f, waveRamp));
             float beating = Beating ? 1f : 0f;
             waving = w <= 1e-3f || fresh ? beating : Mathf.MoveTowards(waving, beating, travel / Mathf.Max(1e-3f, waveRamp));
+            // Prone uses the path frame without displaying the transported Dolphin wave.
+            if (curve) w = 1f;
+            else if (backstroke) w = Mathf.Max(w, BackstrokeWeight);
+            bool leavingTurnover = trailing && trailingDolphinTurnover && !curve;
+            if (leavingTurnover)
+                w = Mathf.Max(w, 1f - Screw.Ease(Mathf.Clamp01((path.Travelled - maneuverEnded) / (0.45f * BodyLength))));
             float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
             var gears = brain.controls != null ? brain.controls.Gears : null;
-            bool sentUnderParked = gears != null && gears.Diving && gears.Gear == Gear.Park && !maneuvering;
-            bool inPlace = Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up) || (dive != null && dive.Under) || sentUnderParked;
-            if (maneuvering && (fresh || inPlace)) Resume();
-            if (!fresh && brain.Posture.Current != rolledTo)
+            bool inPlace = PostureInPlace(gears);
+            if (maneuvering && (fresh || inPlace))
+            {
+                Resume();
+                if (!fresh && gears?.DolphinBrake == true) BeginRoll(speed);
+            }
+            bool beginTurnover = !fresh && curve && gears?.DolphinTurnover == true
+                && brain.Posture.Current == Posture.Supine && WaitingForDolphinTurnover;
+            if (!fresh && !beginTurnover && brain.Posture.Current != rolledTo)
             {
                 if (inPlace) BeginRoll(speed);
                 else BeginManeuver(chest);
@@ -461,14 +792,16 @@ namespace OtterLocomotion
             // what is still on its way down the body from a maneuver's roll rolls over where it lies, as fast as a roll
             // over where it is would at the gears' maneuver speed, as much as the body swims slower than that, so the
             // body keeps no twist where it stops
-            else if (!fresh)
+            else if (!fresh && !curve && !leavingTurnover)
             {
                 float slack = (brain.controls != null ? brain.controls.gears.maneuverSpeedBL * BodyLength : Cruise) - speed;
                 if (slack > 0f) path.Settle(180f * slack / (0.5f * Mathf.PI * rollDiameterBL * BodyLength) * dt);
             }
-            if (!fresh)
+            if (!fresh && !following && !leavingTurnover)
             {
-                Quaternion carry = CarryHeadingTurn(Flat(centreFrame * Vector3.forward), Heading, step, turnRadiusBL * BodyLength);
+                Vector3 current = Flat(centreFrame * Vector3.forward);
+                // Only free pivots move the old samples with the root. Swimming keeps its travelled arc.
+                Quaternion carry = CarryHeadingTurn(current, Heading, step, turnRadiusBL * BodyLength);
                 if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
                 {
                     Vector3 pivot = path.Present.position;
@@ -481,6 +814,11 @@ namespace OtterLocomotion
             }
             if (!fresh && step <= 1e-6f)
             {
+                if (following || leavingTurnover)
+                {
+                    if (beginTurnover) BeginManeuver(chest, fromDolphin: true);
+                    return;
+                }
                 Vector3 aside = Flat(chest - path.Present.position);
                 path.Shift(aside);
                 centre += aside;
@@ -489,7 +827,39 @@ namespace OtterLocomotion
             }
             float lead = Lead;
             offTrack = fresh ? 0f : offTrack * Mathf.Exp(-step / Mathf.Max(1e-3f, settleBL * BodyLength));
-            float height = Middle(lead) + offTrack, size = waveSize * waving * Wave(lead, wavePhase);
+            // Record the height the servo actually reached, including when a
+            // maneuver hands depth back to a non-ribbon gait. Its target height
+            // may already have moved on; the hips still need the travelled slope.
+            float measured = curve ? 1f : DepthBlend;
+            float height = Mathf.Lerp(Middle(lead) + offTrack, chest.y, measured);
+            float size = (1f - measured) * waveSize * waving * Wave(lead, wavePhase);
+            float surfacePose = curve ? swim.RibbonEntryShown : 0f;
+            // Supine keeps the posture provider's bank separate from its 180 degree roll.
+            float bank = backstroke ? 0f : swim?.SwimCurveShownBank ?? 0f;
+            if (curve && !fresh)
+            {
+                PathPoint incoming = path.Present;
+                roll = rolledOver + Mathf.DeltaAngle(rolledOver, 0f);
+                if (surfaceJoinId != swim.RibbonEntryId)
+                {
+                    surfaceJoinId = swim.RibbonEntryId;
+                    surfaceJoinWeight = incoming.weight;
+                    float slope = incoming.Ahead.y / Mathf.Max(0.25f, Flat(incoming.Ahead).magnitude);
+                    // The new chord already has horizontal travel. Preserve its incoming
+                    // pitch instead of writing a flat station into the middle of the plunge.
+                    bool fromDiveRoll = trailing && dive?.Under == true;
+                    float advance = fromDiveRoll ? slope * step : 0f;
+                    surfaceJoinHeight = incoming.position.y + advance - height - size;
+                    // The dive servo already carries vertical velocity across this join.
+                    surfaceJoinHeightRate = fromDiveRoll ? 0f : Mathf.Clamp(slope * speed - body.velocity.y, -BodyLength, BodyLength);
+                    surfaceJoinRoll = Mathf.DeltaAngle(roll - bank, incoming.roll);
+                    surfaceJoinRollRate = Mathf.Clamp(incoming.Twist * speed * Mathf.Rad2Deg, -90f, 90f);
+                }
+                float u = swim.RibbonEntryProgress;
+                w = Mathf.Lerp(surfaceJoinWeight, w, surfacePose);
+                height += SwimTrajectoryHandoff.Carry(surfaceJoinHeight, surfaceJoinHeightRate, u);
+                roll += SwimTrajectoryHandoff.Carry(surfaceJoinRoll, surfaceJoinRollRate, u);
+            }
             if (fresh)
             {
                 recording = true;
@@ -506,16 +876,32 @@ namespace OtterLocomotion
                 path.Reset(centre + centreFrame * Vector3.up * size, centreFrame * Quaternion.Euler(0f, 0f, rolledOver), w, rolledOver);
                 return;
             }
-            Vector3 onCentre = centre + Heading * step;
+            // Keep the travelled chord, including the heave already applied to the body.
+            Vector3 onCentre = centre + (following || leavingTurnover ? went : Heading * step);
             onCentre.y = height;
             if ((onCentre - centre).sqrMagnitude > 1e-10f) centreFrame = PathPoint.Facing(onCentre - centre, false, centreFrame);
             centre = onCentre;
             PathPoint present = path.Present;
             float weight = Mathf.Max(w, rollLying);
-            Vector3 next = centre + centreFrame * Vector3.up * size;
-            if ((next - present.position).sqrMagnitude > 1e-10f) going = (next - present.position).normalized;
-            Quaternion frame = PathPoint.Facing(going, false, present.Level) * Quaternion.Euler(0f, 0f, roll);
-            path.MoveTo(new PathPoint { position = next, frame = frame, weight = weight, roll = roll });
+            // A flip can finish while the chest still follows most of the
+            // turn. Taper that last station along the exit, so the pelvis
+            // does not lose the heading in a single step as it crosses it.
+            if (trailing && !fresh && !curve && brain.Posture.Current == Posture.Supine)
+                weight = Mathf.Max(weight, present.weight - step / Mathf.Max(1e-3f, lieInBL * BodyLength));
+            Vector3 next = centre + (curve ? Vector3.up : centreFrame * Vector3.up) * size;
+            Vector3 chord = next - present.position;
+            if (measured > 0.99f && Flat(chord).sqrMagnitude > 1e-10f)
+                going = SurfaceTravelTangent(next, chord);
+            else if (chord.sqrMagnitude > 1e-10f) going = chord.normalized;
+            roll -= bank;
+            Quaternion frame = (curve ? SurfaceFrame(going, Heading) : PathPoint.Facing(going, false, present.Level))
+                * Quaternion.Euler(0f, 0f, roll);
+            path.MoveTo(new PathPoint { position = next, frame = frame, weight = weight, roll = roll, surfacePose = surfacePose });
+            if (following || leavingTurnover)
+            {
+                if (beginTurnover) BeginManeuver(chest, fromDolphin: true);
+                return;
+            }
             // rolling over, the path holds its place across the way and the chest is held to it (FixedUpdate)
             Vector3 offset = Flat(chest - next);
             if (rolling) offset = Heading * Vector3.Dot(offset, Heading);
@@ -523,6 +909,12 @@ namespace OtterLocomotion
             centre += offset;
             rollVelocity = (path.Present.position - present.position) / dt;
         }
+
+        private bool PostureInPlace(GearMachine gears) =>
+            Standing > 1e-3f || (periscope != null && periscope.isActiveAndEnabled && periscope.Up)
+            // While braking, keep the posture roll but let the brake own forward speed.
+            || gears?.DolphinBrake == true
+            || dive?.Under == true;
 
         // a roll over where the body is (standing up, or on its way through the depth) between the back and the belly,
         // from the roll the path has now onto the posture asked for, or back from partway if the brain turns back: over
@@ -536,13 +928,17 @@ namespace OtterLocomotion
             rollFrom = path.Present.roll;
             float turn = brain.Demand.yawRateTarget;
             int side = turn > 1f ? 1 : turn < -1f ? -1 : chance.NextDouble() < 0.5 ? -1 : 1;
+            if (periscope != null && periscope.FollowingArc && periscope.RollSide != 0) side = periscope.RollSide;
             float change = Mathf.DeltaAngle(rollFrom, supine ? -180f * side : 0f);
             // onto the back over the right side (side +1) is the negative way about the way on
             if (Mathf.Abs(change) > 179f) change = 180f * (supine ? -side : side);
             rolledOver = rollFrom + change;
             rollSize = 1f + rollVariance * (2f * (float)chance.NextDouble() - 1f);
+            // Keep the pelvis on the roll during a moving stop, even when
+            // there is very little travel left to transport the twist.
             rollReach = Mathf.Clamp01(speed / Cruise);
-            rollStanding = periscope != null && periscope.isActiveAndEnabled && periscope.Up;
+            if (periscope != null && periscope.FollowingArc) rollReach *= .4f;
+            rollStanding = periscope != null && periscope.isActiveAndEnabled && (periscope.Up || periscope.FollowingArc);
             var paddle = brain.rhythmSettings.forePaddle;
             float stroke = paddle.powerFraction / Mathf.Max(0.05f, paddle.minHz) * (rollStanding ? standingRollShare : 1f);
             float circle = Mathf.Abs(change) * Mathf.Deg2Rad * 0.5f * rollDiameterBL * BodyLength * rollSize;
@@ -560,7 +956,9 @@ namespace OtterLocomotion
         // circle's bend where it goes slow. The roll at the chest
         private float RollOn(float step, float w, float dt)
         {
-            rollThrough = Mathf.Min(1f, rollThrough + rollPace * dt);
+            rollThrough = rollStanding && periscope != null && periscope.FollowingArc
+                ? Mathf.Max(rollThrough, periscope.RollProgress)
+                : Mathf.Min(1f, rollThrough + rollPace * dt);
             float roll = Mathf.Lerp(rollFrom, rolledOver, Screw.Ease(rollThrough));
             float whole = step > 1e-6f ? 1f - rollReach : 1f;
             path.Roll(whole * (roll - path.Present.roll));
@@ -579,20 +977,45 @@ namespace OtterLocomotion
         // a maneuver from where the chest is, up and down too rather than at the track's height the path keeps: the
         // way planned toward the posture asked for from the next physics step on (Steer); asked to turn back meanwhile,
         // the planner sees the target the other way up and starts afresh from where the way has brought the chest
-        private void BeginManeuver(Vector3 chest)
+        private void BeginManeuver(Vector3 chest, bool preserveHistory = false, bool fromDolphin = false)
         {
             rolledTo = brain.Posture.Current;
             rolling = false;
             if (maneuvering) return;
             maneuvering = true;
+            dolphinTurnover = fromDolphin;
+            trailingDolphinTurnover = false;
+            cruiseFlip = brain.controls?.Gears.HasCruiseFlip == true;
             coiled = false;
+            flipReturnHeading = Vector3.zero;
             lying = 0f;
-            path.Shift(chest - path.Present.position);
+            if (!fromDolphin && (preserveHistory || cruiseFlip))
+            {
+                PathPoint anchor = path.Present;
+                anchor.position = chest;
+                if (!chest.Equals(path.Present.position)) path.AnchorWithPose(anchor, path.PastLength);
+            }
+            else if (!fromDolphin) path.Shift(chest - path.Present.position);
+            maneuverEntryWeight = path.Present.weight;
             maneuverFrom = path.Travelled;
-            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, Heading));
+            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, preserveHistory ? path.Present.Ahead : Heading));
             floatHeight = chest.y - water.SurfaceY;
             target = path.Present.frame;
             planner.Release(Mathf.Abs(Mathf.DeltaAngle(0f, WorldRoll(path.Present))) > 90f);
+            if (fromDolphin)
+            {
+                // The last live ribbon sample is already our position and pose anchor.
+                // Use travelled speed, even if the player's new heading is far away.
+                Vector3 velocity = body.GetPointVelocity(body.position);
+                maneuverPace = turnoverEntryPace = velocity.magnitude;
+                yawWas = body.angularVelocity.y;
+                handingOver = false;
+                planner.settings = maneuver;
+                turnoverEnd = planner.PlanDolphinTurnover(path, BodyLength, Flat(velocity).magnitude / Cruise,
+                    brain.controls.Gears.BodyHeading, wavePhase + Lead / Stride, rise * waveSize * waving, Stride,
+                    water.SurfaceY + middle, water.FloorY + brain.controls.dive.floorClearance);
+                coiled = true;
+            }
         }
 
         // a physics step through the maneuver: the body held to where the way has the chest now, going along it and
@@ -611,22 +1034,67 @@ namespace OtterLocomotion
         private void Steer(float dt)
         {
             var controls = brain.controls;
+            if (dolphinTurnover && brain.Posture.Current != Posture.Supine)
+            {
+                dolphinTurnover = false;
+                planner.Release(true);
+            }
             float k = 2f * Mathf.PI * holdFrequency;
             float swim = controls != null ? Mathf.Max(controls.gears.maneuverSpeedBL, controls.Gears.SpeedBL) * BodyLength : Cruise;
-            maneuverPace = Mathf.MoveTowards(maneuverPace, swim, swim * dt);
+            float travelled = path.Travelled - maneuverFrom;
+            maneuverPace = dolphinTurnover
+                ? Mathf.Lerp(turnoverEntryPace, swim, Screw.Ease(Mathf.Clamp01(travelled / turnoverEnd)))
+                : Mathf.MoveTowards(maneuverPace, swim, swim * dt);
             float pace = Pace;
             PathPoint present = path.Present;
             Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
             Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
                 + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - body.velocity);
+            if (dolphinTurnover)
+            {
+                // The previous point is the rendered chest, slightly behind the physics root.
+                // Grow the tracking force into the curve instead of correcting that gap in one tick.
+                float join = Screw.Ease(Mathf.Clamp01(travelled / (0.23f * BodyLength)));
+                accel = Vector3.ClampMagnitude(accel, 9f * BodyLength) * join;
+            }
             body.AddForce(Flat(accel) * body.mass, ForceMode.Force);
             if (buoyancy != null && buoyancy.isActiveAndEnabled)
                 body.AddForce(Vector3.up * (body.mass * (accel.y - Physics.gravity.y) - buoyancy.Push), ForceMode.Force);
 
-            path.Advance(pace * dt);
+            if (dolphinTurnover)
+            {
+                lying = Screw.Ease(Mathf.Clamp01(travelled / (lieInBL * BodyLength)));
+                // Follow the arc's yaw rate, then correct heading error over time.
+                // The ordinary roll servo spends all that error in one tick.
+                Vector3 forward = Flat(present.Ahead);
+                Vector3 tangentRate = Vector3.Cross(present.turn, present.Ahead) * pace;
+                float yaw = Vector3.Cross(forward, tangentRate).y / Mathf.Max(0.1f, forward.sqrMagnitude);
+                float error = Vector3.SignedAngle(Flat(body.rotation * Vector3.forward), forward, Vector3.up) * Mathf.Deg2Rad;
+                float limit = maneuverYawRate * Mathf.Deg2Rad;
+                yawWas = Mathf.MoveTowards(yawWas, Mathf.Clamp(yaw + 9f * error, -limit, limit), handOverYawAccel * Mathf.Deg2Rad * dt);
+                Vector3 spin = body.angularVelocity;
+                spin.y = yawWas;
+                body.angularVelocity = spin;
+                path.Advance(pace * dt);
+                if (path.Travelled - maneuverFrom >= turnoverEnd) EndManeuver(false, pace);
+                return;
+            }
+            // An ordinary maneuver can take over on the first recovered tick, when there is
+            // no future left. Plan from the seam before spending arc so its bend is carried.
+            bool newRecoveryManeuver = blendingJumpHeave && path.Future.Count == 0;
+            bool planBeforeAdvance = newRecoveryManeuver || (cruiseFlip && !coiled);
+            if (!planBeforeAdvance) path.Advance(pace * dt);
             present = planner.Base(path);
             Vector3 heading = controls != null ? Flat(controls.Gears.BodyHeading) : Vector3.zero;
             heading = heading.sqrMagnitude > 1e-6f ? heading.normalized : Heading;
+            bool surfaceFlip = cruiseFlip && (dive == null || !dive.Under && !dive.DivingOrSurfacing);
+            if ((surfaceFlip || planner.Turning) && coiled && !planner.Coil.On)
+            {
+                // Finish the return arc on a stable heading. Continuously refitting
+                // a big turn to fresh yaw input can keep a completed gear roll active.
+                if (flipReturnHeading == Vector3.zero) flipReturnHeading = heading;
+                heading = flipReturnHeading;
+            }
             float home = SentUnder ? water.SurfaceY + middle - dive.LevelsAt : water.SurfaceY + floatHeight;
             float half = 0.5f * planner.Screw.Length, steepest = maneuverPitch * Mathf.Deg2Rad;
             float pitch = Mathf.Clamp(Mathf.Atan2(home - present.position.y - half * present.Ahead.y, BodyLength + half), -steepest, steepest);
@@ -634,13 +1102,36 @@ namespace OtterLocomotion
             target = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), supine, target);
             Vector3 aim = present.position + heading * (2f * BodyLength);
             aim.y = home;
-            float off = Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(WorldRoll(present), supine ? 180f : 0f)),
-                Mathf.Abs(Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)) - pitch) * Mathf.Rad2Deg);
+            float pitchError = Mathf.Abs(Mathf.Asin(Mathf.Clamp(present.Ahead.y, -1f, 1f)) - pitch) * Mathf.Rad2Deg;
+            float off = Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(WorldRoll(present), supine ? 180f : 0f)), pitchError);
             if (planner.Turning) off = Mathf.Max(off, Vector3.Angle(Flat(present.Ahead), heading));
             float into = Mathf.SmoothStep(0f, 1f, (path.Travelled - maneuverFrom) / Mathf.Max(1e-3f, lieInBL * BodyLength));
             float left = planner.Coil.On ? 1f : Mathf.SmoothStep(0f, 1f, (off - maneuver.doneWithin) / Mathf.Max(1e-3f, letGoDeg));
             lying = into * left;
-            path.Weigh(lying);
+            bool toProneRibbon = !supine && controls != null && controls.Gears.Gear >= Gear.Cruise;
+            // Continue the posture weight the previous route was already using.
+            // Restarting at zero writes a notch into the path that hits the hips
+            // later, while the chest is on the tightest part of the coil.
+            float pose = Mathf.Lerp(maneuverEntryWeight, toProneRibbon ? 1f : left, into);
+            path.Weigh(cruiseFlip ? Mathf.Max(Weight, pose) : pose);
+            TurnRoot(present, dt);
+            planner.settings = maneuver;
+            float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
+            float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
+            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor, cruiseFlip, AppliedBend,
+                diveEntry: SentUnder);
+            if (planBeforeAdvance) path.Advance(pace * dt);
+            coiled |= planner.Coil.On;
+            // Finishing the roll's coil does not finish its pitch return. A surface flip
+            // can still be climbing steeply here; let the planned arc level out before
+            // resuming the free surface path, which otherwise cuts across the last bend.
+            bool pitchSettled = !surfaceFlip || pitchError < maneuver.doneWithin;
+            if ((!planner.Coil.On && off < maneuver.doneWithin) || (!planner.Maneuvering && pitchSettled))
+                EndManeuver(toProneRibbon, pace);
+        }
+
+        private void TurnRoot(PathPoint present, float dt)
+        {
             Vector3 w = body.angularVelocity;
             float onto = Mathf.Abs(present.Ahead.y) < 0.95f
                 ? Mathf.Clamp(Vector3.SignedAngle(Flat(body.rotation * Vector3.forward), Flat(present.Ahead), Vector3.up) / dt, -maneuverYawRate, maneuverYawRate) * Mathf.Deg2Rad
@@ -648,12 +1139,6 @@ namespace OtterLocomotion
             w.y = Mathf.Lerp(w.y, onto, lying);
             body.angularVelocity = w;
             yawWas = w.y;
-            planner.settings = maneuver;
-            float surface = water.SurfaceY + Mathf.Max(middle, floatHeight);
-            float floor = water.FloorY + (controls != null ? controls.dive.floorClearance : 0f);
-            planner.Plan(path, target, aim, BodyLength, BodyLength, surface, floor);
-            coiled |= planner.Coil.On;
-            if (!planner.Maneuvering || (!planner.Coil.On && off < maneuver.doneWithin)) EndManeuver();
         }
 
         // sent under (diving) while not under yet: a maneuver then makes for the depth the dive levels off at
@@ -662,12 +1147,23 @@ namespace OtterLocomotion
         // the maneuver over: the roll put exactly onto the posture's (no more than doneWithin off it) and the chest
         // followed again as it swims, the other providers giving way until the hips have swum through; sent under, the
         // dive's way going on from where the maneuver has brought the chest
-        private void EndManeuver()
+        private void EndManeuver(bool toProneRibbon, float pace)
         {
-            path.Roll(Mathf.DeltaAngle(WorldRoll(path.Present), brain.Posture.Current == Posture.Supine ? 180f : 0f));
-            if (SentUnder) JoinDive();
+            // The ribbon join unwinds any residual roll on the new samples.
+            // Baking the correction into Past flips the old hips/tail in place.
+            float finalRoll = brain.Posture.Current == Posture.Supine ? 180f : 0f;
+            bool fromDolphin = dolphinTurnover;
+            if (!toProneRibbon && !fromDolphin) path.Roll(Mathf.DeltaAngle(WorldRoll(path.Present), finalRoll));
+            ribbonReturnAt = Time.fixedTime;
+            ribbonReturnPace = toProneRibbon || fromDolphin ? pace : 0f;
+            if (fromDolphin) waveSize = 0f;
+            // The maneuver has taken the chest through a different height and
+            // pitch, even if we were already submerged when it started.
+            if (SentUnder || dive?.Under == true) JoinDive();
             Resume();
+            if (fromDolphin) rolledOver += Mathf.DeltaAngle(rolledOver, finalRoll);
             trailing = true;
+            trailingDolphinTurnover = fromDolphin;
         }
 
         private void JoinDive()
@@ -680,7 +1176,7 @@ namespace OtterLocomotion
         // heading handed back to the brain's turning (HandOver)
         private void Resume()
         {
-            maneuvering = false;
+            maneuvering = cruiseFlip = dolphinTurnover = false;
             handingOver = true;
             maneuverEnded = path.Travelled;
             lying = 0f;
@@ -691,6 +1187,7 @@ namespace OtterLocomotion
             offTrack = present.position.y - Middle(lead) - waveSize * waving * Wave(lead, wavePhase);
             centre = present.position;
             centreFrame = PathPoint.Facing(Heading, false, centreFrame);
+            if (blendingJumpHeave) CarryRecoverySeam(present);
         }
 
         // how far a point's frame is rolled over from lying on its belly in the world (deg, wound on from its own
@@ -701,6 +1198,9 @@ namespace OtterLocomotion
             if (level.sqrMagnitude < 1e-4f) return p.roll;
             return p.roll + Mathf.DeltaAngle(p.roll, Vector3.SignedAngle(level, p.frame * Vector3.up, p.Ahead));
         }
+
+        private float TurnoverShownAt => path.Travelled > maneuverFrom
+            ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : 0f;
 
         // from the chest back, each joint on the path a segment's length from the one ahead of it, as far off the path
         // as off the body's line at rest; found by halving, the path being as steep as a plunge. Each joint is rolled
@@ -716,17 +1216,30 @@ namespace OtterLocomotion
         {
             int n = shadows.Length;
             Quaternion fromRoot = shadows[0].parent.rotation, toRoot = Quaternion.Inverse(fromRoot);
-            float shownAt = maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : 0f;
-            PathPoint present = path.Sample(shownAt);
+            float shownAt = dolphinTurnover ? TurnoverShownAt
+                : maneuvering ? -Pace * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime) : JumpShownAt;
+            // A new roll starts on the last rendered chest sample. Interpolate
+            // only the distance actually advanced by physics since that handoff.
+            if (maneuvering && !dolphinTurnover) shownAt = Mathf.Max(shownAt, maneuverFrom - path.Travelled);
+            if (!maneuvering && trailing && !RibbonSteering)
+                shownAt -= ribbonReturnPace * Mathf.Clamp(ribbonReturnAt + Time.fixedDeltaTime - Time.time, 0f, Time.fixedDeltaTime);
+            PathPoint present = path.SamplePose(shownAt);
             Vector3 chest = present.position, ahead = Vector3.zero;
             Vector3 up = fromRoot * (restBody * Vector3.up), bodyUp = Vector3.ProjectOnPlane(up, present.Ahead);
             // over the top of a loop the frames lie belly up (PathPoint.Level); and the body's roll about a way all but
             // straight up or down is no roll at all, as the frames' belly is not
             if (Vector3.Dot(present.Level * Vector3.up, bodyUp) < 0f) bodyUp = -bodyUp;
             float steep = Mathf.InverseLerp(0.8f, 0.95f, Mathf.Abs(Vector3.Dot(present.Ahead, up)));
-            Quaternion roll = bodyUp.sqrMagnitude > 1e-4f && steep < 1f
+            // During a curve-owned jump, present.Level carries the geometric bank directly on the ribbon
+            // (roll == 0); extracting a bodyUp correction would cancel bank at the chest and invert it at the hips.
+            bool recoveryBank = blendingJumpHeave && !maneuvering;
+            bool joiningRibbon = recoveryBank && JoiningRibbonAfterJump;
+            bool stationBank = !JumpActive && (!maneuvering || dolphinTurnover) && !rolling && (!recoveryBank || joiningRibbon);
+            Quaternion roll = !JumpActive && bodyUp.sqrMagnitude > 1e-4f && steep < 1f
                 ? Quaternion.Slerp(Quaternion.Inverse(present.Level) * Quaternion.LookRotation(present.Ahead, bodyUp), Quaternion.identity, steep)
                 : Quaternion.identity;
+            if (recoveryBank)
+                roll = joiningRibbon ? Quaternion.Slerp(Quaternion.identity, roll, RecoveryRibbonBlend) : Quaternion.identity;
             float aheadAt = shownAt;
             for (int i = n - 2; i >= 0; i--)
             {
@@ -735,39 +1248,183 @@ namespace OtterLocomotion
                 for (int k = 0; k < 16; k++)
                 {
                     float mid = 0.5f * (near + far);
-                    PathPoint p = path.Sample(mid);
-                    at = toRoot * (p.position - chest + p.Level * (roll * restOff[i]));
+                    PathPoint p = path.SamplePose(mid);
+                    Quaternion alignment = stationBank ? Quaternion.Slerp(roll, Quaternion.identity, p.surfacePose) : roll;
+                    at = toRoot * (p.position - chest + p.Level * (alignment * restOff[i]));
                     if ((at - ahead).sqrMagnitude < length * length) near = mid;
                     else far = mid;
                 }
                 laidAt[i] = 0.5f * (near + far);
                 Vector3 joint = ahead + (at - ahead).normalized * length;
-                PathPoint along = path.Sample(0.5f * (aheadAt + laidAt[i]));
+                PathPoint along = path.SamplePose(0.5f * (aheadAt + laidAt[i]));
+                bool atChest = i == n - 2;
+                PathPoint station = atChest ? present : along;
+                float share = stationBank ? station.surfacePose : 0f;
+                surfaceAt[i + 1] = share;
                 float over = WorldRoll(along);
-                rollAt[i + 1] = rollSign * over;
+                rollAt[i + 1] = rollSign * Mathf.LerpAngle(over, station.roll, share);
                 if (based)
                 {
-                    Vector3 back = toRoot * (along.Level * (roll * Vector3.up));
-                    Quaternion turn = Quaternion.LookRotation(ahead - joint, back) * restSegmentFrame[i] * Quaternion.Euler(0f, 0f, rollSign * (along.roll - over));
-                    composer.SetBase(i + 1, Quaternion.Slerp(Quaternion.identity, turn, along.weight));
+                    float weight = Mathf.Max(along.weight, JumpPose);
+                    Quaternion pose = Quaternion.identity;
+                    if (share < 1f)
+                    {
+                        Quaternion turn = Quaternion.LookRotation(ahead - joint, toRoot * (along.Level * (roll * Vector3.up)))
+                            * restSegmentFrame[i] * Quaternion.Euler(0f, 0f, rollSign * (along.roll - over));
+                        pose = Quaternion.Slerp(Quaternion.identity, turn, weight);
+                    }
+                    if (share > 0f)
+                    {
+                        // The front end follows its measured tangent; the rest use their solved chords.
+                        // Bank the route before converting into the rig axes, not about the bone's local Z.
+                        Vector3 axis = atChest ? station.Ahead : fromRoot * (ahead - joint);
+                        Quaternion rest = atChest ? Quaternion.Inverse(restBody) : restSegmentFrame[i];
+                        Quaternion turn = toRoot * SurfaceFrame(axis, station.Ahead) * Quaternion.AngleAxis(station.roll, Vector3.forward) * rest;
+                        Quaternion surface = Quaternion.Slerp(Quaternion.identity, turn, atChest ? station.weight : weight);
+                        if (atChest) joint = ahead + Vector3.Slerp(joint - ahead, surface * restSegment[i], share);
+                        surface = ApplySurfaceStroke(surface, toRoot * station.frame,
+                            atChest ? shownAt : 0.5f * (aheadAt + laidAt[i]), i + 1);
+                        pose = Quaternion.Slerp(pose, surface, share);
+                    }
+                    composer.SetBase(i + 1, BackstrokeBase(pose, toRoot, station.Ahead, i + 1));
                 }
                 ahead = joint;
                 aheadAt = laidAt[i];
             }
             // the hips' own bone, which carries the tail and legs, along the path there
-            PathPoint hipsAt = path.Sample(laidAt[0]);
+            PathPoint hipsAt = path.SamplePose(laidAt[0]);
+            float hipShare = stationBank ? hipsAt.surfacePose : 0f;
+            surfaceAt[0] = hipShare;
             float hipsOver = WorldRoll(hipsAt);
-            rollAt[0] = rollSign * hipsOver;
+            rollAt[0] = rollSign * Mathf.LerpAngle(hipsOver, hipsAt.roll, hipShare);
             if (!based)
             {
                 composer.ClearBase();
                 return;
             }
-            Quaternion hips = toRoot * hipsAt.Level * roll * Quaternion.Inverse(restBody) * Quaternion.Euler(0f, 0f, rollSign * (hipsAt.roll - hipsOver));
-            composer.SetBase(0, Quaternion.Slerp(Quaternion.identity, hips, hipsAt.weight));
+            float hipWeight = Mathf.Max(hipsAt.weight, JumpPose);
+            Quaternion hipPose = Quaternion.identity;
+            if (hipShare < 1f)
+            {
+                Quaternion hips = toRoot * hipsAt.Level * roll * Quaternion.Inverse(restBody) * Quaternion.Euler(0f, 0f, rollSign * (hipsAt.roll - hipsOver));
+                hipPose = Quaternion.Slerp(Quaternion.identity, hips, hipWeight);
+            }
+            if (hipShare > 0f)
+            {
+                Quaternion hips = toRoot * SurfaceFrame(SurfaceHipAxis(shownAt), hipsAt.Ahead)
+                    * Quaternion.AngleAxis(hipsAt.roll, Vector3.forward) * Quaternion.Inverse(restBody);
+                Quaternion surface = Quaternion.Slerp(Quaternion.identity, hips, hipWeight);
+                hipPose = Quaternion.Slerp(hipPose, ApplySurfaceStroke(surface, toRoot * hipsAt.frame, laidAt[0], 0), hipShare);
+            }
+            composer.SetBase(0, BackstrokeBase(hipPose, toRoot, hipsAt.Ahead, 0));
+        }
+
+        // Short render chords can contain a whole heave tick. Read the hip's local
+        // direction over a small stretch of travelled ribbon, not one recorded frame.
+        private Vector3 SurfaceHipAxis(float shownAt)
+        {
+            float span = 0.055f * (SwimControls?.RibbonLength ?? BodyLength);
+            return path.SamplePose(Mathf.Min(shownAt, laidAt[0] + span)).position - path.SamplePose(laidAt[0] - span).position;
+        }
+
+        private bool SurfaceStrokePose => RibbonSteering && !maneuvering && !rolling && RecoveryRibbonBlend > 0f;
+
+        private void UpdateSurfaceStrokePose(float dt)
+        {
+            var rhythm = brain.Rhythm.limbs;
+            var left = rhythm[(int)LimbId.HL];
+            var right = rhythm[(int)LimbId.HR];
+            var lead = left.active ? left : right;
+            if (lead.active) strokePhase = Mathf.Repeat(lead.phase + lead.rate * (Time.time - Time.fixedTime), 1f);
+            float bend = 0f, twist = 0f;
+            if (SurfaceStrokePose)
+            {
+                // The depth guide owns travel, but only the Dolphin wave replaces the pelvic kick.
+                bend = lead.active ? lead.drive * Mathf.Min(ProneShape, 1f - RibbonDolphinDrive) : 0f;
+                float bank = Mathf.Clamp(SwimControls.SwimCurveShownBank / 35f, -1f, 1f);
+                float catchDifference = animator.EffectiveForeStroke(LimbId.FL) - animator.EffectiveForeStroke(LimbId.FR);
+                twist = RecoveryRibbonBlend * Mathf.Clamp(0.65f * bank + 0.35f * catchDifference, -1f, 1f);
+            }
+            float ease = 1f - Mathf.Exp(-dt / 0.075f);
+            strokeBend = Mathf.Lerp(strokeBend, bend, ease);
+            strokeTwist = Mathf.Lerp(strokeTwist, twist, ease);
+            backstrokePose = Mathf.Lerp(backstrokePose, BackstrokeWeight, ease);
+            // The left foot is on the right in world space on the back.
+            float rock = left.active && right.active && !brain.Rhythm.HindTogether
+                ? -backstrokeRock * Mathf.Cos(2f * Mathf.PI * (strokePhase - 0.06f)) : 0f;
+            pelvicRock = Mathf.Lerp(pelvicRock, rock * BackstrokeWeight, ease);
+        }
+
+        // Pitch each station about its horizontal right axis, keeping the
+        // chest on the path as the waist settles into the water.
+        private float BackstrokePitch(int joint) => backstrokePitch * backstrokePose * backstrokePitchWeight[joint];
+
+        private Quaternion BackstrokeBase(Quaternion pose, Quaternion toRoot, Vector3 ahead, int joint)
+        {
+            if (backstrokePose < 1e-4f) return pose;
+            return Quaternion.AngleAxis(-BackstrokePitch(joint), toRoot * Vector3.Cross(Vector3.up, ahead)) * pose;
+        }
+
+        internal float BackstrokeBank(float bank, float attenuated, int index, int count)
+        {
+            float lumbar = Mathf.SmoothStep(1f, 0f, (float)index / Mathf.Max(1, count - 1));
+            return Mathf.Lerp(attenuated, bank * (1f + 0.18f * lumbar), backstrokePose) + lumbar * pelvicRock;
+        }
+
+        private float SurfaceKickPitch(int joint)
+        {
+            // The kick bends the lumbar section into the hips. The thoracic
+            // spine and chest only follow the route, not the kick clock.
+            if (joint == 0) return surfaceKickBend * strokeBend * Mathf.Sin(2f * Mathf.PI * (strokePhase + 0.05f));
+            if (joint != lumbarJoint || SwimControls == null) return 0f;
+            float phase = strokePhase + 0.05f + 0.75f * (lumbarAlong - hipsAlong) / SwimControls.RibbonLength;
+            return 0.55f * surfaceKickBend * strokeBend * Mathf.Sin(2f * Mathf.PI * phase);
+        }
+
+        private float SurfaceStrokeRoll(float station)
+        {
+            float body = station / Mathf.Min(-0.05f * BodyLength, hipsAlong);
+            return -surfaceTurnTwist * strokeTwist * Mathf.SmoothStep(1f, 0f, 0.65f * body);
+        }
+
+        private Quaternion ApplySurfaceStroke(Quaternion pose, Quaternion frame, float station, int joint)
+        {
+            return Quaternion.AngleAxis(SurfaceStrokeRoll(station), frame * Vector3.forward)
+                * Quaternion.AngleAxis(SurfaceKickPitch(joint), frame * Vector3.right) * pose;
+        }
+
+        // The tail inherits the kick passively from the pelvis. Only the extra
+        // steering twist needs a local difference farther down the chain.
+        internal float TailTurnDelta(float nearerHip, float fartherFromHip)
+        {
+            if ((maneuvering && !dolphinTurnover) || rolling || JumpActive || laidAt.Length == 0) return 0f;
+            float near = laidAt[0] - nearerHip, far = laidAt[0] - fartherFromHip;
+            return path.SamplePose(far).surfacePose * SurfaceStrokeRoll(far) - path.SamplePose(near).surfacePose * SurfaceStrokeRoll(near);
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        private Vector3 SurfaceTravelTangent(Vector3 next, Vector3 step)
+        {
+            // Take yaw from the travelled chord and pitch over several poses so
+            // that a short interpolated step doesn't turn vertical bob into jitter.
+            Vector3 chord = Flat(step);
+            if (chord.sqrMagnitude <= 1e-10f) return path.Present.Ahead;
+            float extra = Mathf.Max(0f, 0.10f * (SwimControls?.RibbonLength ?? BodyLength) - chord.magnitude);
+            Vector3 slope = next - path.Sample(-extra).position;
+            float grade = slope.y / Mathf.Max(1e-4f, Flat(slope).magnitude);
+            return chord.normalized + Vector3.up * grade;
+        }
+
+        private static Quaternion SurfaceFrame(Vector3 ahead, Vector3 fallback)
+        {
+            Vector3 horizontal = Flat(ahead);
+            if (horizontal.sqrMagnitude < 1e-10f) horizontal = Flat(fallback);
+            if (horizontal.sqrMagnitude < 1e-10f) horizontal = Vector3.forward;
+            if (ahead.sqrMagnitude < 1e-10f) ahead = horizontal;
+            Vector3 right = Vector3.Cross(Vector3.up, horizontal.normalized);
+            return Quaternion.LookRotation(ahead, Vector3.Cross(ahead, right));
+        }
 
         /// <summary>The share of a heading change that must carry the whole recorded way rigidly. What remains between
         /// the carried way and the desired heading is no sharper than radius permits over distance.</summary>
@@ -790,13 +1447,34 @@ namespace OtterLocomotion
         // one, turned by the brain as the heading is handed back to it (HandOver)
         private void FixedUpdate()
         {
-            HandOver(Time.fixedDeltaTime);
-            if (maneuvering)
+            if (JumpActive)
             {
-                Steer(Time.fixedDeltaTime);
+                StepJump(Time.fixedDeltaTime);
                 return;
             }
+            if (water == null) return;
+            float dt = Time.fixedDeltaTime;
+            MeasureBend(dt);
+            HandOver(dt);
+            bool wasFollowingJumpWave = blendingJumpHeave && followingJumpWave;
+            if (blendingJumpHeave) PrepareRecoveryHandoff();
+            bool settlingGait = UpdateGaitHeave(wasFollowingJumpWave);
+            if (maneuvering)
+            {
+                Steer(dt);
+                return;
+            }
+            if (trailingDolphinTurnover && buoyancy != null && buoyancy.isActiveAndEnabled)
+            {
+                // Blend the level endpoint into free buoyancy without changing backstroke propulsion.
+                float share = 1f - Screw.Ease(Mathf.Clamp01((Time.fixedTime - ribbonReturnAt) / 0.32f));
+                if (share > 0f)
+                    body.AddForce(Vector3.up * (share * (-body.mass * (Physics.gravity.y + 6f * body.velocity.y) - buoyancy.Push)),
+                        ForceMode.Force);
+            }
             float k = 2f * Mathf.PI * holdFrequency, rolled = rollLying, rollAccel = 0f;
+            var swim = SwimControls;
+            bool ribbon = RibbonSteering;
             if (rolled > 1e-3f)
             {
                 PathPoint present = path.Present;
@@ -806,22 +1484,171 @@ namespace OtterLocomotion
                 body.AddForce(across * (rolled * body.mass * (k * k * off + 2f * holdDamping * k * slip)), ForceMode.Force);
                 rollAccel = k * k * (there.y - body.position.y) + 2f * holdDamping * k * (rollVelocity.y - body.velocity.y);
             }
-            float w = Weight, held = Mathf.Max(w, rolled);
-            if (held <= 1e-3f || buoyancy == null || !buoyancy.isActiveAndEnabled) return;
-            float trackAccel = 0f;
-            if (w > 1e-3f)
+            float w = Weight, held = ribbon ? 1f : Mathf.Max(w, rolled);
+            float ribbonJoin = JoiningRibbonAfterJump ? RecoveryRibbonBlend : 0f;
+            if (blendingJumpHeave) held = Mathf.Lerp(RecoveryHeaveWeight(Mathf.Max(w, rolled)), 1f, ribbonJoin);
+            if (settlingGait) held = 1f;
+            if (buoyancy == null || !buoyancy.isActiveAndEnabled || held <= 1e-3f) return;
+            float accel;
+            if (settlingGait) accel = TrackRibbonHeave(k, GaitHeaveGuide(swim, dt));
+            else if (blendingJumpHeave)
             {
-                float t = Time.time, phase = Phase(t), share = WaveShare;
-                float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
-                float p = 2f * Mathf.PI * phase, omega = 2f * Mathf.PI * beat;
-                float way = dive != null ? dive.Height(0f) : 0f, climb = dive != null ? dive.ClimbRate : 0f;
-                float goal = water.SurfaceY + middle + way + share * rise * Mathf.Cos(p) - (shadows[shadows.Length - 1].position.y - transform.position.y);
-                float goalSpeed = climb - share * rise * omega * Mathf.Sin(p), goalAccel = -share * rise * omega * omega * Mathf.Cos(p);
-                trackAccel = goalAccel + k * k * (goal - body.position.y) + 2f * holdDamping * k * (goalSpeed - body.velocity.y);
+                float rollShare = TrajectoryBridge.Fade((float)recoveryBlendDistance, jumpForceBlend).x * rolled / Mathf.Max(1e-3f, w + rolled);
+                accel = Mathf.Lerp(RecoveryHold(k), rollAccel, rollShare);
+                if (ribbonJoin > 0f) accel = Mathf.Lerp(accel, RibbonHold(swim, k, dt), ribbonJoin);
             }
-            float accel = (w * trackAccel + rolled * rollAccel) / (w + rolled);
-            float hold = body.mass * (accel - Physics.gravity.y) - buoyancy.Push;
+            else if (ribbon) accel = RibbonHold(swim, k, dt);
+            else
+            {
+                float trackAccel = 0f;
+                if (w > 1e-3f)
+                {
+                    float t = Time.time, phase = Phase(t), share = WaveShare;
+                    float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
+                    float p = 2f * Mathf.PI * phase, omega = 2f * Mathf.PI * beat;
+                    float way = dive != null ? dive.Height(0f) : 0f, climb = dive != null ? dive.ClimbRate : 0f;
+                    float goal = water.SurfaceY + middle + way + SwimDip + share * rise * Mathf.Cos(p) - (shadows[shadows.Length - 1].position.y - transform.position.y);
+                    float goalSpeed = climb + (SwimControls?.SwimCurveDipRate ?? 0f) - share * rise * omega * Mathf.Sin(p);
+                    float goalAccel = -share * rise * omega * omega * Mathf.Cos(p);
+                    trackAccel = goalAccel + k * k * (goal - body.position.y) + 2f * holdDamping * k * (goalSpeed - body.velocity.y);
+                }
+                accel = (w * trackAccel + rolled * rollAccel) / (w + rolled);
+            }
+            float gravityY = body.useGravity ? Physics.gravity.y : 0f;
+            float hold = body.mass * (accel - gravityY) - buoyancy.Push;
             body.AddForce(Vector3.up * (held * hold), ForceMode.Force);
+        }
+
+        private float MeasuredChestY => body.position.y + shadows[shadows.Length - 1].position.y - transform.position.y;
+
+        private void ResetGaitHeave()
+        {
+            surfaceGaitEntry = -1;
+            surfaceHandoffDuration = 0f;
+        }
+
+        private bool UpdateGaitHeave(bool wasFollowingJumpWave)
+        {
+            if (!JoiningRibbonAfterJump || buoyancy == null || !buoyancy.isActiveAndEnabled)
+            {
+                ResetGaitHeave();
+                return false;
+            }
+            var swim = SwimControls;
+            bool dolphin = swim.Gears.Gait == Gait.Dolphin;
+            bool sameRoute = surfaceGaitEntry == swim.RibbonEntryId;
+            if (!sameRoute) surfaceHandoffDuration = 0f;
+            if ((sameRoute && dolphin != surfaceGaitDolphin) || (wasFollowingJumpWave && !dolphin))
+            {
+                // Sample the body, not the old wave phase. A renewed press of W
+                // starts from the current height and tangent of this same route.
+                Vector3 draft = RibbonDraft(swim, 0f, Flat(body.velocity).magnitude, out _);
+                surfaceHandoffOffset = new Vector2(MeasuredChestY - draft.x, body.velocity.y - draft.y);
+                surfaceHandoffAt = Time.fixedTime;
+                // A deeper trough approaches draft at a modest pace, not at a
+                // fixed deadline. The incoming vertical momentum fades separately.
+                surfaceHandoffDuration = dolphin ? 0.62f
+                    : Mathf.Max(0.65f, 1.875f * Mathf.Abs(surfaceHandoffOffset.x) / (0.26f * BodyLength));
+            }
+            surfaceGaitEntry = swim.RibbonEntryId;
+            surfaceGaitDolphin = dolphin;
+            // Keep this owner after reaching draft: the old post-jump wave may
+            // still be in the tail's history and isn't allowed to take lift back.
+            return surfaceHandoffDuration > 0f;
+        }
+
+        private float DiveHeight(float along) => dive != null ? dive.Height(along) : 0f;
+        private float DraftBias => middle + proneDraftBL * BodyLength;
+        private float DepthBlend => Mathf.SmoothStep(0f, 1f, Diving);
+
+        // Settle the difference in draft along the last part of the depth arc.
+        // Using the path ownership fade here would lift the chest again after it levels.
+        // x = surface share, y = its time derivative at this station.
+        private Vector2 SurfaceTrim(float height, float climb)
+        {
+            float span = 0.65f * BodyLength;
+            float u = Mathf.Clamp01(1f + height / span);
+            return new Vector2(u * u * (3f - 2f * u), 6f * u * (1f - u) * climb / span);
+        }
+
+        // DivePath supplies only the base elevation. The Coil dip and the transported
+        // fluke wave are part of the same guide on either side of the waterline.
+        private Vector3 RibbonDraft(OtterControls swim, float along, float pace, out Vector2 trim)
+        {
+            float height = DiveHeight(along);
+            float climb = dive != null && dive.Under ? dive.Slope(along) * pace : 0f;
+            trim = SurfaceTrim(height, climb);
+            float offset = swim.CarryLift - DraftBias;
+            return new Vector3(water.SurfaceY + SwimDip + middle + height + offset * trim.x,
+                swim.SwimCurveDipRate + climb + offset * trim.y, 0f);
+        }
+
+        private Vector3 GaitHeaveGuide(OtterControls swim, float dt)
+        {
+            float elapsed = Time.fixedTime - surfaceHandoffAt;
+            float pace = Flat(body.GetPointVelocity(body.position)).magnitude;
+            Vector3 draft = RibbonDraft(swim, pace * dt, pace, out var trim);
+            return draft + GaitHeaveSample(elapsed, surfaceGaitDolphin ? RibbonWave(swim, pace, dt, trim) : Vector3.zero);
+        }
+
+        private Vector3 GaitHeaveSample(float elapsed, Vector3 wave)
+        {
+            // Quintic carry of the entering tangent. Dissipate this separately
+            // from the depth offset so a long climb doesn't prolong the old swing.
+            const float coast = 0.50f;
+            Vector3 carry = TrajectoryBridge.Carry(elapsed, surfaceHandoffDuration, new Vector3(surfaceHandoffOffset.x, 0f, 0f))
+                + TrajectoryBridge.Carry(elapsed, coast, new Vector3(0f, surfaceHandoffOffset.y, 0f));
+            return surfaceGaitDolphin
+                ? carry + TrajectoryBridge.Scale(wave, TrajectoryBridge.Fade(elapsed, surfaceHandoffDuration)) : carry;
+        }
+
+        private Vector3 RibbonWave(OtterControls swim, float pace, float dt, Vector2 trim)
+        {
+            float omega = 2f * Mathf.PI * pace / Stride;
+            float angle = 2f * Mathf.PI * (wavePhase + Flat(body.position - lastPosition).magnitude / Stride) + omega * dt;
+            float wave = waving * rise * Mathf.Cos(angle);
+            float waveSpeed = -waving * rise * omega * Mathf.Sin(angle);
+            float waveOffset = DraftBias * trim.x + wave;
+            float drive = swim.RibbonDolphinDrive;
+            return new Vector3(drive * waveOffset,
+                drive * (waveSpeed + DraftBias * trim.y) + waveOffset * swim.RibbonDolphinRate, -drive * wave * omega * omega);
+        }
+
+        // Joining the ribbon itself also preserves the incoming height
+        // and tangent. This entry carry is separate from switching gaits on it.
+        private float RibbonHold(OtterControls swim, float k, float dt)
+        {
+            float pace = Flat(body.GetPointVelocity(body.position)).magnitude;
+            Vector3 guide = RibbonDraft(swim, pace * dt, pace, out var trim) + RibbonWave(swim, pace, dt, trim);
+            if (surfaceHoldId != swim.RibbonEntryId)
+            {
+                surfaceHoldId = swim.RibbonEntryId;
+                surfaceHoldHeight = MeasuredChestY - guide.x;
+                if (trailing && dive?.Under == true)
+                {
+                    // Start measuring from the roll's final physics station. The rendered
+                    // root can still be one tick behind it when the roll lets go.
+                    lastPosition = lastShown = body.position;
+                    surfaceHoldHeight += body.velocity.y * dt;
+                }
+                surfaceHoldRate = body.velocity.y - guide.y;
+            }
+            float u = swim.RibbonEntryProgress;
+            guide.x += SwimTrajectoryHandoff.Carry(surfaceHoldHeight, surfaceHoldRate, u);
+            guide.y += SwimTrajectoryHandoff.CarryRate(surfaceHoldHeight, surfaceHoldRate, u);
+            return TrackRibbonHeave(k, guide);
+        }
+
+        internal const float HeaveAccelBL = 8.5f;
+
+        private float TrackRibbonHeave(float k, Vector3 guide)
+        {
+            // Budget the servo, not the body's velocity. Keep the same limit
+            // when the mix settles so a residual height error cannot be spent
+            // in one tick just because the handoff weight reached its endpoint.
+            float accel = guide.z + k * k * (guide.x - MeasuredChestY) + 2f * holdDamping * k * (guide.y - body.velocity.y);
+            float limit = HeaveAccelBL * BodyLength;
+            return Mathf.Clamp(accel, -limit, limit);
         }
 
         // the brain's turning speeding the body up no faster than handOverYawAccel, from how fast it was left turning
@@ -830,6 +1657,7 @@ namespace OtterLocomotion
         private void HandOver(float dt)
         {
             Vector3 w = body.angularVelocity;
+            if (SwimControls?.SwimCurveActive == true) handingOver = false;
             if (handingOver)
             {
                 float most = handOverYawAccel * Mathf.Deg2Rad * dt, from = yawWas * w.y > 0f ? yawWas : 0f;

@@ -97,6 +97,30 @@ namespace OtterLocomotion
         /// base way's (rad, the positive way about it).</summary>
         public Phase round, roll;
 
+        private float turnoverDepth, waveAmplitude, waveLength, waveTravel, waveAngle, waveWavenumber, waveJoin;
+        private float turnoverLength, fromHeight, toHeight;
+        private Phase waveSeam;
+        internal float TurnoverWaveAmplitude => waveAmplitude * (1f - Screw.Ease(
+            Mathf.Clamp01(waveTravel / Mathf.Max(1e-4f, waveLength))));
+
+        internal void ShapeDolphinTurnover(float depth, float amplitude, float phase, float stride,
+            float joinLength, float incomingGrade, float heightChange)
+        {
+            turnoverDepth = depth;
+            turnoverLength = end;
+            waveAmplitude = amplitude;
+            waveAngle = 2f * Mathf.PI * phase;
+            waveWavenumber = 2f * Mathf.PI / Mathf.Max(1e-4f, stride);
+            waveLength = 0.78f * end;
+            waveJoin = Mathf.Min(joinLength, waveLength);
+            fromHeight = -amplitude * Mathf.Cos(waveAngle);
+            toHeight = heightChange;
+            waveSeam = new Phase
+            {
+                rate = incomingGrade + amplitude * waveWavenumber * Mathf.Sin(waveAngle),
+            };
+        }
+
         public bool On => radius > 0f && end > 1e-4f;
 
         /// <summary>A lap from still, ending a length on along the base way (m), rolling over as far as roll (rad).</summary>
@@ -123,6 +147,23 @@ namespace OtterLocomotion
             c.peakAt = Mathf.Clamp(peakAt, 0.3f, 0.7f);
             while (c.end < 3f * length && Sharpest(c) > sharpest) c.end *= 1.05f;
             return c;
+        }
+
+        // Fit the centreline before committing a roll. Sampling positions excludes the
+        // axial twist. Stretch the travel, keeping the chosen width and handedness.
+        internal Coil FitBend(float limit)
+        {
+            if (!On || !(limit > 0f) || Sharpest(this) <= limit) return this;
+            Coil test = this;
+            float lo = end, hi = 2f * end;
+            for (int i = 0; i < 8; i++)
+            {
+                test.end = (lo + hi) * 0.5f;
+                if (Sharpest(test) > limit) lo = test.end;
+                else hi = test.end;
+            }
+            test.end = hi;
+            return test;
         }
 
         // how sharply a coil laid over a straight way bends at most (1/m)
@@ -175,6 +216,7 @@ namespace OtterLocomotion
             c.round = round.Advanced(b, end);
             c.roll = roll.Advanced(b, end);
             c.end = end - b;
+            c.waveTravel += b;
             return c;
         }
 
@@ -183,7 +225,8 @@ namespace OtterLocomotion
         public Vector3 Off(Vector3 ahead, Vector3 turn, float b, out Vector3 moving)
         {
             moving = Vector3.zero;
-            if (!On || b >= end) return Vector3.zero;
+            if (!On) return Vector3.zero;
+            if (b >= end) return Vector3.up * toHeight;
             float a = round.At(b, end), da = round.At(b, end, 1), cos = Mathf.Cos(a), sin = side * Mathf.Sin(a);
             float dcos = -Mathf.Sin(a) * da, dsin = side * Mathf.Cos(a) * da;
             // the world's up across the way and the side square to both, and how they turn as the way does
@@ -193,9 +236,31 @@ namespace OtterLocomotion
             Vector3 up = lift / n, dUp = (dLift - up * Vector3.Dot(up, dLift)) / n;
             Vector3 right = Vector3.Cross(up, ahead), dRight = Vector3.Cross(dUp, ahead) + Vector3.Cross(up, dAhead);
             if (bulge) return BulgeOff(a / round.total, da / round.total, up, right, dUp, dRight, out moving);
-            moving = radius * (dcos * up + dsin * right + (cos - 1f) * dUp + sin * dRight);
-            return radius * ((cos - 1f) * up + sin * right);
+            if (turnoverDepth <= 0f)
+            {
+                moving = radius * (dcos * up + dsin * right + (cos - 1f) * dUp + sin * dRight);
+                return radius * ((cos - 1f) * up + sin * right);
+            }
+            // A fast surface turnover uses its extra room sideways instead of diving deeper.
+            float drop = turnoverDepth;
+            moving = drop * (dcos * up + (cos - 1f) * dUp) + radius * (dsin * right + sin * dRight);
+            Vector3 offset = drop * (cos - 1f) * up + radius * sin * right;
+            float at = waveTravel + b;
+            // The base is horizontal. Carry the incoming wave's height and tangent
+            // at the seam, then bring the whole arc back to the backstroke waterline.
+            float blend = Mathf.Clamp01(at / turnoverLength);
+            offset.y += Mathf.Lerp(fromHeight, toHeight, Screw.Ease(blend)) + waveSeam.At(at, waveJoin);
+            moving.y += (toHeight - fromHeight) * EaseSlope(blend) / turnoverLength + waveSeam.At(at, waveJoin, 1);
+            if (waveAmplitude == 0f || at >= waveLength) return offset;
+            float u = at / waveLength, angle = waveAngle + waveWavenumber * at;
+            float gain = 1f - Screw.Ease(u);
+            float wave = waveAmplitude * Mathf.Cos(angle);
+            moving.y -= wave * EaseSlope(u) / waveLength + gain * waveAmplitude * waveWavenumber * Mathf.Sin(angle);
+            offset.y += gain * wave;
+            return offset;
         }
+
+        private static float EaseSlope(float u) => 30f * u * u * (1f - u) * (1f - u);
 
         // a bulge's swing a share u of the way through it, going on through it at du (1/m): out along a half sine of a
         // share skewed so it peaks at peakAt, the way it swings out turning round with it, about the way it faces
@@ -305,25 +370,11 @@ namespace OtterLocomotion
             }
         }
 
-        /// <summary>The way swung round the coil laid over a screw a distance along the screw (m): its frame there, how
-        /// fast that turns along the swung way (rad/m, in the world) and how fast that changes (rad/m²), each measured
-        /// from a couple of steps on from there (to the second order), so a coil laid afresh partway along measures
-        /// the same; the screw's own once the coil is through.</summary>
-        public void Way(Screw screw, float b, out Quaternion frame, out Vector3 turn, out Vector3 change)
+        /// <summary>Frame and world turn (rad/m) along the swung path at base station b.</summary>
+        public void Way(Screw screw, float b, out Quaternion frame, out Vector3 turn)
         {
             frame = FrameAt(screw, b, out float stretch);
-            if (!On || b >= end)
-            {
-                const float H = 1e-4f;
-                turn = screw.TurnAt(b);
-                change = (screw.TurnAt(b + H) - turn) / H;
-                return;
-            }
-            const float K = 4e-3f;
-            turn = TurnOn(screw, b, frame, stretch);
-            Vector3 one = TurnOn(screw, b + K, FrameAt(screw, b + K, out float stretchOne), stretchOne);
-            Vector3 two = TurnOn(screw, b + 2f * K, FrameAt(screw, b + 2f * K, out float stretchTwo), stretchTwo);
-            change = (4f * one - 3f * turn - two) / (2f * K * stretch);
+            turn = !On || b >= end ? screw.TurnAt(b) : TurnOn(screw, b, frame, stretch);
         }
 
         private Quaternion FrameAt(Screw screw, float b, out float stretch) => Swing(screw.FrameAt(b), screw.TurnAt(b), b, out stretch);

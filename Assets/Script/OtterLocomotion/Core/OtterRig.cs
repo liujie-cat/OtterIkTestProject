@@ -11,6 +11,7 @@ namespace OtterLocomotion
     {
         public const int LimbCount = 4;
         public const string Hip = "root.x", Chest = "spine_03.x", Head = "head.x", TailRoot = "c_tail_00.x";
+        internal const string Lumbar = "spine_01.x";
         /// <summary>The neck's joints from the chest out, the head last; each the child of the one before.</summary>
         public static readonly string[] Neck = { "c_subneck_1.x", "neck.x", Head };
 
@@ -35,6 +36,32 @@ namespace OtterLocomotion
 
         public static Transform FindActiveBone(Transform root, string name) =>
             root.GetComponentsInChildren<Transform>().FirstOrDefault(t => t.name == name && t.gameObject.activeInHierarchy);
+
+        // The HTML uses the entire visible ribbon as its unit. Measure the primary skin once,
+        // before it starts following a path, without changing the gait's existing BL convention.
+        internal static float RibbonSpan(Transform root, Transform head, Transform tail, float fallback)
+        {
+            if (head == null || tail == null) return fallback;
+            foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (skin.sharedMesh == null || !skin.bones.Contains(head) || !skin.bones.Contains(tail)) continue;
+                var mesh = new Mesh();
+                try
+                {
+                    skin.BakeMesh(mesh, false);
+                    float front = float.NegativeInfinity, back = float.PositiveInfinity;
+                    foreach (var v in mesh.vertices)
+                    {
+                        float s = Vector3.Dot(skin.transform.TransformPoint(v) - root.position, root.forward);
+                        front = Mathf.Max(front, s);
+                        back = Mathf.Min(back, s);
+                    }
+                    if (front - back > 0.05f) return front - back;
+                }
+                finally { Object.Destroy(mesh); }
+            }
+            return fallback;
+        }
 
         /// <summary>The tail's bones, TailRoot first, each the "c_tail_" child of the one before.</summary>
         public static List<Transform> TailBones(Transform root)
@@ -73,7 +100,10 @@ namespace OtterLocomotion
         /// skin is baked twice with the bone turned a little in between, and the share of the rigid motion each vertex
         /// follows is its weight.
         /// </summary>
-        public static List<Vector3> FollowingVertices(Transform bone, int minimum = 8)
+        public static List<Vector3> FollowingVertices(Transform bone, int minimum = 8) =>
+            FollowingVertices(bone, minimum, false);
+
+        static List<Vector3> FollowingVertices(Transform bone, int minimum, bool sampleCorners)
         {
             foreach (var skin in bone.root.GetComponentsInChildren<SkinnedMeshRenderer>())
             {
@@ -92,12 +122,30 @@ namespace OtterLocomotion
                     var a = before.vertices;
                     var b = after.vertices;
                     Vector3 pivot = bone.position;
+                    // Foot-plane measurements use one sample per triangle corner. UV seams
+                    // and split normals can otherwise change the apparent web area and thrust.
+                    // Classify each vertex once, then use the index buffer for the fit.
+                    var onFoot = sampleCorners ? new bool[a.Length] : null;
                     for (int v = 0; v < a.Length && v < b.Length; v++)
                     {
                         Vector3 p = skin.transform.TransformPoint(a[v]);
                         float rigid = (turn * (p - pivot) - (p - pivot)).magnitude;
                         if (rigid < 1e-3f) continue;
-                        if ((skin.transform.TransformPoint(b[v]) - p).magnitude / rigid >= 0.5f) points.Add(p);
+                        if ((skin.transform.TransformPoint(b[v]) - p).magnitude / rigid < 0.5f) continue;
+                        points.Add(p);
+                        if (onFoot == null) continue;
+                        onFoot[v] = true;
+                        a[v] = p;
+                    }
+                    if (onFoot != null && points.Count >= minimum && before.subMeshCount > 0)
+                    {
+                        var corners = before.triangles;
+                        if (corners.Length > 0)
+                        {
+                            points.Clear();
+                            foreach (int v in corners)
+                                if (onFoot[v]) points.Add(a[v]);
+                        }
                     }
                 }
                 finally
@@ -119,7 +167,7 @@ namespace OtterLocomotion
         public static bool TryFootPlane(Transform foot, out Vector3 normal, out Vector3 length, out Vector3 center, out Vector3 extents)
         {
             normal = length = center = extents = Vector3.zero;
-            var world = FollowingVertices(foot);
+            var world = FollowingVertices(foot, minimum: 8, sampleCorners: true);
             if (world == null) return false;
             var points = world.Select(foot.InverseTransformPoint).ToList();
             Vector3 mean = points.Aggregate(Vector3.zero, (s, p) => s + p) / points.Count;
