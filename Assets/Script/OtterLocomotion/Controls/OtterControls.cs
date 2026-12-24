@@ -237,6 +237,9 @@ namespace OtterLocomotion
         private readonly List<ControlEvent> events = new List<ControlEvent>();
         private Rigidbody body;
         private Water water;
+        internal Vector3 WaterVelocity => water && body && !(rider && rider.JumpActive)
+            ? water.CurrentAt(body.position) : Vector3.zero;
+        private Vector3 previousCurrent, groundChord;
         private PathRider rider;
         private Periscope periscope;
         private Camera screenCamera;
@@ -293,6 +296,7 @@ namespace OtterLocomotion
         {
             if (body == null) return;
             SwimCurveActive = false;
+            previousCurrent = Vector3.zero;
             SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
             ribbonHandoff = default;
             swimPaddle = pawLoad = gripSlide = 0f;
@@ -411,6 +415,7 @@ namespace OtterLocomotion
             if (body == null) return;
             float dt = Time.fixedDeltaTime;
             StepDive(dt);
+            previousCurrent = WaterVelocity;
             if (ball != null && water != null) ball.Step(dt, water.SurfaceY);
             pawLoad = Mathf.Lerp(pawLoad, HoldingBall ? 1f : 0f, 1f - Mathf.Exp(-9f * dt));
             if (rider != null && rider.JumpActive)
@@ -443,7 +448,7 @@ namespace OtterLocomotion
 
             if (machine.Braking)
             {
-                Vector3 v = body.velocity;
+                Vector3 v = body.velocity - WaterVelocity;
                 v.y = 0f;
                 float speed = v.magnitude;
                 if (speed > 1e-4f) body.AddForce(-v / speed * Mathf.Min(speed, brakeBL * BodyLength * dt), ForceMode.VelocityChange);
@@ -453,7 +458,8 @@ namespace OtterLocomotion
         private void SteerRibbon(float dt, bool dolphin, bool onBack)
         {
             float length = Mathf.Max(0.1f, RibbonLength);
-            Vector3 velocity = body.velocity, horizontal = Flat(body.GetPointVelocity(body.position));
+            Vector3 current = WaterVelocity;
+            Vector3 velocity = body.velocity, horizontal = Flat(body.GetPointVelocity(body.position) - current);
             Vector3 facing = Flat(body.rotation * Vector3.forward).normalized;
             float speed = horizontal.magnitude;
             float wantedPace = machine.SpeedBL * BodyLength;
@@ -498,6 +504,14 @@ namespace OtterLocomotion
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
             swimStepRoomBL = onBack ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
             Vector3 aim = machine.Selected ? swimAim : Vector3.zero;
+            // Lean into cross-flow a little while the player actively steers. Feed the
+            // existing curvature planner, so this can never bypass its joint limits.
+            if (aim != Vector3.zero && current != Vector3.zero)
+            {
+                Vector3 across = Vector3.ProjectOnPlane(current, aim);
+                float pace = Mathf.Max(.3f * length, wantedPace);
+                aim = (aim - Vector3.ClampMagnitude(.38f * across / pace, .22f)).normalized;
+            }
             swimStepAim = aim != Vector3.zero ? aim : swimCurve.Heading;
             swimError = swimCurve.SteeringError(swimStepAim);
             float from = Mathf.Lerp(40f, Mathf.Clamp(dolphinPaddleFrom, 10f, 120f), drive);
@@ -538,16 +552,19 @@ namespace OtterLocomotion
             // Rigidbody.velocity is for the centre of mass; the curve follows the rig root.
             Vector3 com = body.worldCenterOfMass - body.position;
             Vector3 orbit = Quaternion.AngleAxis(w.y * dt * Mathf.Rad2Deg, Vector3.up) * com - com;
-            body.velocity = (swimStepChord + Flat(orbit)) / dt + Vector3.up * velocity.y;
+            // Swim, pitch and turn in the water frame. Only the world chord gets drift.
+            groundChord = swimStepChord + current * dt;
+            body.velocity = (groundChord + Flat(orbit)) / dt + Vector3.up * velocity.y;
             SwimCurveYawRate = w.y * Mathf.Rad2Deg;
             body.angularVelocity = w;
         }
 
         private float SwimStepFraction(Vector3 position)
         {
-            float chordSq = swimStepChord.sqrMagnitude;
+            float chordSq = groundChord.sqrMagnitude;
             return chordSq > 1e-12f
-                ? Mathf.Clamp01(Vector3.Dot(position - swimStepOrigin, swimStepChord) / chordSq) : 0f;
+                ? Mathf.Clamp01(Vector3.Dot(position - swimStepOrigin, groundChord) / chordSq)
+                : swimStepChord.sqrMagnitude > 1e-12f ? 1f : 0f;
         }
 
         // Extrapolate the route from the displayed point, not from the next physics pose.
@@ -628,7 +645,7 @@ namespace OtterLocomotion
 
         private GearBody Body()
         {
-            Vector3 v = body.velocity;
+            Vector3 v = body.velocity - WaterVelocity;
             v.y = 0f;
             bool ribbon = InputOverride == null && RibbonPointerCamera != null;
             return new GearBody
@@ -654,7 +671,7 @@ namespace OtterLocomotion
         // the way on ahead of the body, nor by a jump of the body (placed anew)
         private void StepDive(float dt)
         {
-            Vector3 step = Flat(body.position - lastPosition);
+            Vector3 step = Flat(body.position - lastPosition) - previousCurrent * dt;
             lastPosition = body.position;
             if (rider != null && rider.JumpActive) return;
             float floor = water != null ? water.SurfaceY - water.FloorY : float.PositiveInfinity;

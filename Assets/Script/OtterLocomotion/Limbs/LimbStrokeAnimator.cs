@@ -626,6 +626,7 @@ namespace OtterLocomotion
             /// far it has taken it up (0..1).</summary>
             public float curve, curving;
             public float surfaceFollow, dolphinBend, hindBend;
+            public Vector3 flowBend;
             public float fin;
             public Quaternion previousPalm;
             public bool previousPalmReady;
@@ -827,6 +828,8 @@ namespace OtterLocomotion
         internal float DolphinPaddleBend(LimbId limb) => limbs[(int)limb].dolphinBend;
         /// <summary>Magnitude of the hip path correction applied to this ankle target, in metres.</summary>
         public float HindSweepBend(LimbId limb) => limbs[(int)limb].hindBend;
+        /// <summary>Additional sweep displacement from current shear, in world metres.</summary>
+        public Vector3 FlowBend(LimbId limb) => limbs[(int)limb].flowBend;
         internal float ForeSlip(LimbId limb) => limbs[(int)limb].waterSlip.magnitude;
         internal float InsideBraceWeight(LimbId limb) => limbs[(int)limb].brace;
 
@@ -1711,7 +1714,25 @@ namespace OtterLocomotion
                     Vector3 heel = hip + l.length * (.81f * caudal + .31f * lateral + .37f * ventral);
                     goal = Vector3.Lerp(goal, l.girdle.InverseTransformPoint(heel), .43f * FloatRest);
                 }
+                l.flowBend = Vector3.zero;
                 if (busy) goal = l.girdle.InverseTransformPoint(Grasp(ref l, brain.controls, reach));
+                else if (water && water.Current != null && !(track && track.JumpActive))
+                {
+                    // The route already carries the whole animal downstream. Only the
+                    // difference across the arc loads a planted paw or an extended web.
+                    float engagement = fore ? ForeEngagement(l) * (1f - l.chestFold)
+                        : Mathf.Max(KickEngagement(l.size), Fluke);
+                    float load = Mathf.Lerp(.28f, 1f, Mathf.Max(PowerPulse(st, phase), fore ? l.brace : Fluke));
+                    Vector3 tip = l.girdle.TransformPoint(goal);
+                    Vector3 joint = l.girdle.TransformPoint(l.jointLocal);
+                    Vector3 shear = water.CurrentAt(tip) - water.CurrentAt(transform.position);
+                    if (shear.sqrMagnitude > 1e-10f && engagement > 0f)
+                    {
+                        float exposure = PressWet(tip) * engagement * load * (1 - tuck);
+                        l.flowBend = LimitPlanarSweep(tip - joint, shear * (.22f * exposure), l.length, .12f);
+                        goal += l.girdle.InverseTransformVector(l.flowBend);
+                    }
+                }
                 l.grasp = reach;
                 Vector3 before = l.currentLocal;
                 // The reach and gather already ease the target. Further lag lets the
@@ -2159,7 +2180,7 @@ namespace OtterLocomotion
                 free = Vector3.Lerp(free, support, l.brace);
             }
 
-            Vector3 travel = Horizontal(free - l.freeWrist);
+            Vector3 travel = Horizontal(free - l.freeWrist) - (water ? water.CurrentAt(free) * dt : Vector3.zero);
             bool continuous = l.hasFreeWrist && travel.sqrMagnitude < 0.36f * l.length * l.length;
             l.freeWrist = free;
             l.hasFreeWrist = true;
@@ -2391,17 +2412,19 @@ namespace OtterLocomotion
                 Quaternion webAtRest = l.web.rotation;
                 var carriedPose = Quaternion.LookRotation(l.web.TransformDirection(l.toesLocal), l.web.TransformDirection(l.normalLocal));
                 Quaternion rest = LegFrame(l) * l.onLeg;
-                // the web's path through still water as the leg carries it, before its own turn: the turn swings the web
+                // the web's path relative to local water as the leg carries it, before its own turn: the turn swings the web
                 // about the ankle the way it is already going, so pitching it by its posed path would run away
                 Vector3 carried = l.web.TransformPoint(l.centerLocal);
                 float tuck = TuckAt(carried);
-                Vector3 water = l.hasLastCarried ? (carried - l.lastCarried) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
+                Vector3 carriedVelocity = l.hasLastCarried ? (carried - l.lastCarried) / Mathf.Max(1e-4f, Time.deltaTime)
+                    - (water ? water.CurrentAt(carried) : Vector3.zero) : Vector3.zero;
                 l.lastCarried = carried;
                 l.hasLastCarried = true;
-                l.carriedFlow = FlipperPose.FilterFlow(l.carriedFlow, water, f.flowFilterTime, Time.deltaTime);
+                l.carriedFlow = FlipperPose.FilterFlow(l.carriedFlow, carriedVelocity, f.flowFilterTime, Time.deltaTime);
                 FlukePitch(ref l, l.carriedFlow);
                 Vector3 ankleAt = l.end.position;
-                Vector3 flow = l.hasLastAnkle ? (ankleAt - l.lastAnkle) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
+                Vector3 flow = l.hasLastAnkle ? (ankleAt - l.lastAnkle) / Mathf.Max(1e-4f, Time.deltaTime)
+                    - (water ? water.CurrentAt(ankleAt) : Vector3.zero) : Vector3.zero;
                 l.lastAnkle = ankleAt;
                 l.hasLastAnkle = true;
                 l.ankleFlow = FlipperPose.FilterFlow(l.ankleFlow, flow, f.flowFilterTime, Time.deltaTime);

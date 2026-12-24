@@ -6,13 +6,48 @@ namespace OtterLocomotion.Playground
     // Keep the navigation plane on Water. Small waves displace the visible surface and
     // determine local contact, but do not feed the otter's own wake back into its IK.
     [DefaultExecutionOrder(1200), RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
-    public sealed class CrestRiver : MonoBehaviour
+    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent
     {
         public Water water;
         public Transform swimmer;
         [Range(0, 6)] public float windSpeed = 2.4f;
         [Range(-180, 180)] public float windDirection = 23;
-        [Range(0, 1)] public float current = .075f;
+        [Header("River flow")]
+        [Tooltip("Centre channel speed in m/s. Set to zero for still water.")]
+        [Range(0, .35f)] public float current = .12f;
+        [Tooltip("0 runs down -Z, 90 across +X, 180 along +Z.")]
+        [Range(-180, 180)] public float currentAngle;
+        [Tooltip("Bank and bed attenuation and the cross-channel meander. Zero gives a uniform test flow.")]
+        [Range(0, 1)] public float shear = .85f;
+
+        [Tooltip("C pauses the current, V reverses it, X rotates it by a quarter turn.")]
+        public bool pauseCurrent;
+        Vector3 direction;
+        Vector2 streamOffset;
+        Transform hip, head;
+
+        void OnEnable() => water.Current = this;
+        void OnDisable()
+        {
+            if (water && water.Current == this) water.Current = null;
+        }
+
+        Vector3 TargetVelocity()
+        {
+            float a = currentAngle * Mathf.Deg2Rad;
+            return pauseCurrent ? Vector3.zero : current * new Vector3(Mathf.Sin(a), 0, -Mathf.Cos(a));
+        }
+
+        public Vector3 VelocityAt(Vector3 point)
+        {
+            if (shear <= 0 || direction == Vector3.zero) return direction;
+            float bank = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.72f, RiverBanks.HalfWidth, Mathf.Abs(point.x)));
+            float bed = Mathf.Clamp01((water.SurfaceY - point.y) / (water.SurfaceY - water.FloorY));
+            float run = Mathf.Sin(point.z * 2.65f + point.x * .84f);
+            float speed = (1 - .79f * bank) * (1 - .74f * bed * bed);
+            Vector3 cross = new Vector3(-direction.z, 0, direction.x);
+            return Vector3.Lerp(direction, speed * (direction + .32f * run * cross), shear);
+        }
 
         const int Capacity = 32; // Matches _Impulses in River.shader
         readonly Vector4[] impulses = new Vector4[Capacity];
@@ -31,8 +66,22 @@ namespace OtterLocomotion.Playground
             GetComponent<MeshFilter>().sharedMesh = patch = Grid();
             spectrum = ScriptableObject.CreateInstance<OceanWaveSpectrum>();
             spectrum.ApplyPiersonMoskowitzSpectrum();
+            head = OtterRig.FindActiveBone(swimmer, OtterRig.Head);
+            hip = OtterRig.FindActiveBone(swimmer, OtterRig.Hip);
             SetWind();
         }
+
+        void Start() => direction = TargetVelocity();
+
+        void Update()
+        {
+            if (Input.GetKeyDown(KeyCode.C)) pauseCurrent = !pauseCurrent;
+            if (Input.GetKeyDown(KeyCode.V)) currentAngle = Mathf.DeltaAngle(0, currentAngle + 180);
+            if (Input.GetKeyDown(KeyCode.X)) currentAngle = Mathf.DeltaAngle(0, currentAngle + 90);
+        }
+
+        // Change flow on physics ticks so a reversal never kicks a flipper in a single frame.
+        void FixedUpdate() => direction = Vector3.MoveTowards(direction, TargetVelocity(), Time.fixedDeltaTime * .6f);
 
         void SetWind()
         {
@@ -71,8 +120,11 @@ namespace OtterLocomotion.Playground
             if (strength <= 0) return;
             impulses[next] = new Vector4(point.x, point.z, Time.time, strength);
             flow[next] = new Vector4(direction.x, direction.z, radius, foam);
+            emittedFrame[next] = Time.frameCount;
             next = (next + 1) % Capacity;
         }
+
+        readonly int[] emittedFrame = new int[Capacity];
 
         void LateUpdate()
         {
@@ -80,7 +132,23 @@ namespace OtterLocomotion.Playground
             // Snap to a whole cell so vertices already in view stay still as the camera tracks.
             transform.position = new Vector3(0, water.SurfaceY, Mathf.Round(swimmer.position.z * 40) / 40);
             surface.SetFloat("_Clock", Time.time);
-            surface.SetFloat("_Current", current);
+            if (head && hip)
+            {
+                Vector3 mid = (head.position + hip.position) * .5f;
+                surface.SetVector("_Swimmer", new Vector4(mid.x, mid.y, mid.z,
+                    Mathf.InverseLerp(.12f, .53f, water.SurfaceY - mid.y)));
+            }
+            // Integrate the field. Changing direction must not teleport older crests.
+            for (int i = 0; i < Capacity; i++)
+            {
+                ref Vector4 p = ref impulses[i];
+                if (p.w <= 0 || Time.time - p.z > 1.16f || emittedFrame[i] == Time.frameCount) continue;
+                Vector3 delta = VelocityAt(new Vector3(p.x, water.SurfaceY, p.y)) * Time.deltaTime;
+                p.x += delta.x;
+                p.y += delta.z;
+            }
+            streamOffset += new Vector2(direction.x, direction.z) * Time.deltaTime;
+            surface.SetVector("_StreamOffset", streamOffset);
             surface.SetVectorArray("_Impulses", impulses);
             surface.SetVectorArray("_Flow", flow);
         }

@@ -159,7 +159,7 @@ namespace OtterLocomotion
             if (body == null) return;
             float dt = Time.fixedDeltaTime;
             Parameters = ReadParameters();
-            var state = estimator.Step(body, dt);
+            var state = estimator.Step(body, dt, controls ? controls.WaterVelocity : Vector3.zero);
             Intent = ReadIntent();
 
             float length = Parameters.bodyLength;

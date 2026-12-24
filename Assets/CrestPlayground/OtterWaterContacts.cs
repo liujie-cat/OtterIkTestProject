@@ -10,10 +10,13 @@ namespace OtterLocomotion.Playground
         public RiverParticles particles;
         public Transform muzzle, chest, tail, leftPaw, rightPaw, leftWeb, rightWeb;
         [Range(0, 2)] public float wake = 1, paddle = 1, spray = 1, bubbles = 1;
+        [Range(0, 2)] public float strokeLines = 1;
 
         struct Sample
         {
             public Transform anchor;
+            public Transform girdle;
+            public Vector3 previousLocal;
             public Vector3 previous;
             public float cooldown;
             public bool wet;
@@ -27,12 +30,21 @@ namespace OtterLocomotion.Playground
         public int Entries { get; private set; }
         float air, breathTime;
         float settle;
+        OtterLocomotionBrain brain;
+        LimbStrokeAnimator limbs;
 
         void OnEnable()
         {
             Transform[] anchors = { leftPaw, rightPaw, leftWeb, rightWeb, chest, tail, muzzle };
+            brain = GetComponent<OtterLocomotionBrain>();
+            limbs = GetComponent<LimbStrokeAnimator>();
+            var hip = OtterRig.FindActiveBone(transform, OtterRig.Hip);
             samples = new Sample[anchors.Length];
-            for (int i = 0; i < anchors.Length; ++i) samples[i].anchor = anchors[i];
+            for (int i = 0; i < anchors.Length; ++i)
+            {
+                samples[i].anchor = anchors[i];
+                samples[i].girdle = i < 2 ? chest : hip;
+            }
             // Let the rig roll out of its bind pose without throwing up an initial splash.
             settle = .52f;
             air = breathTime = 0;
@@ -50,6 +62,7 @@ namespace OtterLocomotion.Playground
                     ref Sample s = ref samples[i];
                     if (!s.anchor) continue;
                     s.previous = s.anchor.position;
+                    if (s.girdle) s.previousLocal = s.girdle.InverseTransformPoint(s.previous);
                     s.wet = s.previous.y + (i == Chest ? .082f : 0) < river.Height(s.previous);
                     s.cooldown = 0;
                 }
@@ -57,13 +70,35 @@ namespace OtterLocomotion.Playground
                 return;
             }
 
-            Vector3 drift = advance / dt;
+            Vector3 drift = advance / dt - river.VelocityAt(chest.position);
+            // The chest briefly dips during a surface roll too. Only a dive should
+            // start underwater strokes. Already shed segments expire independently.
+            float dive = brain && brain.controls
+                ? Mathf.InverseLerp(.08f, .21f, brain.controls.DivePath.Depth) : 0;
             for (int i = 0; i < samples.Length; i++)
             {
                 ref Sample s = ref samples[i];
                 if (!s.anchor) continue;
-                Vector3 p = s.anchor.position, v = (p - s.previous) / dt;
+                Vector3 p = s.anchor.position, v = (p - s.previous) / dt - river.VelocityAt(p);
                 float depth = river.Height(p) - p.y;
+                if (i < Chest && s.girdle)
+                {
+                    // Cancel the rotating shoulder/hip frame so a bank, plunge or
+                    // passive glide cannot light up four trails on its own.
+                    Vector3 sweep = (p - s.girdle.TransformPoint(s.previousLocal)) / dt;
+                    s.previousLocal = s.girdle.InverseTransformPoint(p);
+                    float immersed = dive * Mathf.InverseLerp(.13f, .24f, depth)
+                        * Mathf.InverseLerp(.08f, .21f, river.water.SurfaceY - chest.position.y);
+                    if (immersed > 0 && brain && limbs && strokeLines > 0)
+                    {
+                        var beat = brain.Rhythm.limbs[i];
+                        float press = beat.InPower && beat.active && !beat.parking ? 1 : 0;
+                        if (i >= 2) press = Mathf.Max(press, limbs.FlipperState((LimbId)i).y);
+                        float intensity = Mathf.InverseLerp(.14f, .67f, sweep.magnitude)
+                            * Mathf.Lerp(.34f, 1, press) * immersed * strokeLines;
+                        particles.Stroke(i, p, sweep, intensity);
+                    }
+                }
                 // A small dead band rejects chatter as ripples pass a stationary limb.
                 // The bow ploughs through the surface with its centre already wet.
                 // Detect the moment the upper edge passes under, including a duck dive.

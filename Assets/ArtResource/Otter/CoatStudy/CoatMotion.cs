@@ -181,6 +181,8 @@ namespace OtterLocomotion
                     Transform b = spine[i];
                     Vector3 move = b.position - previous[i];
                     bool valid = ready && move.sqrMagnitude < length * length;
+                    // The fur reacts to local pressure, not to drifting with the river.
+                    if (valid && !airborne && water) move -= water.CurrentAt(b.position) * dt;
                     Vector3 velocity = valid ? move / (dt * length) : Vector3.zero;
                     Vector3 axis = i == 0 ? b.position - spine[1].position : spine[i-1].position - b.position;
                     axis.Normalize();

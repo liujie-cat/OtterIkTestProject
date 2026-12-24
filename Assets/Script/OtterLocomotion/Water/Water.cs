@@ -2,13 +2,29 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
+    // Horizontal water velocity in world metres/second. Sample without changing the simulation.
+    public interface IWaterCurrent
+    {
+        Vector3 VelocityAt(Vector3 point);
+    }
+
     /// <summary>
-    /// The sea: still water filling the unit cube this sits on (scaled to the sea's size and depth) up to its top
+    /// The sea: water filling the unit cube this sits on (scaled to the sea's size and depth) up to its top
     /// face. The one place the water's height is kept: what floats in the water or marks it reads the surface here.
     /// </summary>
     [DisallowMultipleComponent]
     public class Water : MonoBehaviour
     {
+        // A scene can supply a field without making locomotion depend on a renderer.
+        public IWaterCurrent Current { get; set; }
+        public Vector3 CurrentAt(Vector3 point)
+        {
+            if (Current == null) return Vector3.zero;
+            float depth = Depth(point);
+            if (depth < -.015f || point.y < FloorY) return Vector3.zero;
+            return Current.VelocityAt(point) * Mathf.InverseLerp(-.015f, .015f, depth);
+        }
+
         /// <summary>Height of the water's surface (m, world): the box's top face.</summary>
         public float SurfaceY => transform.TransformPoint(0f, 0.5f, 0f).y;
         /// <summary>Height of the sea floor (m, world): the box's bottom face.</summary>

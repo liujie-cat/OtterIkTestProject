@@ -6,7 +6,7 @@ namespace OtterLocomotion.Playground
     // One bounded batch for all contacts. Droplets fall back into the river, foam
     // rides the surface, entrained air rises and pops at the local water height.
     [DefaultExecutionOrder(1250), RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
-    public sealed class RiverParticles : MonoBehaviour
+    public sealed partial class RiverParticles : MonoBehaviour
     {
         public CrestRiver river;
         enum Kind { Spray, Foam, Bubble }
@@ -34,6 +34,7 @@ namespace OtterLocomotion.Playground
             mesh = new Mesh { name = "River spray" };
             mesh.MarkDynamic();
             GetComponent<MeshFilter>().sharedMesh = mesh;
+            view = river.swimmer.GetComponent<OtterControls>().PointerCamera;
         }
 
         float Range(float low, float high) => Mathf.Lerp(low, high, (float)rng.NextDouble());
@@ -77,7 +78,7 @@ namespace OtterLocomotion.Playground
                 if (d.age >= d.life) continue;
                 d.age += dt;
                 d.p += d.v * dt;
-                d.p.z -= river.current * dt;
+                if (d.kind != Kind.Spray) d.p += river.VelocityAt(d.p) * dt;
                 float top = river.Height(d.p);
                 float scale = Mathf.Clamp01(1 - d.age / d.life);
                 switch (d.kind)
@@ -119,6 +120,7 @@ namespace OtterLocomotion.Playground
                 indices.Add(a); indices.Add(a + 1); indices.Add(a + 2);
                 indices.Add(a); indices.Add(a + 2); indices.Add(a + 3);
             }
+            DrawStrokes(dt);
             mesh.Clear();
             mesh.SetVertices(vertices);
             mesh.SetUVs(0, corners);

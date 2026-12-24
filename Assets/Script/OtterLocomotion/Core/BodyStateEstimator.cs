@@ -21,7 +21,7 @@ namespace OtterLocomotion
             Step(rb, 0f);
         }
 
-        public BodyState Step(Rigidbody rb, float dt)
+        public BodyState Step(Rigidbody rb, float dt, Vector3 current = default)
         {
             Vector3 fwd = rb.rotation * Vector3.forward;
             fwd.y = 0f;
@@ -30,7 +30,7 @@ namespace OtterLocomotion
             float raw = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
             float heading = initialized ? state.headingDeg + Mathf.DeltaAngle(state.headingDeg, raw) : raw;
 
-            Vector3 v = rb.velocity;
+            Vector3 v = rb.velocity - current;
             v.y = 0f;
             float surge = Vector3.Dot(v, fwd), sway = Vector3.Dot(v, right);
             float yawRate = initialized && dt > 0f ? (heading - state.headingDeg) / dt : 0f;

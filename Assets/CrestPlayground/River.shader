@@ -16,7 +16,9 @@ Shader "Otter/Crest River"
             #include "Crest/GerstnerShared.hlsl"
 
             float4 _Impulses[32], _Flow[32];
-            float _Clock, _Current;
+            float _Clock;
+            float2 _StreamOffset;
+            float4 _Swimmer;
             struct Varyings
             {
                 float4 pos : SV_POSITION;
@@ -41,7 +43,7 @@ Shader "Otter/Crest River"
                     float age = _Clock - source.z;
                     if (source.w <= 0 || age > 1.16) continue;
                     float4 f = _Flow[j];
-                    float2 d = p.xz - source.xy + float2(0, _Current * age);
+                    float2 d = p.xz - source.xy;
                     float radius = f.z + age * .385;
                     if (dot(d,d) > (radius + .12) * (radius + .12)) continue;
                     float dist = max(.001, length(d));
@@ -83,7 +85,7 @@ Shader "Otter/Crest River"
                 float2 uv = GetNormalizedScreenSpaceUV(i.pos);
                 float bed = LinearDepthToEyeDepth(SampleSceneDepth(uv));
                 float depth = max(0, (bed + TransformWorldToView(i.world).z) * UNITY_MATRIX_V[2].y);
-                float2 stream = p + float2(0, _Clock * _Current);
+                float2 stream = p - _StreamOffset;
                 float2 reflected = stream + .19 * i.slope;
                 float pools = Noise(reflected * 1.3) + .32 * Noise(reflected * 4.6);
                 float chop = Noise(reflected * float2(29,7) + .24 * _Clock);
@@ -95,12 +97,16 @@ Shader "Otter/Crest River"
                 color += .006 * floor(3 * chop + 10*i.slope.y);
                 float shine = .61 * smoothstep(.084,.16,dot(i.slope,float2(.71,.71))) * smoothstep(.56,.82,chop);
                 shine += .26 * smoothstep(.85,.91,chop) + .05 * smoothstep(.78,.80,pools);
-                shine *= smoothstep(.68,1.17,depth);
+                // Keep the face readable through reflected glints on a deep dive.
+                float2 delta = TransformWorldToView(i.world).xy - TransformWorldToView(_Swimmer.xyz).xy;
+                float clear = _Swimmer.w * (1 - smoothstep(.29,.60,length(delta)));
+                shine *= smoothstep(.95,1.18,depth) * (1-clear);
                 float contact = (1-smoothstep(.005,.023,depth)) * (.38+.62*fleck);
                 float white = max(contact,.68*i.white.x + i.white.y * (.27 + fleck));
                 white = saturate(smoothstep(.04,.95,white) * (.52 + .63 * fleck) + shine);
                 color = lerp(color,float3(.84,1,.94),white);
-                return half4(color,lerp(.34+.36*smoothstep(.76,1.23,depth),.97,white));
+                float opacity = .29+.41*smoothstep(.94,1.23,depth);
+                return half4(color,lerp(lerp(opacity,.24,clear),.97,white));
             }
             ENDHLSL
         }

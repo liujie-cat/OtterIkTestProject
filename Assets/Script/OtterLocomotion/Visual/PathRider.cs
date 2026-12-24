@@ -119,6 +119,9 @@ namespace OtterLocomotion
         private float strokeBend, strokePhase, strokeTwist;
         private float backstrokePose, pelvicRock;
         private Vector3 lastPosition, lastShown, going = Vector3.forward;
+        private float lastRecordedFixedTime;
+        private Vector3 Current => SwimControls != null ? SwimControls.WaterVelocity : Vector3.zero;
+        private float ThroughSpeed => Flat(body.GetPointVelocity(body.position) - Current).magnitude;
         // the track's middle line where the chest is, which the wave rises and falls about across the way it goes
         private Vector3 centre;
         private Quaternion centreFrame = Quaternion.identity;
@@ -218,7 +221,7 @@ namespace OtterLocomotion
             float alpha = 1f - Mathf.Exp(-dt / 0.22f);
             var reach = new Vector2(animator.HindExtension(LimbId.HL), animator.HindExtension(LimbId.HR));
             hindReach = Vector2.Lerp(hindReach, Vector2.Lerp(reach, new Vector2(reach.y, reach.x), 0.3f), alpha);
-            bendSpeed = Mathf.Lerp(bendSpeed, Flat(body.velocity).magnitude / BodyLength, alpha);
+            bendSpeed = Mathf.Lerp(bendSpeed, Flat(body.velocity - Current).magnitude / BodyLength, alpha);
             for (int i = 0; i < extraPitch.Length; i++)
             {
                 float kick = SurfaceStrokePose ? SurfaceKickPitch(i + 2) - SurfaceKickPitch(i + 1) : 0f;
@@ -331,7 +334,7 @@ namespace OtterLocomotion
             bool handoff = surfaceHandoffDuration > 0f && surfaceGaitEntry == controls.RibbonEntryId;
             float age = Time.time - surfaceHandoffAt;
             float retarget = handoff ? Mathf.SmoothStep(0f, 1f, age / 0.26f) : 0f;
-            float pace = Mathf.Max(0.25f * BodyLength, Flat(body.GetPointVelocity(body.position)).magnitude);
+            float pace = Mathf.Max(0.25f * BodyLength, ThroughSpeed);
             float RiseAt(float metres)
             {
                 float height = DiveHeight(lead + metres);
@@ -501,7 +504,8 @@ namespace OtterLocomotion
         private float Cruise => Mathf.Max(0.01f, (brain.controls != null ? brain.controls.gears.cruiseSpeedBL : 1f) * BodyLength);
 
         // how far ahead the body is shown of where the physics has it (m), the dive's way and the wave being the physics'
-        private float Lead => Vector3.Dot(Flat(transform.position - body.position), Heading);
+        private float Lead => Vector3.Dot(Flat(transform.position - body.position)
+            + Current * Mathf.Clamp(Time.fixedTime + Time.fixedDeltaTime - Time.time, 0, Time.fixedDeltaTime), Heading);
 
         private float Diving => dive != null ? dive.Weight : 0f;
         private OtterControls SwimControls => brain != null && brain.controls != null && brain.controls.isActiveAndEnabled
@@ -745,6 +749,8 @@ namespace OtterLocomotion
             Vector3 chest = shadows[shadows.Length - 1].position, shown = transform.position;
             Vector3 actual = body.position - lastPosition;
             Vector3 moved = Flat(actual), went = Flat(shown - lastShown);
+            float physicsElapsed = Time.fixedTime - lastRecordedFixedTime;
+            lastRecordedFixedTime = Time.fixedTime;
             lastPosition = body.position;
             lastShown = shown;
             if (JumpActive || blendingJumpHeave) return;
@@ -753,9 +759,21 @@ namespace OtterLocomotion
             bool following = curve || backstroke;
             rollLying = 0f;
             bool fresh = !recording || moved.magnitude > 0.5f || went.magnitude > 0.5f;
+            // Current transports the whole ribbon. Only travel through that moving
+            // frame spends stride and bend. Physics and displayed travel use separate clocks.
+            Vector3 currentVelocity = Current;
+            if (!fresh && following && currentVelocity != Vector3.zero)
+            {
+                Vector3 carry = currentVelocity * Time.deltaTime;
+                path.Shift(carry);
+                centre += carry;
+                went -= carry;
+                moved -= currentVelocity * physicsElapsed;
+            }
             float travel = fresh ? 0f : moved.magnitude / Stride, t = Time.time, dt = Mathf.Max(1e-4f, Time.deltaTime);
             float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
-            float slip = Mathf.Abs(Mathf.Log(Mathf.Max(1e-3f, beat * Stride) / Mathf.Max(1e-3f, Vector3.Dot(Flat(body.velocity), Heading))));
+            float forwardSpeed = Vector3.Dot(Flat(body.velocity - currentVelocity), Heading);
+            float slip = Mathf.Abs(Mathf.Log(Mathf.Max(1e-3f, beat * Stride) / Mathf.Max(1e-3f, forwardSpeed)));
             float behind = Mathf.Repeat(Phase(t) - wavePhase - travel + 0.5f, 1f) - 0.5f;
             float pull = Mathf.Clamp(Mathf.InverseLerp(0.4f, 0.2f, slip) * behind * (1f - Mathf.Exp(-dt / waveCatchUp)), -0.25f * travel, 0.25f * travel);
             // Prone and Dolphin share the travelled station even when no Dolphin wave is visible.
@@ -771,7 +789,7 @@ namespace OtterLocomotion
             bool leavingTurnover = trailing && trailingDolphinTurnover && !curve;
             if (leavingTurnover)
                 w = Mathf.Max(w, 1f - Screw.Ease(Mathf.Clamp01((path.Travelled - maneuverEnded) / (0.45f * BodyLength))));
-            float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, Vector3.Dot(Flat(body.velocity), Heading));
+            float step = fresh ? 0f : went.magnitude, speed = Mathf.Max(0f, forwardSpeed);
             var gears = brain.controls != null ? brain.controls.Gears : null;
             bool inPlace = PostureInPlace(gears);
             if (maneuvering && (fresh || inPlace))
@@ -998,7 +1016,7 @@ namespace OtterLocomotion
             else if (!fromDolphin) path.Shift(chest - path.Present.position);
             maneuverEntryWeight = path.Present.weight;
             maneuverFrom = path.Travelled;
-            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity, preserveHistory ? path.Present.Ahead : Heading));
+            maneuverPace = Mathf.Max(0f, Vector3.Dot(body.velocity - Current, preserveHistory ? path.Present.Ahead : Heading));
             floatHeight = chest.y - water.SurfaceY;
             target = path.Present.frame;
             planner.Release(Mathf.Abs(Mathf.DeltaAngle(0f, WorldRoll(path.Present))) > 90f);
@@ -1006,7 +1024,7 @@ namespace OtterLocomotion
             {
                 // The last live ribbon sample is already our position and pose anchor.
                 // Use travelled speed, even if the player's new heading is far away.
-                Vector3 velocity = body.GetPointVelocity(body.position);
+                Vector3 velocity = body.GetPointVelocity(body.position) - Current;
                 maneuverPace = turnoverEntryPace = velocity.magnitude;
                 yawWas = body.angularVelocity.y;
                 handingOver = false;
@@ -1049,7 +1067,7 @@ namespace OtterLocomotion
             PathPoint present = path.Present;
             Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
             Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
-                + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - body.velocity);
+                + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - (body.velocity - Current));
             if (dolphinTurnover)
             {
                 // The previous point is the rendered chest, slightly behind the physics root.
@@ -1461,7 +1479,13 @@ namespace OtterLocomotion
             bool settlingGait = UpdateGaitHeave(wasFollowingJumpWave);
             if (maneuvering)
             {
+                Vector3 flow = Current;
                 Steer(dt);
+                if (flow != Vector3.zero)
+                {
+                    path.Shift(flow * dt);
+                    if (!maneuvering) centre += flow * dt;
+                }
                 return;
             }
             if (trailingDolphinTurnover && buoyancy != null && buoyancy.isActiveAndEnabled)
@@ -1542,7 +1566,7 @@ namespace OtterLocomotion
             {
                 // Sample the body, not the old wave phase. A renewed press of W
                 // starts from the current height and tangent of this same route.
-                Vector3 draft = RibbonDraft(swim, 0f, Flat(body.velocity).magnitude, out _);
+                Vector3 draft = RibbonDraft(swim, 0f, Flat(body.velocity - Current).magnitude, out _);
                 surfaceHandoffOffset = new Vector2(MeasuredChestY - draft.x, body.velocity.y - draft.y);
                 surfaceHandoffAt = Time.fixedTime;
                 // A deeper trough approaches draft at a modest pace, not at a
@@ -1586,7 +1610,7 @@ namespace OtterLocomotion
         private Vector3 GaitHeaveGuide(OtterControls swim, float dt)
         {
             float elapsed = Time.fixedTime - surfaceHandoffAt;
-            float pace = Flat(body.GetPointVelocity(body.position)).magnitude;
+            float pace = ThroughSpeed;
             Vector3 draft = RibbonDraft(swim, pace * dt, pace, out var trim);
             return draft + GaitHeaveSample(elapsed, surfaceGaitDolphin ? RibbonWave(swim, pace, dt, trim) : Vector3.zero);
         }
@@ -1618,7 +1642,7 @@ namespace OtterLocomotion
         // and tangent. This entry carry is separate from switching gaits on it.
         private float RibbonHold(OtterControls swim, float k, float dt)
         {
-            float pace = Flat(body.GetPointVelocity(body.position)).magnitude;
+            float pace = ThroughSpeed;
             Vector3 guide = RibbonDraft(swim, pace * dt, pace, out var trim) + RibbonWave(swim, pace, dt, trim);
             if (surfaceHoldId != swim.RibbonEntryId)
             {

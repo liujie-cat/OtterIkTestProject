@@ -16,6 +16,12 @@ Shader "Otter/River Spray"
             {
                 Varyings o;
                 float3 view = TransformWorldToView(TransformObjectToWorld(vertex));
+                if (corner.z > 2.5)
+                {
+                    o.pos = mul(UNITY_MATRIX_P,float4(view,1));
+                    o.data = corner;
+                    return o;
+                }
                 float aspect = corner.z < .5 ? 1.37 : corner.z > 1.5 ? 1 : .49;
                 view.xy += corner.xy * float2(1,aspect);
                 o.pos = mul(UNITY_MATRIX_P,float4(view,1));
@@ -25,6 +31,12 @@ Shader "Otter/River Spray"
             half4 Frag(Varyings i):SV_TARGET
             {
                 float2 uv = i.data.xy;
+                if (i.data.z > 2.5)
+                {
+                    float edge = abs(uv.x);
+                    float glow = 1 - smoothstep(.18,1,edge);
+                    return half4(lerp(float3(.1,.8,.95),float3(.87,1,.98),glow*glow),glow*i.data.w);
+                }
                 float radius = length(uv);
                 float alpha = 1 - smoothstep(.78,1,radius);
                 float sparkle = 1 - smoothstep(.16,.42,length(uv-float2(-.36,.43)));

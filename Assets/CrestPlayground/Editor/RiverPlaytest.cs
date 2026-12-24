@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -26,9 +27,12 @@ namespace OtterLocomotion.Playground
         sealed class Keys : OtterControls.IInput, OtterControls.IJumpInput
         {
             public int frame;
-            public bool Go => frame is >= 40 and < 45 or >= 61 and < 66 or >= 164 and < 169 or >= 536 and < 820;
-            public bool Dive => frame is >= 301 and < 306 or >= 440 and < 445;
-            public bool JumpDown => frame == 665;
+            public bool flowTest;
+            public int Surface => flowTest ? 670 : 440;
+            public bool Go => frame is >= 40 and < 45 or >= 61 and < 66 or >= 164 and < 169
+                || !flowTest && frame is >= 536 and < 820;
+            public bool Dive => frame is >= 301 and < 306 || frame >= Surface && frame < Surface + 5;
+            public bool JumpDown => !flowTest && frame == 665;
             public bool Back => false;
             public Vector2 ScreenPosition { get; set; }
         }
@@ -47,13 +51,37 @@ namespace OtterLocomotion.Playground
                 var particles = contacts.particles;
                 var cam = controls.PointerCamera;
                 var keys = new Keys();
+                var limbs = contacts.GetComponent<LimbStrokeAnimator>();
+                var coat = contacts.GetComponent<CoatMotion>();
+                var river = contacts.river;
+                var args = Environment.GetCommandLineArgs();
+                int index = Array.IndexOf(args, "-flowCase");
+                keys.flowTest = index >= 0;
+                string output = Output, mode = null;
+                if (keys.flowTest)
+                {
+                    mode = args[index+1];
+                    switch (mode)
+                    {
+                        case "still": river.current = 0; break;
+                        case "with": river.currentAngle = 180; river.shear = 0; break;
+                        case "against": river.currentAngle = 0; river.shear = 0; break;
+                        case "cross": river.currentAngle = 90; river.shear = 0; break;
+                        case "river": break;
+                        default: throw new ArgumentException("Unknown flow case");
+                    }
+                    output = Path.Combine(Output,mode);
+                }
+                var csv = new StringBuilder("frame,x,y,z,depth,lines,segments,pawBendMM,webBendMM,coatPressure,coatDrift,loft\n");
+                int swept = 0, lineFrames = 0, earlyLines = 0;
+                float pawBend = 0, webBend = 0;
                 controls.InputOverride = keys;
                 bool video = Array.Exists(Environment.GetCommandLineArgs(), arg => arg == "-riverFrames");
                 bool nearBank = Array.Exists(Environment.GetCommandLineArgs(), arg => arg == "-nearBank");
                 var target = new RenderTexture(1152,648,24);
                 var image = new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
                 cam.targetTexture = target;
-                Directory.CreateDirectory(Output);
+                Directory.CreateDirectory(output);
                 int deep = 0, maxAir = 0, maxSpray = 0, maxFoam = 0;
                 int deepChanges = 0, prev = 0;
                 bool jumped = false, surfaced = false, idle = false;
@@ -71,22 +99,34 @@ namespace OtterLocomotion.Playground
                         if (nearBank && f < 290) yaw = 50;
                         // Return to open water to leave room for the jump planner's clearance envelope.
                         if (nearBank && f >= 490 && f < 610) yaw = -48;
+                        if (keys.flowTest)
+                            yaw = f < 385 ? 0 : f < 450 ? -65 : f < 547 ? 69 : f < 607 ? -65 : 0;
                         var aim = Quaternion.Euler(0,yaw,0)*Vector3.forward;
                         keys.ScreenPosition = cam.WorldToScreenPoint(controls.SurfaceAimOrigin + aim * 2.5f * controls.BodyLength);
                         maxAir = Mathf.Max(maxAir,particles.AirCount);
                         maxSpray = Mathf.Max(maxSpray,particles.SprayCount);
                         maxFoam = Mathf.Max(maxFoam,particles.FoamCount);
                         jumped |= rider.JumpAirborne;
-                        surfaced |= f > 460 && f < 536 && controls.DivePath.Depth < .04f;
+                        surfaced |= f > keys.Surface + 20 && f < keys.Surface + 145 && controls.DivePath.Depth < .04f;
+                        float paw = 1000 * Mathf.Max(limbs.FlowBend(LimbId.FL).magnitude, limbs.FlowBend(LimbId.FR).magnitude);
+                        float web = 1000 * Mathf.Max(limbs.FlowBend(LimbId.HL).magnitude, limbs.FlowBend(LimbId.HR).magnitude);
+                        var pos = controls.transform.position;
+                        if (!coat.Display || !coat.Display.enabled) throw new InvalidOperationException("Coat not active.");
+                        csv.AppendLine(FormattableString.Invariant($"{f},{pos.x},{pos.y},{pos.z},{controls.DivePath.Depth},{particles.ActiveLines},{particles.LineSegments},{paw},{web},{coat.Signals.Flow.x},{coat.Signals.Drift.x},{coat.Signals.Flow.w}"));
                         int total = contacts.WakeEvents + contacts.PawEvents + contacts.WebEvents;
+                        if (f < 301 && particles.LineSegments > 0) earlyLines++;
                         if (f == 38) idle = total == 0 && maxAir + maxSpray + maxFoam == 0;
                         if (f == 301) beforeDive = contacts.Entries;
-                        if (f == 440) diveEntry = contacts.Entries > beforeDive;
+                        if (f == keys.Surface) diveEntry = contacts.Entries > beforeDive;
                         if (f == 735) beforeFlight = contacts.Entries;
                         if (contacts.chest.position.y < -.6f && contacts.tail.position.y < -.4f)
                         {
                             deep++;
                             deepChanges += total - prev;
+                            swept |= particles.ActiveLines;
+                            if (particles.LineSegments > 0) lineFrames++;
+                            pawBend = Mathf.Max(pawBend, paw);
+                            webBend = Mathf.Max(webBend, web);
                         }
                         prev = total;
                         if (f%25 == 0)
@@ -98,13 +138,21 @@ namespace OtterLocomotion.Playground
                             RenderTexture.active = target;
                             image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                             RenderTexture.active = old;
-                            File.WriteAllBytes($"{Output}/f{f:D4}.png",image.EncodeToPNG());
+                            File.WriteAllBytes($"{output}/f{f:D4}.png",image.EncodeToPNG());
                         }
                         if (++keys.frame < 850) return;
+                        File.WriteAllText($"{output}/motion.csv",csv.ToString());
+                        Debug.Log($"[Flow] lines {swept}, active {lineFrames}, before dive {earlyLines}, max sweep offsets {pawBend:F2}/{webBend:F2} mm");
                         Debug.Log($"[River] idle {idle}, events {contacts.WakeEvents}/{contacts.PawEvents}/{contacts.WebEvents}/{contacts.Entries}, dive {diveEntry}, deep {deep}, deepChanges {deepChanges}, surface {surfaced}, jumped {jumped}, max bubbles {maxAir}, spray {maxSpray}, foam {maxFoam}");
-                        bool ok = idle && contacts.WakeEvents > 0 && contacts.PawEvents > 0 && contacts.WebEvents > 0
-                            && diveEntry && contacts.Entries > beforeFlight
-                            && maxAir > 0 && maxSpray > 0 && maxFoam > 0 && deep > 20 && deepChanges == 0 && surfaced && jumped;
+                        // Uniform water carries the whole rig together. A bend from local
+                        // flow differences should only appear in the sheared river.
+                        bool flowOk = !keys.flowTest || (mode == "river"
+                            ? pawBend > .1f && webBend > .1f
+                            : pawBend < .01f && webBend < .01f);
+                        bool ok = idle && flowOk && earlyLines == 0
+                            && contacts.WakeEvents > 0 && contacts.PawEvents > 0 && contacts.WebEvents > 0
+                            && diveEntry && (keys.flowTest ? swept == 15 : jumped && contacts.Entries > beforeFlight)
+                            && maxAir > 0 && maxSpray > 0 && maxFoam > 0 && deep > 20 && deepChanges == 0 && surfaced && lineFrames > 0;
                         Debug.Log(ok ? "[River] PASS" : "[River] FAIL");
                         EditorApplication.Exit(ok ? 0 : 1);
                     }
