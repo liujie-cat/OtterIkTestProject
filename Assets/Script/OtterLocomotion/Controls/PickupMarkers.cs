@@ -75,8 +75,11 @@ namespace OtterLocomotion
             landing.gameObject.SetActive(true);
             SetStyle(landing, hit.solid ? 6 : 3);
             var t = landing.transform;
-            t.SetPositionAndRotation(hit.centre - hit.normal * (radius * .75f),
-                Quaternion.FromToRotation(Vector3.back, hit.normal));
+            Vector3 contact = hit.centre - hit.normal * radius;
+            // Bias toward the camera along the sight line to keep the ring
+            // above the ripples without shifting its centre off the cursor.
+            Vector3 towardView = cam.orthographic ? -cam.transform.forward : (cam.transform.position - contact).normalized;
+            t.SetPositionAndRotation(contact + towardView * (.5f * radius), Quaternion.FromToRotation(Vector3.back, hit.normal));
             t.localScale = Vector3.one * Mathf.Max(radius * 5.4f, 44f * Pixel(cam, hit.centre));
         }
 

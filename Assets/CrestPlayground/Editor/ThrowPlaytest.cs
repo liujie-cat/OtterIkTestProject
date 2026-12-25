@@ -16,12 +16,18 @@ namespace OtterLocomotion.Playground
             var rider = controls.GetComponent<PathRider>();
             var limbs = controls.GetComponent<LimbStrokeAnimator>();
             controls.InputOverride = keys;
-            bool stand = name == "pickThrowStand", air = name.StartsWith("pickThrowAir", StringComparison.Ordinal);
+            bool stand = name.StartsWith("pickThrowStand", StringComparison.Ordinal);
+            bool air = name.StartsWith("pickThrowAir", StringComparison.Ordinal);
+            bool descending = name is "pickThrowAirDown" or "pickThrowAirLate";
+            bool near = name.EndsWith("Near", StringComparison.Ordinal), mid = name == "pickThrowMid";
+            bool sweep = name == "pickThrowSweep", flick = name == "pickThrowFlick";
             bool sprint = name == "pickThrowSprint", cruise = air || sprint || name == "pickThrowCruise";
             bool wall = name == "pickThrowWall", guard = name == "pickThrowGuard", repeat = name == "pickThrowAgain";
             var expected = stand ? SurfacePickup.ThrowPose.Lookout : air ? SurfacePickup.ThrowPose.Air : SurfacePickup.ThrowPose.Supine;
             int frame = 0, readyAt = -1, clicked = -1, released = -1, splash = -1;
             Vector3 shown = default, ringCentre = default;
+            Ray clickRay = default;
+            float capped = 0f;
             Transform head = null;
             Vector3[] skin = null;
             float gap = float.PositiveInfinity;
@@ -47,6 +53,7 @@ namespace OtterLocomotion.Playground
                 try
                 {
                     int f = frame++;
+                    Vector2 displayedPointer = keys.ScreenPosition;
                     Check(f < 1400, "No release or splash");
                     keys.GrabHeld = f >= 44 && f <= (guard ? 300 : 84);
                     keys.ClickDown = f == 84 || guard && f == 285;
@@ -94,7 +101,10 @@ namespace OtterLocomotion.Playground
                         keys.ScreenPosition = cam.WorldToScreenPoint(pickup.Position(0));
                         keys.ClickDown = t == 102;
                         if (t == 102) Check(pickup.Available(0), "Landed ball not selectable");
-                        if (t < 265) return;
+                        if (t <= 102) return;
+                        // Check the catch on time, then allow its 0.78 s recovery arc to finish.
+                        if (t >= 265) Check(controls.HoldingBall, "Missed the returning ball");
+                        if (pickup.Busy && t < 310) return;
                         Check(controls.HoldingBall && pickup.TargetIndex == 0 && !pickup.Busy, "Could not catch again");
                         Debug.Log("[Throw] PASS re-grab");
                         EditorApplication.Exit(0);
@@ -114,21 +124,56 @@ namespace OtterLocomotion.Playground
                     keys.GrabHeld = aiming;
                     if (aiming)
                     {
-                        Vector3 aim = wall ? Vector3.right : name == "pickThrowReverse" ? Vector3.back : new Vector3(.2f, 0, .9f);
-                        keys.ScreenPosition = cam.WorldToScreenPoint((controls.HoldingBall ? controls.FloatBallPosition :
-                            controls.SurfaceAimOrigin) + aim);
+                        // Aim on screen, independent of grip height and camera zoom.
+                        Vector2 aim = wall ? new Vector2(.52f, .07f) : name == "pickThrowReverse" ? new Vector2(.02f, .54f)
+                            : near ? new Vector2(.62f, .51f) : mid ? new Vector2(.73f, .61f)
+                            : descending ? new Vector2(.985f, .54f) : new Vector2(.985f, .46f);
+                        if (sweep)
+                        {
+                            float t = readyAt < 0 ? 0f : Mathf.SmoothStep(0f, 1f, (f - readyAt - 8) / 70f);
+                            aim = Vector2.Lerp(new Vector2(.62f, .51f), aim, t);
+                        }
+                        keys.ScreenPosition = cam.ViewportToScreenPoint(aim);
                     }
                     if (video && f % 2 == 0 && f >= (air ? 676 : stand ? 300 : hold - 24)) Capture($"f{f:D4}");
                     if (controls.CanThrowBall && clicked < 0)
                     {
                         Check(pickup.AimPose == expected, "Incorrect pose");
                         if (readyAt < 0) readyAt = f;
-                        if (air ? name == "pickThrowAirUp" || rider.JumpApexVisited &&
-                            (name != "pickThrowAirDown" || controls.GetComponent<Rigidbody>().velocity.y < -.25f) : f - readyAt >= 24)
+                        if (video && f % 2 == 0) Debug.Log($"[Throw] cursor {f} {displayedPointer.x:F2} {displayedPointer.y:F2}");
+                        if (sweep)
+                        {
+                            Vector3 point = pickup.PredictedHit - .082f * controls.BodyLength * Vector3.up;
+                            Vector2 screen = cam.WorldToScreenPoint(point);
+                            if (f - readyAt < 50) Check(Vector2.Distance(screen, displayedPointer) < 1f, "Aim lagged the mouse");
+                            if (f - readyAt == 66) capped = Vector3.ProjectOnPlane(point - controls.FloatBallPosition, Vector3.up).magnitude;
+                        }
+                        float descentSpeed = name == "pickThrowAirLate" ? .8f * controls.BodyLength : .25f;
+                        bool fire = air ? name == "pickThrowAirUp" || rider.JumpApexVisited &&
+                            (!descending || controls.GetComponent<Rigidbody>().velocity.y < -descentSpeed)
+                            : f - readyAt >= (sweep ? 94 : 24);
+                        if (fire)
                         {
                             Check(wall == pickup.AimingAtObstacle, "Wrong contact type");
                             shown = pickup.PredictedHit;
                             ringCentre = controls.transform.position;
+                            if (!wall)
+                            {
+                                Vector3 contact = shown - .082f * controls.BodyLength * Vector3.up;
+                                Vector2 pixel = cam.WorldToScreenPoint(contact);
+                                float miss = Vector2.Distance(pixel, displayedPointer);
+                                Debug.Log($"[Throw] pointer={displayedPointer:F2} splash={pixel:F2} separation={miss:F3}px");
+                                if (near || mid) Check(miss < 1f, "Splash missed the pointer");
+                                else
+                                {
+                                    Vector3 start = controls.FloatBallPosition;
+                                    start.y = contact.y;
+                                    Vector2 origin = cam.WorldToScreenPoint(start);
+                                    Vector2 offset = displayedPointer - origin;
+                                    Check((pixel - origin).magnitude < offset.magnitude - 5f &&
+                                        Vector2.Angle(pixel - origin, offset) < .1f, "Full throw did not clamp along the aim");
+                                }
+                            }
                             float Pad(LimbId id) => Vector3.Distance(limbs.ForePadPosition(id), controls.FloatBallPosition)
                                 - .082f * controls.BodyLength;
                             Debug.Log($"[Throw] pad gaps {Pad(LimbId.FL):F4} / {Pad(LimbId.FR):F4} m");
@@ -140,6 +185,8 @@ namespace OtterLocomotion.Playground
                                 "Throw marker outside the camera safe area");
                             clicked = f;
                             keys.ClickDown = true;
+                            if (flick) keys.ScreenPosition = cam.ViewportToScreenPoint(new Vector2(.62f, .51f));
+                            clickRay = cam.ScreenPointToRay(keys.ScreenPosition);
                         }
                     }
                     if (clicked >= 0 && f > clicked)
@@ -165,9 +212,20 @@ namespace OtterLocomotion.Playground
                                 Capture("splash");
                                 float error = Vector3.Distance(shown, pickup.LastHit);
                                 float reach = Vector3.ProjectOnPlane(pickup.LastHit - ringCentre, Vector3.up).magnitude;
-                                Debug.Log($"[Throw] {name} speed={pickup.LastSpeed:F3} range={pickup.LastRange:F4} reach={reach:F4} hit={pickup.LastHit:F4} error={error:F5} headGap={gap:F4}");
-                                Check(wall || reach >= pickup.radius, "Unobstructed throw fell inside the pickup ring");
-                                Check(error < .003f && splashes == 1, "Forecast or splash mismatch");
+                                string comparison = flick ? "retargeted" : "error";
+                                Debug.Log($"[Throw] {name} speed={pickup.LastSpeed:F3} range={pickup.LastRange:F4} reach={reach:F4} hit={pickup.LastHit:F4} {comparison}={error:F5} headGap={gap:F4}");
+                                if (!wall) Check(near || mid || flick ? reach < pickup.radius : reach >= pickup.radius,
+                                    "Wrong side of the pickup ring");
+                                if (near || mid || flick)
+                                {
+                                    Vector3 contact = pickup.LastHit - .082f * controls.BodyLength * Vector3.up;
+                                    float miss = Vector3.Cross(clickRay.direction, contact - clickRay.origin).magnitude;
+                                    Debug.Log($"[Throw] click ray error={miss:F6}m");
+                                    Check(miss < .003f, "Actual splash missed the click");
+                                }
+                                if (sweep) Check(Mathf.Abs(capped - pickup.LastRange) < .025f, "Range kept growing past the limit");
+                                if (!flick) Check(error < .003f, "Forecast mismatch");
+                                Check(splashes == 1, "Splash count mismatch");
                                 Check(gap >= -.012f * controls.BodyLength, "Flight intersected the muzzle");
                             }
                             if (f < splash + 15) return;

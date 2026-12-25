@@ -60,6 +60,7 @@ namespace OtterLocomotion
                 return;
             }
 
+            bool moved = screen != pointer;
             pointer = screen;
             if (pressedAt < 0f) pressedAt = Time.time;
             if (PreparingJump) return;
@@ -72,15 +73,17 @@ namespace OtterLocomotion
                 AimPose = ThrowPose.Supine;
                 if (!rider.Maneuvering) controls.PrepareThrow();
             }
-            // Commit the last *displayed* shot. Advancing the grip another
-            // render before launching is a visible miss during a fast jump.
-            if (click && ThrowReady && PoseReady && ClearWorld(previewArc.origin, previewArc.origin, Target.Radius))
-                Release(previewArc);
+            // Keep the displayed grip even during a fast jump. A mouse move
+            // arriving with the click still gets the new landing point.
+            if (!click || !ThrowReady || !PoseReady || !ClearWorld(previewArc.origin, previewArc.origin, Target.Radius)) return;
+            var shot = previewArc;
+            if (moved && !TryAim(controls.PointerCamera, previewArc.origin, out shot, out _)) return;
+            Release(shot);
         }
 
         bool PoseReady => AimPose switch
         {
-            ThrowPose.Air => AirWindow && body.velocity.y > -controls.BodyLength,
+            ThrowPose.Air => AirWindow,
             ThrowPose.Lookout => AtSurface && controls.Gears.Upright && controls.LookoutWeight > .97f,
             ThrowPose.Supine => AtSurface && !controls.Gears.Upright && controls.LookoutWeight < .03f
                 && controls.Gears.Posture == Posture.Supine && controls.brain.Posture.Current == Posture.Supine
@@ -94,9 +97,12 @@ namespace OtterLocomotion
         {
             float amount = Mathf.SmoothStep(0, 1, draw);
             float stand = controls.LookoutWeight;
-            // Extend under the chin as the nose tips toward re-entry.
+            // Reach out and down together to clear the nose as it tips into re-entry.
             float reach = AirWindow ? Mathf.Lerp(.05f, .10f, Descent) : Mathf.Lerp(.067f, .094f, stand);
-            return amount * (reach * chest.forward + Mathf.Lerp(-.025f, .155f, stand) * chest.up);
+            Vector3 offset = reach * chest.forward + Mathf.Lerp(-.025f, .155f, stand) * chest.up;
+            // Limit the extra drop to what both forepaws can still reach.
+            if (AirWindow) offset -= Vector3.up * Mathf.Min(.033f, .065f * Descent);
+            return amount * offset;
         }
 
         // Reserve room for the first part of the lob. Use the existing
@@ -115,66 +121,91 @@ namespace OtterLocomotion
         void UpdateThrow()
         {
             if (InFlight) Fly();
-            bool ready = PoseReady;
+            // Close the preview on steep descent. A click on the last visible
+            // arc still counts while airborne, even if physics advanced first.
+            bool ready = PoseReady && (!AirWindow || body.velocity.y > -controls.BodyLength);
             draw = Mathf.MoveTowards(draw, ready ? 1f : 0f, Time.deltaTime / (AirWindow ? .06f : .16f));
             if (pressedAt < 0f) return;
             Camera cam = controls.PointerCamera;
             if (!cam || !controls.HoldingBall || !Target.Gathered) { CancelAim(); return; }
 
             Vector3 grip = controls.FloatBallPosition;
-            var ray = cam.ScreenPointToRay(pointer);
             ThrowReady = false;
             // At takeoff and re-entry the chest can be dry while the ball is
             // skimming a crest. Wait for enough room for an airborne throw.
             float clearance = Target.Radius + (AirWindow ? .4f * controls.BodyLength : 0f);
-            if (ready && draw >= .95f && cam.pixelRect.Contains(pointer)
+            if (ready && draw >= .95f
                 && grip.y > water.HeightAt(grip) + clearance
                 && ClearWorld(grip, grip, Target.Radius)
-                && new Plane(Vector3.up, grip).Raycast(ray, out float distance))
+                && TryAim(cam, grip, out previewArc, out var hit))
             {
-                Vector3 direction = Flat(ray.GetPoint(distance) - grip);
-                if (direction.sqrMagnitude < .0001f) direction = Flat(transform.forward);
-                Vector3 velocity = LaunchVelocity(grip, direction.normalized);
-                var arc = new ThrowArc(grip, velocity, Target.Radius);
-                if (arc.Trace(water, body, controls.contactLayers, casts, 0f, 2f, out var hit))
-                {
-                    ThrowReady = true;
-                    PredictedHit = hit.centre;
-                    AimingAtObstacle = hit.solid;
-                    previewArc = arc;
-                    markers.Aim(cam, arc, hit, Target.Radius);
-                }
+                ThrowReady = true;
+                PredictedHit = hit.centre;
+                AimingAtObstacle = hit.solid;
+                markers.Aim(cam, previewArc, hit, Target.Radius);
             }
             if (!ThrowReady) markers.Wait(cam, grip, Target.Radius);
         }
 
-        Vector3 LaunchVelocity(Vector3 grip, Vector3 aim)
+        static float FlightTime(float up, float drop)
         {
-            // Tune reach in the same world units as the pickup ring. Solve a
-            // reference parabola, then let actual release height and travel count.
+            const float g = OtterFloatBall.Gravity;
+            return (up + Mathf.Sqrt(up * up + 2f * g * drop)) / g;
+        }
+
+        bool TryAim(Camera cam, Vector3 grip, out ThrowArc arc, out ThrowArc.Hit hit)
+        {
+            arc = default;
+            hit = default;
+            if (!cam || !cam.pixelRect.Contains(pointer)) return false;
+            Ray ray = cam.ScreenPointToRay(pointer);
+            if (ray.direction.y >= -.001f) return false;
+
+            // Keep the existing full-power lob for each pose. Only motion along
+            // the shot adds reach, so swimming sideways cannot push it off aim.
             bool back = AimPose == ThrowPose.Supine;
             bool air = AimPose == ThrowPose.Air;
             float range = AimRange;
             float angle = back ? Mathf.Min(70f, throwAngle + 20f) : air ? .28f * throwAngle : throwAngle;
             float slope = Mathf.Tan(angle * Mathf.Deg2Rad);
-            float drop = air ? .75f * controls.BodyLength : 0f;
-            float horizontal = range * Mathf.Sqrt(OtterFloatBall.Gravity / (2f * (range * slope + drop)));
-            Vector3 velocity = horizontal * aim + (back ? backstrokeShare : speedShare) * Flat(body.velocity);
-            velocity.y = horizontal * slope;
+            float referenceDrop = air ? .75f * controls.BodyLength : 0f;
+            float horizontal = range * Mathf.Sqrt(OtterFloatBall.Gravity / (2f * (range * slope + referenceDrop)));
+            Vector3 carry = (back ? backstrokeShare : speedShare) * Flat(body.velocity);
+            float fullUp = horizontal * slope;
             if (air)
             {
-                velocity.y *= 1f - Descent;
-                velocity.y += body.velocity.y * (body.velocity.y < 0f ? Mathf.Max(speedShare, .8f) : speedShare);
+                fullUp *= 1f - Descent;
+                fullUp += body.velocity.y * (body.velocity.y < 0f ? Mathf.Max(speedShare, .8f) : speedShare);
             }
 
-            // The ring is centred on the swimmer, while the ball leaves the
-            // paws. Protect the near side when throwing against the current.
-            float height = Mathf.Max(0f, grip.y - Target.Radius - water.HeightAt(grip));
-            float time = (velocity.y + Mathf.Sqrt(velocity.y * velocity.y + 2f * OtterFloatBall.Gravity * height))
-                / OtterFloatBall.Gravity;
-            float shortfall = radius - Vector3.Dot(grip - transform.position + velocity * time, aim);
-            if (shortfall > 0f && time > 0f) velocity += aim * (shortfall / time);
-            return velocity;
+            // Intersect the pointer with the wave at arrival. Refine the height
+            // at the clamped splash point, even when the cursor is past the bank.
+            float level = water.SurfaceY;
+            Vector3 velocity = default;
+            for (int i = 0; i < 4; i++)
+            {
+                float depth = (level - ray.origin.y) / ray.direction.y;
+                if (depth <= 0f) return false;
+                Vector3 delta = Flat(ray.GetPoint(depth) - grip);
+                Vector3 aim = delta.normalized;
+                float drop = Mathf.Max(0f, grip.y - Target.Radius - level);
+                float reach = (horizontal + Vector3.Dot(carry, aim)) * FlightTime(fullUp, drop);
+                // Protect the maximum against the current without setting any minimum throw distance.
+                reach = Mathf.Max(reach, radius - Vector3.Dot(grip - transform.position, aim));
+                Vector3 travel = Vector3.ClampMagnitude(delta, reach);
+                // Scale peak height with distance. Retain some lift over the
+                // nose on the back and keep downward momentum on re-entry.
+                float fraction = travel.magnitude / reach;
+                float up = fullUp > 0f ? fullUp * Mathf.Sqrt(Mathf.Lerp(back ? .22f : 0f, 1f, fraction)) : fullUp;
+                float time = FlightTime(up, drop);
+                if (time <= 0f) return false;
+                velocity = travel / time + up * Vector3.up;
+                float nextLevel = water.HeightAt(grip + travel, time);
+                if (Mathf.Abs(nextLevel - level) < .00001f) break;
+                level = nextLevel;
+            }
+            arc = new ThrowArc(grip, velocity, Target.Radius);
+            return arc.Trace(water, body, controls.contactLayers, casts, 0f, 2f, out hit);
         }
 
         void Release(ThrowArc arc)

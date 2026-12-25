@@ -24,9 +24,9 @@
 
 ## 投掷浮球
 
-捡到球后先松开 Q。等海獭把球收稳，**再按住 Q，移动鼠标瞄准，左键出手**。鼠标控制方向，射程由姿态、出手高度和运动速度决定。松开 Q 取消瞄准，保留已经切换的泳姿。瞄准时鼠标暂停转向。
+捡到球后先松开 Q。等海獭把球收稳，**再按住 Q，用鼠标选水面落点，左键出手**。指近处就轻抛，指远处就投远。超过当前姿态的最大射程时，金色落点圈会停在这个方向能投到的最远处。瞄准时鼠标暂停转向。松开 Q 取消瞄准，保留已经切换的泳姿。
 
-无阻挡时，最短的仰泳高抛也能投到拾取圈外。默认拾取半径为 1.46 米。在 **Surface Pickup → Throw Range** 调整仰泳基准射程相对拾取半径的倍数，默认 1.13。站立和跳跃的基准射程随之调整。长投时视野自动拉远，落水或取消瞄准后恢复。想捡回远处的球，先游近再按 Q。
+默认拾取半径为 1.46 米。三种姿态都可以投到拾取圈内，无遮挡时仰泳全力投也能超过拾取圈。在 **Surface Pickup → Throw Range** 调整仰泳基准射程相对拾取半径的倍数，默认 1.13。站立和跳跃的基准射程随之调整。出手高度和沿投掷方向的游速会影响最大射程。瞄准时视野自动拉远，落水或取消瞄准后恢复。想捡回远处的球，先游近再按 Q。
 
 | 想试的动作 | 持球时的操作 |
 | --- | --- |
@@ -100,7 +100,17 @@
 
 用 `-pickup -case pickRoll` 复测仰泳拾球后按 W 翻到俯泳、按 S 翻回仰泳。`pickFlip` 覆盖巡航档内的双向翻身。`pickRaised` 将水体抬高 0.35 米、风速调到 4.2，检查躯干水位能否跟随风浪。三组均在翻身结束时及之后 0.10、0.24、0.50、1.00 秒检查刚体和胸口相对当地水位的高度。两者与各自交接点的高度差、胸口与目标泳姿吃水的偏差都应小于 0.035 个体长。翻身中段可以正常潜入水中。
 
-用 `-pickup -case pickThrow` 复测仰漂投掷。替换组名为 `pickThrowReverse` 检查反向投掷，`pickThrowCruise`、`pickThrowSprint` 检查自动翻身，`pickThrowStand` 检查瞭望，`pickThrowAirUp`、`pickThrowAir`、`pickThrowAirDown` 分别检查起跳上升、顶点、下降期。另有 `pickThrowWall` 检查障碍首碰，`pickThrowAgain` 检查游近后回捡，`pickThrowGuard` 检查松键、误投和潜水。日志 `[Throw]` 中，`range` 从握点计，`reach` 从出手时的拾取圈中心计。无障碍时检查落点在镜头内且达到拾取半径。点击前最后显示的轨迹与真实首碰球心的容差为 3 毫米。截图在 `Library/RiverPlaytest/<组名>/`，可加 `-riverFrames`。
+用 `-pickup -case pickThrow` 复测仰漂远投。其他组名如下。
+
+| 组名 | 检查内容 |
+| --- | --- |
+| `pickThrowNear`、`pickThrowMid`、`pickThrowStandNear`、`pickThrowAirNear` | 仰泳近投和中投、站立和空中近投。落水圈中心与指针偏差小于 1 像素，实际触水点距点击射线小于 3 毫米 |
+| `pickThrowSweep`、`pickThrowFlick` | 从近处移到射程外，检查落点跟随和封顶。另测移动鼠标和点击出现在同一帧 |
+| `pickThrowReverse`、`pickThrowCruise`、`pickThrowSprint`、`pickThrowStand` | 反向远投、两种俯泳自动翻身、瞭望远投 |
+| `pickThrowAirUp`、`pickThrowAir`、`pickThrowAirDown`、`pickThrowAirLate` | 海豚跳上升、顶点、下降时的远投，以及瞄准窗口最后一帧的点击 |
+| `pickThrowWall`、`pickThrowAgain`、`pickThrowGuard` | 障碍首碰、游近后回捡、松键取消和潜水禁投 |
+
+日志 `[Throw]` 中，`range` 从握点计，`reach` 从出手时的拾取圈中心计。只有无遮挡远投要求达到拾取半径。保持指针位置点击时，预览与实际首碰球心的容差为 3 毫米。截图在 `Library/RiverPlaytest/<组名>/`，可加 `-riverFrames`。
 
 起身计时会影响后续翻身时的蹬水相位。改动后也要跑 `VisibleWebStrokePlayModeSelfTest.Run`，检查俯泳最初两次蹬水。胸口已进入俯泳、髋部仍在翻身弧线时，脚蹼先跟随当前骨盆朝向，等髋部进入新轨迹才按轨迹定向。
 
