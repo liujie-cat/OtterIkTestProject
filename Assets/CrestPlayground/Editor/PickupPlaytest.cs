@@ -140,7 +140,7 @@ namespace OtterLocomotion.Playground
                 try
                 {
                     Check(pickup && pickup.Count >= 5, "No pickup balls in the river.");
-                    keys.Go = (cruise || slow) && (f is >= 40 and < 45 or >= 61 and < 66 || cruise && f is >= 164 and < 169)
+                    keys.Go = (cruise || slow) && (f is >= 61 and < 66 || cruise && f is >= 164 and < 169)
                         || sprint && f >= 275;
                     keys.Back = lookout && f is >= 15 and < 19 or >= 25 and < 29;
                     keys.GrabHeld = f >= click - 50 && f <= click;

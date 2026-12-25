@@ -98,7 +98,7 @@ namespace OtterLocomotion
 
     /// <summary>
     /// The gears the go and back keys climb and come down (行动操作). Not picked up, the otter lies parked on its back:
-    /// the pointer does not guide it and it does not shift. The go key picks it up, then each press shifts up, from
+    /// the pointer does not guide it and it does not shift. The first go press selects it and shifts up from
     /// parked to slow and from slow to cruising. Park floats on the back indefinitely. A double tap of back
     /// at the surface stops into an upright lookout (Periscope). Go swims straight out of lookout on the back.
     /// Swimming slowly it lies on its back, cruising and sprinting it swims on its belly. Pressed cruising and held, it sprints along the heading: kicking at first, then in the
@@ -238,8 +238,10 @@ namespace OtterLocomotion
                             break;
                         }
                         goGear = Selected ? Gear : Gear.Park;
-                        if (!Selected) Select(time, events);
-                        else if (!Underwater && Gear < Gear.Cruise) Shift(Gear + 1, "go", time, events);
+                        // Take the live heading immediately, just as when leaving a selected float.
+                        if (!Selected) holdHeading = true;
+                        Select(time, events);
+                        if (!Underwater && Gear < Gear.Cruise) Shift(Gear + 1, "go", time, events);
                         break;
                     case GestureKind.GoHoldBegin:
                         if (b.airborne || !goGear.HasValue) break;
