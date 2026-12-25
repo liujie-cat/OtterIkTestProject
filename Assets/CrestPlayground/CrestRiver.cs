@@ -3,10 +3,10 @@ using OtterBrook.Crest;
 
 namespace OtterLocomotion.Playground
 {
-    // Keep the navigation plane on Water. Small waves displace the visible surface and
-    // determine local contact, but do not feed the otter's own wake back into its IK.
+    // The same wind waves drive the mesh and the local waterline. Wake impulses
+    // stay visual so the otter cannot kick itself up on its own splash.
     [DefaultExecutionOrder(1200), RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
-    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent
+    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent, IWaterSurface
     {
         public Water water;
         public Transform swimmer;
@@ -26,10 +26,15 @@ namespace OtterLocomotion.Playground
         Vector2 streamOffset;
         Transform hip, head;
 
-        void OnEnable() => water.Current = this;
+        void OnEnable()
+        {
+            water.Current = this;
+            water.Surface = this;
+        }
         void OnDisable()
         {
             if (water && ReferenceEquals(water.Current, this)) water.Current = null;
+            if (water && ReferenceEquals(water.Surface, this)) water.Surface = null;
         }
 
         Vector3 TargetVelocity()

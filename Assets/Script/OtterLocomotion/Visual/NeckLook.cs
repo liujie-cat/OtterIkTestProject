@@ -93,7 +93,6 @@ namespace OtterLocomotion
         private Vector3 look = Vector3.up;
         // stood up, the turn from the chest's space to that of the chest lying level
         private Quaternion raise = Quaternion.identity;
-        private Water water;
         // the nose from the head joint at rest, in the chest's space; how far the neck pitches up to carry the head onto
         // the track, and the head from where it looks to put the nose on it (deg)
         private Vector3 noseRest;
@@ -159,7 +158,6 @@ namespace OtterLocomotion
                 restRotation[i] = rest.rotation;
                 restPosition[i] = rest.GetColumn(3);
             }
-            water = FindFirstObjectByType<Water>();
             // the nose: the point of the head's skin farthest from the chest
             Transform head = joints[joints.Length - 1];
             var headSkin = OtterRig.FollowingVertices(head);
@@ -192,10 +190,17 @@ namespace OtterLocomotion
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
             bool ribbon = SampleRibbonNeck(dt);
-            ribbonPose = Mathf.MoveTowards(ribbonPose, ribbon ? track.RibbonNeckWeight : 0f, 8f * dt);
+            float forecast = ribbon ? track.RibbonNeckWeight : 0f;
+            // As the flank turns up, let the neck curl toward the ball. Return
+            // to the ribbon preview on the same roll as the torso.
+            if (controls && controls.SwimmingToBall)
+                forecast *= 1f - controls.Pickup.Focus;
+            ribbonPose = Mathf.MoveTowards(ribbonPose, forecast, 8f * dt);
             Vector3 heading = controls != null ? controls.Gears.Heading : transform.forward;
             LookPoint = neck + heading * reach;
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
+            if (controls && controls.SwimmingToBall)
+                LookPoint = Vector3.Lerp(neck + controls.Pickup.Heading * reach, controls.FloatBallPosition, controls.Pickup.LookWeight);
             Vector3 toward = Vector3.ProjectOnPlane(LookPoint - neck, Vector3.up);
             if (toward.sqrMagnitude < 1e-4f) toward = heading;
             float coiling = track != null && track.isActiveAndEnabled
@@ -241,7 +246,7 @@ namespace OtterLocomotion
             // it must not turn the neck away from the sampled route.
             float wave = (track != null && track.isActiveAndEnabled ? track.Riding : 0f)
                 * (1f - Mathf.SmoothStep(0f, 1f, diving));
-            if (ribbonPose < 1f && wave > 1e-3f && water != null && noseRest != Vector3.zero)
+            if (ribbonPose < 1f && wave > 1e-3f && noseRest != Vector3.zero)
             {
                 // Newton steps on each, from where they were last frame
                 for (int k = 0; k < 2; k++)
@@ -367,7 +372,7 @@ namespace OtterLocomotion
         // How high the head joint, and the nose with the head turned by head, would be above where they ride on the track (m)
         private float HeadOff(Quaternion full) => OffTrack(chest.TransformPoint(HeadAt(full)));
         private float NoseOff(Quaternion full, Quaternion head) => OffTrack(chest.TransformPoint(HeadAt(full) + head * noseRest));
-        private float OffTrack(Vector3 point) => -water.Depth(point) - track.Height(point) - rideHeight;
+        private float OffTrack(Vector3 point) => point.y - track.TrackWorldY(point) - rideHeight;
 
         /// <summary>Hands a pointer look over to the swim path without discarding either direction during the handoff.</summary>
         public static Vector3 BlendPathLook(Vector3 pointer, Vector3 way, float weight)

@@ -7,7 +7,8 @@ namespace OtterLocomotion
     {
         enum Phase { Floating, Reaching, Held, Flying }
         const float Gravity = 9.81f;
-        const float ReachTime = 0.16f, GatherTime = 0.24f;
+        const float GatherTime = 0.24f;
+        float reachTime;
         readonly Transform view;
         readonly float radius;
         Vector3 position, velocity, launch;
@@ -24,6 +25,7 @@ namespace OtterLocomotion
             : Held ? 1f - Mathf.SmoothStep(0f, 1f, (Time.time - started) / GatherTime) : 0f);
         internal Vector3 Position => position;
         internal float Radius => radius;
+        internal Transform View => view;
         internal string Status { get; private set; } = "Q: grab nearby ball";
         internal float ThrowSpeed { get; private set; }
         internal float ThrowDistance { get; private set; }
@@ -49,7 +51,7 @@ namespace OtterLocomotion
             Draw(position);
         }
 
-        internal bool BeginReach(Vector3 grip, Vector3 right, Vector3 bodyRight, bool parked, float reach)
+        internal bool BeginReach(Vector3 grip, Vector3 right, Vector3 bodyRight, bool parked, float reach, float duration = .16f)
         {
             if (phase != Phase.Floating) return false;
             if ((grip - position).sqrMagnitude > reach * reach)
@@ -58,6 +60,7 @@ namespace OtterLocomotion
                 return false;
             }
             // A lateral catch leads with the near paw. A centred catch is symmetric.
+            reachTime = duration;
             SupportSide = Mathf.Clamp(Vector3.Dot(position - grip, right) / radius, -1f, 1f);
             lean = parked ? -34f * Mathf.Clamp(Vector3.Dot(position - grip, bodyRight) / (2f * radius), -1f, 1f) : 0f;
             started = Time.time;
@@ -70,7 +73,7 @@ namespace OtterLocomotion
         {
             if (!Reaching) return Held ? 1f : 0f;
             float delay = .24f * Mathf.Max(0f, -OtterRig.Side(paw) * SupportSide);
-            return Mathf.SmoothStep(0f, 1f, ((Time.time - started) / ReachTime - delay) / (1f - delay));
+            return Mathf.SmoothStep(0f, 1f, ((Time.time - started) / reachTime - delay) / (1f - delay));
         }
 
         internal void CancelReach()
@@ -83,7 +86,7 @@ namespace OtterLocomotion
         // After both IK solves, check the distal pads, not their requested targets.
         internal void CheckContact(Vector3 left, Vector3 right, Vector3 grip, Quaternion chestRotation)
         {
-            if (!Reaching || Time.time - started < ReachTime) return;
+            if (!Reaching || Time.time - started < reachTime) return;
             float tolerance = .10f * radius;
             if (Mathf.Abs(Vector3.Distance(position, left) - radius) > tolerance
                 || Mathf.Abs(Vector3.Distance(position, right) - radius) > tolerance)
@@ -117,7 +120,7 @@ namespace OtterLocomotion
 
         internal void Step(float dt, float surface)
         {
-            if (Reaching && Time.time - started > 0.46f) CancelReach();
+            if (Reaching && Time.time - started > reachTime + .30f) CancelReach();
             if (phase != Phase.Flying)
             {
                 if (!Held) position.y = surface + radius;
@@ -133,6 +136,13 @@ namespace OtterLocomotion
             phase = Phase.Floating;
             ThrowDistance = Vector3.ProjectOnPlane(position - launch, Vector3.up).magnitude;
             Status = "Q: grab nearby ball";
+        }
+
+        internal void Drift(Vector3 movement)
+        {
+            if (Held) return;
+            position += movement;
+            view.position = position;
         }
 
         internal void Draw(Vector3 grip) => view.position = Held ? grip : position;

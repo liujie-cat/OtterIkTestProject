@@ -24,7 +24,9 @@ namespace OtterLocomotion
         /// <summary>The share of the skin's volume under the surface at the last physics step.</summary>
         public float Submerged { get; private set; }
         /// <summary>How deep the skin's lowest point lies under the surface (m), as last posed.</summary>
-        public float Draft => water != null && skin != null ? water.SurfaceY - body.position.y - skin.Bottom : 0f;
+        public float Draft => water != null && skin != null ? SurfaceHeight - body.position.y - skin.Bottom : 0f;
+        /// <summary>The waterline shared by buoyancy and posture control this physics step.</summary>
+        public float SurfaceHeight { get; private set; }
         /// <summary>How hard the water pushes back as the body sinks below its draft (N/m), at the start.</summary>
         public float Stiffness { get; private set; }
         /// <summary>The water's push up on the body this physics step, its lift less the damping of the bob (N).</summary>
@@ -35,7 +37,19 @@ namespace OtterLocomotion
         private Water water;
         private SkinVolume skin;
         private PathRider rider;
+        private Transform chest, hip;
         private bool started;
+
+        private float SampleWaterline()
+        {
+            if (water.Surface == null) return water.SurfaceY;
+            if (!chest || !hip) return water.HeightAt(body.position);
+            // Use the torso footprint at the physics position. A single short
+            // ripple under the chest should not lift the full hull by itself.
+            Vector3 offset = body.position - transform.position;
+            Vector3 a = chest.position + offset, b = hip.position + offset;
+            return .25f * (water.HeightAt(a) + 2f * water.HeightAt((a + b) * .5f) + water.HeightAt(b));
+        }
 
         /// <summary>The height <paramref name="body"/>'s position floats still at on a surface at <paramref name="surfaceY"/>, its skin as posed now; null without a skin.</summary>
         public static float? FloatingHeight(Transform body, float surfaceY, float density)
@@ -79,11 +93,14 @@ namespace OtterLocomotion
                 return;
             }
             // afloat from the first step, not dropped in from wherever the scene left it
+            chest = OtterRig.FindActiveBone(transform, OtterRig.Chest);
+            hip = OtterRig.FindActiveBone(transform, OtterRig.Hip);
+            SurfaceHeight = SampleWaterline();
             float level = skin.Level(density);
             if (rider == null || !rider.JumpActive)
             {
                 Vector3 p = body.position;
-                p.y = water.SurfaceY - level;
+                p.y = SurfaceHeight - level;
                 body.position = p;
                 transform.position = p;
             }
@@ -138,7 +155,8 @@ namespace OtterLocomotion
                 Submerged = Push = 0f;
                 return;
             }
-            Submerged = skin.Below(water.SurfaceY - body.position.y) / Volume;
+            SurfaceHeight = SampleWaterline();
+            Submerged = skin.Below(SurfaceHeight - body.position.y) / Volume;
             if (rider != null && rider.JumpActive)
             {
                 Push = 0f;

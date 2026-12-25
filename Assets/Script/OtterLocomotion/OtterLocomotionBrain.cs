@@ -197,6 +197,17 @@ namespace OtterLocomotion
             if (controls == null || !controls.isActiveAndEnabled)
                 return new LocomotionIntent { gear = Gear.Park, gait = Gait.Rest, posture = postureMachine.Current, heading = estimator.State.forward };
             var g = controls.Gears;
+            if (controls.SwimmingToBall)
+            {
+                var pickup = controls.Pickup;
+                bool supine = g.Posture == OtterLocomotion.Posture.Supine;
+                return new LocomotionIntent
+                {
+                    gear = supine ? Gear.Slow : Gear.Cruise,
+                    gait = supine ? Gait.SupineAlternate : Gait.ProneTogether,
+                    posture = g.Posture, heading = pickup.Heading, requestedSpeed = pickup.Speed,
+                };
+            }
             return new LocomotionIntent
             {
                 gear = g.Gear,

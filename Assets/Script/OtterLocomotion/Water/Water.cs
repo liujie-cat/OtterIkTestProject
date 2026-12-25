@@ -8,6 +8,13 @@ namespace OtterLocomotion
         Vector3 VelocityAt(Vector3 point);
     }
 
+    // World-space height at the query's XZ. A renderer can supply background
+    // waves without feeding the swimmer's own splash back into the simulation.
+    public interface IWaterSurface
+    {
+        float Height(Vector3 point);
+    }
+
     /// <summary>
     /// The sea: water filling the unit cube this sits on (scaled to the sea's size and depth) up to its top
     /// face. The one place the water's height is kept: what floats in the water or marks it reads the surface here.
@@ -17,6 +24,8 @@ namespace OtterLocomotion
     {
         // A scene can supply a field without making locomotion depend on a renderer.
         public IWaterCurrent Current { get; set; }
+        public IWaterSurface Surface { get; set; }
+        public float HeightAt(Vector3 point) => Surface?.Height(point) ?? SurfaceY;
         public Vector3 CurrentAt(Vector3 point)
         {
             if (Current == null) return Vector3.zero;
@@ -25,7 +34,7 @@ namespace OtterLocomotion
             return Current.VelocityAt(point) * Mathf.InverseLerp(-.015f, .015f, depth);
         }
 
-        /// <summary>Height of the water's surface (m, world): the box's top face.</summary>
+        /// <summary>Mean level for projection and depth planning. Use HeightAt for local contact.</summary>
         public float SurfaceY => transform.TransformPoint(0f, 0.5f, 0f).y;
         /// <summary>Height of the sea floor (m, world): the box's bottom face.</summary>
         public float FloorY => transform.TransformPoint(0f, -0.5f, 0f).y;
@@ -35,7 +44,7 @@ namespace OtterLocomotion
         {
             Vector3 local = transform.InverseTransformPoint(point);
             if (Mathf.Abs(local.x) > 0.5f || Mathf.Abs(local.z) > 0.5f) return float.NegativeInfinity;
-            return SurfaceY - point.y;
+            return HeightAt(point) - point.y;
         }
     }
 }

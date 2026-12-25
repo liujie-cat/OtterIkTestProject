@@ -1270,6 +1270,10 @@ PrefabInstance:
         type: 3}
       insertIndex: -1
       addedObject: {fileID: 2744377180959423138}
+    - targetCorrespondingSourceObject: {fileID: 2260765732289317540, guid: af9d7f57704effa45868ed21c66315f0,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2744377180959423140}
   m_SourcePrefab: {fileID: 100100000, guid: af9d7f57704effa45868ed21c66315f0, type: 3}
 --- !u!4 &2744377180959423129 stripped
 Transform:
@@ -1325,6 +1329,27 @@ GameObject:
     type: 3}
   m_PrefabInstance: {fileID: 2744377180959423128}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &2744377180959423140
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2744377180959423137}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7b7b7158a25e4070b131dcfaca850bac, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  radius: 1.46
+  spawns:
+  - {x: 0.66, y: 1.05}
+  - {x: -0.83, y: 0.24}
+  - {x: 0.35, y: -0.94}
+  - {x: -0.34, y: 1.89}
+  - {x: 0.74, y: 3.55}
+  - {x: -0.62, y: 5.38}
+  markerShader: {fileID: 4800000, guid: a49972f0cbb34032848336729f88081e, type: 3}
 --- !u!114 &2744377180959423138
 MonoBehaviour:
   m_ObjectHideFlags: 0

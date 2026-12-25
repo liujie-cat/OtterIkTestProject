@@ -1,6 +1,6 @@
 # 海獭操作提案 · 瞭望、拾取与投掷
 
-**第一步已接入 Unity。** 现在可以在 [Crest Playground](crest-playground.md) 试玩水面瞭望与镜头变化。第二至第四节的拾取、瞄准和投掷仍是设计提案。
+**水面瞭望和浮球拾取已接入 Unity。** 在 [Crest Playground](crest-playground.md#拾取浮球) 按住 Q，左键点选高亮浮球。持球后的瞄准和投掷仍是提案，当前场景抱稳后不会把球扔出去。
 
 ## 希望玩家能完成的一次操作
 
@@ -25,6 +25,8 @@
 
 ## 二、Q 根据双爪状态决定意图
 
+目前已实现空手选择、确认接近、双掌接触与收球。表中的投掷操作留待后续试玩。
+
 | 当前情况 | 按住 Q | 鼠标左键 |
 | --- | --- | --- |
 | 水面空手，含静止及瞭望 | 显示拾取范围和可选物体，保留当前泳姿 | 点击高亮目标，开始接近与抓取 |
@@ -37,7 +39,7 @@
 
 **三种出手姿态只有仰泳、站立和空中海豚跳。** 普通水面游泳长按 Q 时，以最近的可用投掷姿态为目标。已经站立或正在空中时，保留该姿态的机会。想借跃水远投，可以先持物起跳，离水后再按 Q，避免起跳前被切回仰泳。
 
-**建议的按键边界**　按住 Q 进入选择或瞄准，左键按下确认，松开 Q 取消未确认的预览。点选之后可松开 Q，让已确认的拾取走完。收球后需要新的投掷输入。交互期间左键由交互优先消费，点空不误触普通选中，鼠标瞄准不同时驱动急转。下潜时清空待处理输入，浮出水面后不补触发。
+**拾取输入**　水面空手时按住 Q 进入选择，左键按下确认。松开 Q 只取消未确认的预览，已确认的拾取会继续。选球时点空不会选中海獭，移动鼠标也不会驱动急转。下潜时清空预览，浮出水面后需重新按 Q。
 
 ## 三、拾取从接近路线开始
 
@@ -45,7 +47,7 @@
 
 1. 按住 Q，水面出现虚线圈，标出能发起拾取的距离。圈内可以有多个候选，鼠标悬停的目标再加一层辨识。玩家自己点选。
 2. 逐个检查目标状态、距离、海獭与目标之间的阻隔，再检查预定接近弧线及伸爪空间。石头或河岸挡住时不给高光，也不能隔着障碍点选。即使中心连线畅通，身体沿弧线会擦进石头时也不亮。
-3. 点击时复核，接近途中持续检查目标漂移与剩余路线。建议小幅漂移时平滑修正接触点，路线失效时收爪并交还操控。玩家游近或换个角度后重新选择，系统不自动绕岸寻路。
+3. 点击时复核，接近途中按目标随水流的位移修正接触点，持续检查剩余路线。路线失效时收爪并交还操控。玩家游近或换个角度后重新选择，系统不自动绕岸寻路。
 
 **区分两个距离。** 虚线圈表示“可以开始游过去捡”，掌垫实际能否碰到物体决定“是否捡到了”。物体在两爪接触前继续漂浮。
 
@@ -61,6 +63,10 @@
 | 收球回游 | 用胸部局部坐标保存接触位置。第二段曲线继承到达速度，平滑接回原航向和速度 | 球从真实接触点随胸口收稳，身体同时恢复泳姿。静止拾取结束后能回到静止 |
 
 HTML 中的距离上限为 3.2 个原型单位，伸爪从接近段约 32% 处开始，收回段为 0.65 秒。这些只供观察节奏。Unity 中按实际骨架、速度和场景尺度调试。原型允许深水发起抓取，新方案遵守水下 Q 无效的规则。
+
+Unity 的拾取范围默认是水面水平距离 1.46 米。进入弧线末段后，球距握点小于等于 0.50 个体长才允许伸爪。两只掌垫到球面的误差分别不超过半径的 10% 才能确认接触。身体用约 0.78 秒的第二段曲线恢复，双掌在此期间将球收至胸前。瞭望起手先沿原起身系统的回落曲线躺下，收球后停在仰漂。
+
+拾取只替换水平路线和朝向目标。两段曲线和自由游泳共用 `OtterControls` 的刚体步进和 `PathRider` 的身体轨迹。俯泳侧掠时，胸口实测高度和滚转持续写入轨迹。前进越慢，越多滚转由整条脊柱就地完成。横移和抱球时的整体上抬随身体一起移动，避免把它们当成前进方向和陡坡。腰髋沿已经走过的轨迹跟随，头颈随接近进度看球，再看向游动方向。
 
 ## 四、用姿态和出手时机改变射程
 
@@ -99,5 +105,6 @@ HTML 中的距离上限为 3.2 个原型单位，伸爪从接近段约 32% 处�
 ### 接入位置
 
 - [GearMachine](../../Assets/Script/OtterLocomotion/Controls/GearMachine.cs) 识别双击并发出瞭望请求。[Periscope](../../Assets/Script/OtterLocomotion/Visual/Periscope.cs) 与 [PathRider](../../Assets/Script/OtterLocomotion/Visual/PathRider.cs) 沿用起身曲线和中断衔接。
-- [OtterControls](../../Assets/Script/OtterLocomotion/Controls/OtterControls.cs)、[OtterFloatBall](../../Assets/Script/OtterLocomotion/Controls/OtterFloatBall.cs) 与 [LimbStrokeAnimator](../../Assets/Script/OtterLocomotion/Limbs/LimbStrokeAnimator.cs) 已有单球、近距伸爪、接触、收球和投掷。当前 Q 直接尝试近距抓取，尚缺多目标选择和整段接近路线。
-- [RiverView](../../Assets/CrestPlayground/RiverView.cs) 用起身进度控制视距，保留近岸和下潜构图。[CrestPlayground](../../Assets/Scenes/CrestPlayground.unity) 当前关闭了浮球演示，后续试玩需准备可拾取物和遮挡场景。
+- [SurfacePickup](../../Assets/Script/OtterLocomotion/Controls/SurfacePickup.cs) 管理漂移、候选、遮挡与拾取进度。[PickupRoute](../../Assets/Script/OtterLocomotion/Controls/PickupRoute.cs) 规划两段曲线。[PickupMarkers](../../Assets/Script/OtterLocomotion/Controls/PickupMarkers.cs) 绘制虚线范围与光环。
+- [OtterControls](../../Assets/Script/OtterLocomotion/Controls/OtterControls.cs)、[OtterFloatBall](../../Assets/Script/OtterLocomotion/Controls/OtterFloatBall.cs) 与 [LimbStrokeAnimator](../../Assets/Script/OtterLocomotion/Limbs/LimbStrokeAnimator.cs) 共用伸爪、接触、收球逻辑。保留其他场景中的单球演示。
+- [RiverView](../../Assets/CrestPlayground/RiverView.cs) 用起身进度控制视距，保留近岸和下潜构图。[CrestPlayground](../../Assets/Scenes/CrestPlayground.unity) 的海獭实例挂载 Surface Pickup，可编辑浮球分布。[拾取回放](../../Assets/CrestPlayground/Editor/PickupPlaytest.cs) 中的障碍物只在测试时生成。

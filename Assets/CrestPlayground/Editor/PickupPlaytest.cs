@@ -1,0 +1,281 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using OtterLocomotion.Testing;
+
+namespace OtterLocomotion.Playground
+{
+    // Drive the actual keys, pointer, current and rig. Never set the swimmer's pose.
+    static class PickupPlaytest
+    {
+        sealed class Keys : OtterControls.IInput, OtterControls.IPickupInput, OtterControls.IFlipInput
+        {
+            public bool Go { get; set; }
+            public bool Back { get; set; }
+            public bool Dive { get; set; }
+            public Vector2 ScreenPosition { get; set; }
+            public bool GrabHeld { get; set; }
+            public bool ClickDown { get; set; }
+            public bool FlipDown { get; set; }
+        }
+
+        public static void Start(OtterControls controls, CrestRiver river, Camera camera, string[] args)
+        {
+            int index = Array.IndexOf(args, "-case");
+            string name = index < 0 ? "pick" : args[index+1];
+            bool video = Array.IndexOf(args, "-riverFrames") >= 0;
+            string output = "Library/RiverPlaytest/" + name;
+            Directory.CreateDirectory(output);
+            var target = new RenderTexture(1152,648,24);
+            var image = new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+            camera.targetTexture = target;
+            var keys = new Keys();
+            var pickup = controls.GetComponent<SurfacePickup>();
+            if (name == "pickNear") pickup.spawns[0] = new Vector2(.13f, .15f);
+            if (name == "pickFront") pickup.spawns[0] = new Vector2(.02f, .92f);
+            if (name == "pickPort") pickup.spawns[4] = new Vector2(-.73f, 3.55f);
+            controls.InputOverride = keys;
+            int f = 0;
+            bool guard = name == "pickGuard", sprint = name == "pickSprint";
+            bool cruise = name is "pickCruise" or "pickPort" || sprint;
+            bool raised = name == "pickRaised";
+            bool roundTrip = name is "pickRoll" or "pickFlip" || raised;
+            if (raised)
+            {
+                // Move the river before buoyancy initializes. Never move the swimmer.
+                river.water.transform.position += Vector3.up * .35f;
+                river.windSpeed = 4.2f;
+            }
+            bool lookout = name == "pickLookout", slow = name == "pickSlow" || roundTrip;
+            int click = sprint ? 470 : cruise ? 388 : lookout ? 150 : slow ? 152 : 84;
+            int choice = name == "pickLeft" ? 1 : name == "pickBack" ? 2 : sprint ? 5 : cruise ? 4 : 0;
+            bool approached = false, caught = false;
+            Transform head = null;
+            var chest = OtterRig.FindActiveBone(controls.transform, OtterRig.Chest);
+            var hip = OtterRig.FindActiveBone(controls.transform, OtterRig.Hip);
+            var contacts = controls.GetComponent<OtterWaterContacts>();
+            var rider = controls.GetComponent<PathRider>();
+            var buoyancy = controls.GetComponent<Buoyancy>();
+            var body = controls.GetComponent<Rigidbody>();
+            int exits = 0, released = -1;
+            bool rolling = false;
+            float exitY = 0f, exitRoot = 0f, wave = 0f;
+            Quaternion lastChest = default, lastHip = default, lastHead = default;
+            float chestStep = 0f, hipStep = 0f, headStep = 0f;
+            Vector2 lastNose = default, lastMotion = default;
+            float noseDelta = 0f;
+            Vector3[] headSkin = null;
+            float minClearance = float.PositiveInfinity;
+            int closestFrame = 0;
+            GameObject rock = null;
+            Vector3 start = default;
+            void Check(bool test, string message)
+            {
+                if (!test) throw new InvalidOperationException(message);
+            }
+
+            // Compare event heights in the water frame. The arc itself is free to
+            // dive and turn. A second lift or plunge after it ends is a failure.
+            void CheckRolls()
+            {
+                const int shift = 315;
+                keys.FlipDown = false;
+                if (f < shift) return;
+                Check(f < 1300 && controls.HoldingBall && !pickup.Busy, "Missing catch or roll completion");
+                if (f == shift) Check(controls.BackstrokeSteering, "Expected to start on the back");
+                keys.Go = f < shift + 5;
+                if (rolling && !rider.Maneuvering)
+                {
+                    released = f;
+                    exits++;
+                    Check(controls.Gears.Posture == (exits == 2 ? Posture.Supine : Posture.Prone), "Wrong roll destination");
+                }
+                rolling = rider.Maneuvering;
+                if (released < 0) return;
+                int age = f - released;
+                if (age is 0 or 5 or 12 or 25 or 50)
+                {
+                    float root = body.position.y - buoyancy.SurfaceHeight;
+                    float y = chest.position.y - buoyancy.SurfaceHeight;
+                    if (age == 0)
+                    {
+                        exitY = y;
+                        exitRoot = root;
+                    }
+                    Check(Mathf.Approximately(river.water.HeightAt(chest.position), river.Height(chest.position)),
+                        "Local water query missed the river");
+                    wave = Mathf.Max(wave, Mathf.Abs(buoyancy.SurfaceHeight - river.water.SurfaceY));
+                    // Judge against the destination draft. The pre-roll chest
+                    // was floating freely at an unrelated phase of the waves.
+                    float goal = exits == 2 ? rider.middle : -rider.proneDraftBL * controls.BodyLength;
+                    Debug.Log($"[Pickup] {name} roll={exits} +{age / 50f:F2}s water={buoyancy.SurfaceHeight:F4} root={root:F4} chest={y:F4} goal={goal:F4} m");
+                    float tolerance = .035f * controls.BodyLength;
+                    Check(Mathf.Abs(root - exitRoot) < tolerance, $"Root shifted after roll {exits}: {exitRoot:F4} to {root:F4} m");
+                    Check(Mathf.Abs(y - goal) < tolerance && Mathf.Abs(y - exitY) < tolerance,
+                        $"Waterline mismatch at roll {exits}: exit={exitY:F4}, now={y:F4}, goal={goal:F4} m");
+                }
+                if (age < 50) return;
+                if (exits == (name == "pickFlip" ? 3 : 2))
+                {
+                    if (raised) Check(wave > .001f, "Buoyancy stayed on the mean plane");
+                    Debug.Log($"[Pickup] {name} PASS sampled wave={wave:F4} m");
+                    EditorApplication.Exit(0);
+                    return;
+                }
+                if (name == "pickFlip") keys.FlipDown = age == 50;
+                else keys.Back = age < 55;
+                if (age >= 55) released = -1;
+            }
+            new GameObject("Pickup test").AddComponent<MotionLabTick>().tick = Step;
+            void Step()
+            {
+                if (Time.frameCount < 8) return;
+                try
+                {
+                    Check(pickup && pickup.Count >= 5, "No pickup balls in the river.");
+                    keys.Go = (cruise || slow) && (f is >= 40 and < 45 or >= 61 and < 66 || cruise && f is >= 164 and < 169)
+                        || sprint && f >= 275;
+                    keys.Back = lookout && f is >= 15 and < 19 or >= 25 and < 29;
+                    keys.GrabHeld = f >= click - 50 && f <= click;
+                    keys.ClickDown = f == click;
+                    keys.ScreenPosition = camera.WorldToScreenPoint(keys.GrabHeld ? pickup.Position(choice)
+                        : controls.SurfaceAimOrigin + Vector3.forward);
+                    if (roundTrip)
+                    {
+                        CheckRolls();
+                        f++;
+                        return;
+                    }
+                    if (guard)
+                    {
+                        if (f == 20)
+                        {
+                            rock = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                            rock.transform.localScale = new Vector3(.2f,.25f,.2f);
+                            rock.transform.position = .5f * (controls.transform.position + pickup.Position(choice));
+                        }
+                        if (f is 50 or 64)
+                        {
+                            Check(pickup.Preview && !pickup.Available(choice) && pickup.Available(1), "Blocked candidate highlighted");
+                            keys.ClickDown = true;
+                        }
+                        // Clear line of sight, but the outside of the arc still touches the rock.
+                        if (f == 56) rock.transform.position += new Vector3(-.20f, 0f, .12f);
+                        if (f == 68)
+                        {
+                            Check(!controls.Gears.Selected && !pickup.Busy, "Click through rock selected the swimmer or ball");
+                            rock.SetActive(false);
+                        }
+                        if (f == 75) keys.GrabHeld = false;
+                        if (f == 76) Check(!pickup.Preview && !pickup.Busy, "Q release left markers active");
+                        if (f == 78)
+                        {
+                            keys.ClickDown = true;
+                            keys.ScreenPosition = new Vector2(30, 30);
+                        }
+                        if (f == 79) Check(!pickup.Busy && !controls.Gears.Selected, "Empty click triggered interaction");
+                        if (f == 109)
+                        {
+                            Check(pickup.Busy, "No confirmed route");
+                            rock.transform.position = .5f * (controls.transform.position + pickup.Position(choice));
+                            rock.SetActive(true);
+                        }
+                        if (f == 118)
+                        {
+                            Check(!pickup.Busy && !controls.HasFloatBall, "Blocked approach retained the target");
+                            rock.SetActive(false);
+                        }
+                        keys.Dive = f is >= 140 and < 145;
+                        if (f >= 150) keys.GrabHeld = true;
+                        if (f == 235) keys.ClickDown = true;
+                        if (f >= 160) Check(controls.Gears.Underwater && !pickup.Preview && !pickup.Busy, "Underwater pickup");
+                    }
+                    if (f == click)
+                    {
+                        start = controls.transform.position;
+                        head = OtterRig.FindActiveBone(controls.transform, OtterRig.Head);
+                        headSkin = OtterRig.FollowingVertices(head).ConvertAll(head.InverseTransformPoint).ToArray();
+                        if (sprint) Check(controls.Gears.Dolphin, "Sprint did not enter Dolphin");
+                        if (lookout) Check(controls.Gears.Upright, "Not in lookout");
+                        Check(pickup.Preview && pickup.Available(choice) && pickup.Hovered == choice, $"Selection failed for {choice}, gap {Vector3.Distance(controls.transform.position, pickup.Position(choice))}, gear {controls.Gears.Gear}");
+                        if (name == "pick") Check(pickup.Available(1) && !pickup.Available(3), "Candidate filtering");
+                    }
+                    // Watch both joins, including the first strokes after returning control.
+                    if (f >= click && f < click + 165)
+                    {
+                        Vector2 nose = camera.WorldToScreenPoint(contacts.muzzle.position);
+                        Vector2 motion = nose - lastNose;
+                        if (f > click + 1) noseDelta = Mathf.Max(noseDelta, (motion - lastMotion).magnitude);
+                        lastMotion = motion;
+                        lastNose = nose;
+                        if (f > click)
+                        {
+                            chestStep = Mathf.Max(chestStep, Quaternion.Angle(chest.rotation, lastChest));
+                            hipStep = Mathf.Max(hipStep, Quaternion.Angle(hip.rotation, lastHip));
+                            headStep = Mathf.Max(headStep, Quaternion.Angle(head.rotation, lastHead));
+                        }
+                        lastChest = chest.rotation;
+                        lastHip = hip.rotation;
+                        lastHead = head.rotation;
+                    }
+                    if (pickup.Busy && !controls.HoldingBall)
+                    {
+                        approached = true;
+                        Check(!pickup.Preview && pickup.TargetIndex == choice, "Wrong target or selection retained");
+                        Check(Mathf.Abs(pickup.Position(choice).y - river.Height(pickup.Position(choice))) < .10f * controls.BodyLength, "Ball left water early");
+                        // A successful palm catch can still have passed through the muzzle.
+                        Vector3 centre = pickup.Position(choice);
+                        float nearest = float.PositiveInfinity;
+                        foreach (Vector3 vertex in headSkin)
+                            nearest = Mathf.Min(nearest, (head.TransformPoint(vertex) - centre).sqrMagnitude);
+                        float gap = Mathf.Sqrt(nearest) / controls.BodyLength - .082f;
+                        if (gap < minClearance) { minClearance = gap; closestFrame = f; }
+                    }
+                    if (!guard && f == click + 185)
+                    {
+                        keys.GrabHeld = keys.ClickDown = true;
+                        keys.ScreenPosition = camera.WorldToScreenPoint(pickup.Position(1));
+                    }
+                    if (!caught && controls.HoldingBall)
+                    {
+                        Check(f > click + 8 && pickup.TargetIndex == choice, "Instant or wrong catch");
+                        if (name == "pick") Check(Vector3.Distance(start, controls.transform.position) > .65f, "No approach travel");
+                        caught = true;
+                    }
+                    if (f % 20 == 0) Debug.Log($"[Pickup] f={f} {controls.FloatBallStatus} target={pickup.TargetIndex} root={controls.transform.position:F2} ball={pickup.Position(choice):F2} yaw={controls.transform.eulerAngles.y:F1}");
+                    if (video ? f%2 == 0 : f%25 == 0)
+                    {
+                        camera.Render();
+                        var old = RenderTexture.active;
+                        RenderTexture.active = target;
+                        image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
+                        RenderTexture.active = old;
+                        File.WriteAllBytes($"{output}/f{f:D4}.png",image.EncodeToPNG());
+                    }
+                    if (++f < click + 220) return;
+                    string turn = $"max degrees/frame chest={chestStep:F2} hip={hipStep:F2} head={headStep:F2} nose delta={noseDelta:F2} px/frame²";
+                    Debug.Log($"[Pickup] {name} {turn}");
+                    // At 50 Hz and 1152x648 a steady roll can turn quickly, but
+                    // the projected muzzle should not reverse in a single frame.
+                    if (name is "pickCruise" or "pickPort" or "pickBack" or "pickLeft")
+                        Check(chestStep < 8f && hipStep < 8f && headStep < 10f && noseDelta < 3f, $"Discontinuous pickup. {turn}");
+                    if (guard) Check(approached && !caught && !controls.HasFloatBall, "Occlusion cancellation failed");
+                    else
+                    {
+                        Check(approached && caught && controls.HoldingBall && !pickup.Busy, "Missing approach, contact or recovery");
+                        Check(minClearance >= -.012f, $"Muzzle intersected the ball by {-minClearance:F3} BL at {closestFrame}");
+                        Check(controls.Gears.Gear == (sprint ? Gear.Sprint : cruise ? Gear.Cruise : slow ? Gear.Slow : Gear.Park), "Lost original gear");
+                    }
+                    Debug.Log($"[Pickup] {name} PASS head gap={minClearance:F3} BL at {closestFrame}");
+                    EditorApplication.Exit(0);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[Pickup] {name} FAIL at {f}: {e}");
+                    EditorApplication.Exit(1);
+                }
+            }
+        }
+    }
+}

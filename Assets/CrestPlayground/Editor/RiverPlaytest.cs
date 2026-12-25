@@ -80,6 +80,11 @@ namespace OtterLocomotion.Playground
                 var coat = contacts.GetComponent<CoatMotion>();
                 var river = contacts.river;
                 var args = Environment.GetCommandLineArgs();
+                if (Array.IndexOf(args, "-pickup") >= 0)
+                {
+                    PickupPlaytest.Start(controls, river, cam, args);
+                    return;
+                }
                 // Reproduce the original two W presses, or interrupt an actual rise.
                 bool midRoll = Array.IndexOf(args, "-interruptRoll") >= 0;
                 bool interrupt = midRoll || Array.IndexOf(args, "-interruptRise") >= 0;

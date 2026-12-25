@@ -463,6 +463,13 @@ namespace OtterLocomotion
             diveTap = jumpDivePressed = jumpDiveHeld = jumpDiveTapped = false;
         }
 
+        internal void BeginPickup(float time, List<ControlEvent> events)
+        {
+            Select(time, events);
+            Upright = false;
+            backTapped = dolphinBackTap = false;
+        }
+
         internal void Select(float time, List<ControlEvent> events)
         {
             if (Selected) return;

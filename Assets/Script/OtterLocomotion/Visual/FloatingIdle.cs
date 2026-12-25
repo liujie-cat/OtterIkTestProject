@@ -76,7 +76,7 @@ namespace OtterLocomotion
             if (brain == null || water == null || !controls.isActiveAndEnabled) return false;
             GearMachine gears = controls.Gears;
             if (gears.Gear != Gear.Park || gears.Upright || gears.Braking || gears.Diving || gears.Underwater
-                || controls.GoHeld || controls.BackHeld || controls.DiveHeld || controls.HoldingBall
+                || controls.GoHeld || controls.BackHeld || controls.DiveHeld || controls.HoldingBall || controls.SwimmingToBall
                 || controls.DivePath.DivingOrSurfacing || brain.Posture.Current != Posture.Supine || brain.Posture.IsFlipping
                 || track != null && (track.OnPostureManeuver || track.HasJumpWave))
                 return false;
