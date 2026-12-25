@@ -32,9 +32,12 @@ namespace OtterLocomotion.Playground
         float settle;
         OtterLocomotionBrain brain;
         LimbStrokeAnimator limbs;
+        SurfacePickup pickup;
 
         void OnEnable()
         {
+            pickup = GetComponent<SurfacePickup>();
+            if (pickup) pickup.BallSplash += OnBallSplash;
             Transform[] anchors = { leftPaw, rightPaw, leftWeb, rightWeb, chest, tail, muzzle };
             brain = GetComponent<OtterLocomotionBrain>();
             limbs = GetComponent<LimbStrokeAnimator>();
@@ -48,6 +51,19 @@ namespace OtterLocomotion.Playground
             // Let the rig roll out of its bind pose without throwing up an initial splash.
             settle = .52f;
             air = breathTime = 0;
+        }
+
+        void OnDisable()
+        {
+            if (pickup) pickup.BallSplash -= OnBallSplash;
+        }
+
+        void OnBallSplash(Vector3 point, Vector3 velocity)
+        {
+            Vector3 drift = Vector3.ProjectOnPlane(velocity, Vector3.up);
+            float energy = Mathf.Clamp(-velocity.y * .16f, .18f, .56f);
+            river.Disturb(point, drift.normalized, energy * .48f, .043f, .12f);
+            particles.Splash(point, drift, energy * spray, true);
         }
 
         void LateUpdate()

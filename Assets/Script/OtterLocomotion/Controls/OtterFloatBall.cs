@@ -6,7 +6,7 @@ namespace OtterLocomotion
     internal sealed class OtterFloatBall
     {
         enum Phase { Floating, Reaching, Held, Flying }
-        const float Gravity = 9.81f;
+        internal const float Gravity = 9.81f;
         const float GatherTime = 0.24f;
         float reachTime;
         readonly Transform view;
@@ -17,6 +17,7 @@ namespace OtterLocomotion
         Vector3 pickupOffset;
 
         internal bool Held => phase == Phase.Held;
+        internal bool Flying => phase == Phase.Flying;
         internal bool Reaching => phase == Phase.Reaching;
         internal bool Gathered => Held && Time.time - started >= GatherTime;
         internal float Cradle => Held ? TrajectoryBridge.Fade(Time.time - started, GatherTime).x : 0f;
@@ -109,14 +110,21 @@ namespace OtterLocomotion
         internal bool TryThrow(Vector3 grip, Vector3 aim, Vector3 carry, float surface, float speed)
         {
             if (!Gathered || grip.y <= surface || aim.sqrMagnitude < 1e-8f) return false;
+            Launch(grip, carry + speed * (Mathf.Cos(Mathf.PI / 6f) * aim.normalized + 0.5f * Vector3.up));
+            return true;
+        }
+
+        internal void Launch(Vector3 grip, Vector3 speed)
+        {
             phase = Phase.Flying;
             launch = position = grip;
-            velocity = carry + speed * (Mathf.Cos(Mathf.PI / 6f) * aim.normalized + 0.5f * Vector3.up);
+            velocity = speed;
             ThrowSpeed = velocity.magnitude;
             ThrowDistance = 0f;
             Status = "Ball in flight";
-            return true;
         }
+
+        internal void FlyTo(Vector3 point) => view.position = position = point;
 
         internal void Step(float dt, float surface)
         {
@@ -132,7 +140,12 @@ namespace OtterLocomotion
             position += velocity * t - Vector3.up * (0.5f * Gravity * t * t);
             velocity.y -= Gravity * t;
             if (contact > dt) return;
-            position.y = surface + radius;
+            Land(new Vector3(position.x, surface + radius, position.z));
+        }
+
+        internal void Land(Vector3 point)
+        {
+            FlyTo(point);
             phase = Phase.Floating;
             ThrowDistance = Vector3.ProjectOnPlane(position - launch, Vector3.up).magnitude;
             Status = "Q: grab nearby ball";

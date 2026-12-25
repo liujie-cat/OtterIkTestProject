@@ -8,6 +8,8 @@ namespace OtterLocomotion
     {
         readonly Material material;
         readonly Transform circle;
+        readonly MeshRenderer landing;
+        readonly LineRenderer arc, trail;
         readonly MeshRenderer[] halos;
         readonly OtterFloatBall[] balls;
         readonly MaterialPropertyBlock data = new MaterialPropertyBlock();
@@ -17,6 +19,9 @@ namespace OtterLocomotion
             this.balls = balls;
             material = new Material(shader) { hideFlags = HideFlags.DontSave };
             circle = Marker("Pickup range", 1).transform;
+            landing = Marker("Throw landing", 3);
+            arc = Line("Throw preview", 4);
+            trail = Line("Throw wind", 5);
             halos = new MeshRenderer[balls.Length];
             for (int i = 0; i < halos.Length; i++) halos[i] = Marker("Pickup highlight", 0);
         }
@@ -34,6 +39,68 @@ namespace OtterLocomotion
             obj.SetActive(false);
             return draw;
         }
+
+        LineRenderer Line(string name, int style)
+        {
+            var obj = new GameObject(name) { hideFlags = HideFlags.DontSave };
+            var line = obj.AddComponent<LineRenderer>();
+            line.sharedMaterial = material;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            line.useWorldSpace = true;
+            line.textureMode = LineTextureMode.Stretch;
+            line.positionCount = 33;
+            SetStyle(line, style);
+            line.enabled = false;
+            return line;
+        }
+
+        static float Pixel(Camera cam, Vector3 point)
+        {
+            float half = cam.orthographic ? cam.orthographicSize :
+                Vector3.Dot(point - cam.transform.position, cam.transform.forward) * Mathf.Tan(cam.fieldOfView * Mathf.Deg2Rad * .5f);
+            return 2f * half / Mathf.Max(1, cam.pixelHeight);
+        }
+
+        void DrawLine(Camera cam, LineRenderer line, ThrowArc path, float from, float to, float width)
+        {
+            line.enabled = true;
+            line.widthMultiplier = width * Pixel(cam, path.origin);
+            for (int i = 0; i < line.positionCount; i++)
+                line.SetPosition(i, path.At(Mathf.Lerp(from, to, i / (line.positionCount - 1f))));
+        }
+
+        internal void Aim(Camera cam, ThrowArc path, ThrowArc.Hit hit, float radius)
+        {
+            DrawLine(cam, arc, path, 0, hit.time, 5f);
+            landing.gameObject.SetActive(true);
+            SetStyle(landing, hit.solid ? 6 : 3);
+            var t = landing.transform;
+            t.SetPositionAndRotation(hit.centre - hit.normal * (radius * .75f),
+                Quaternion.FromToRotation(Vector3.back, hit.normal));
+            t.localScale = Vector3.one * Mathf.Max(radius * 5.4f, 44f * Pixel(cam, hit.centre));
+        }
+
+        internal void Wait(Camera cam, Vector3 grip, float radius)
+        {
+            arc.enabled = false;
+            landing.gameObject.SetActive(true);
+            SetStyle(landing, 7);
+            landing.transform.SetPositionAndRotation(grip, cam.transform.rotation);
+            landing.transform.localScale = Vector3.one * Mathf.Max(radius * 4.5f, 36f * Pixel(cam, grip));
+        }
+
+        internal void HideAim()
+        {
+            arc.enabled = false;
+            landing.gameObject.SetActive(false);
+        }
+
+        internal void Trail(Camera cam, ThrowArc path, float age)
+        {
+            if (cam) DrawLine(cam, trail, path, Mathf.Max(0f, age - .125f), age, 8f);
+        }
+
+        internal void HideTrail() => trail.enabled = false;
 
         void SetStyle(Renderer draw, int style)
         {
@@ -67,6 +134,9 @@ namespace OtterLocomotion
 
         internal void Dispose()
         {
+            if (arc) Object.Destroy(arc.gameObject);
+            if (trail) Object.Destroy(trail.gameObject);
+            if (landing) Object.Destroy(landing.gameObject);
             foreach (var halo in halos) if (halo) Object.Destroy(halo.gameObject);
             if (circle) Object.Destroy(circle.gameObject);
             Object.Destroy(material);

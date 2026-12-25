@@ -1,0 +1,189 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using OtterLocomotion.Testing;
+
+namespace OtterLocomotion.Playground
+{
+    // Same unmodified swimmer, current, camera and Q + click as manual play.
+    static class ThrowPlaytest
+    {
+        public static void Start(string name, OtterControls controls, CrestRiver river, Camera cam,
+            PickupPlaytest.Keys keys, Texture2D image, string output, bool video)
+        {
+            var pickup = controls.GetComponent<SurfacePickup>();
+            var rider = controls.GetComponent<PathRider>();
+            var limbs = controls.GetComponent<LimbStrokeAnimator>();
+            controls.InputOverride = keys;
+            bool stand = name == "pickThrowStand", air = name.StartsWith("pickThrowAir", StringComparison.Ordinal);
+            bool sprint = name == "pickThrowSprint", cruise = air || sprint || name == "pickThrowCruise";
+            bool wall = name == "pickThrowWall", guard = name == "pickThrowGuard", repeat = name == "pickThrowAgain";
+            var expected = stand ? SurfacePickup.ThrowPose.Lookout : air ? SurfacePickup.ThrowPose.Air : SurfacePickup.ThrowPose.Supine;
+            int frame = 0, readyAt = -1, clicked = -1, released = -1, splash = -1;
+            Vector3 shown = default, ringCentre = default;
+            Transform head = null;
+            Vector3[] skin = null;
+            float gap = float.PositiveInfinity;
+            int splashes = 0;
+            pickup.BallSplash += (_, __) => splashes++;
+            void Check(bool ok, string reason)
+            {
+                if (!ok) throw new InvalidOperationException(reason);
+            }
+            void Capture(string file)
+            {
+                cam.Render();
+                var old = RenderTexture.active;
+                RenderTexture.active = cam.targetTexture;
+                image.ReadPixels(new Rect(0,0,image.width,image.height),0,0);
+                RenderTexture.active = old;
+                File.WriteAllBytes($"{output}/{file}.png", image.EncodeToPNG());
+            }
+            new GameObject("Throw test").AddComponent<MotionLabTick>().tick = Step;
+            void Step()
+            {
+                if (Time.frameCount < 8) return;
+                try
+                {
+                    int f = frame++;
+                    Check(f < 1400, "No release or splash");
+                    keys.GrabHeld = f >= 44 && f <= (guard ? 300 : 84);
+                    keys.ClickDown = f == 84 || guard && f == 285;
+                    keys.ScreenPosition = cam.WorldToScreenPoint(keys.GrabHeld ? pickup.Position(0)
+                        : controls.SurfaceAimOrigin + Vector3.forward);
+                    if (f < 290) return;
+                    if (f == 290)
+                    {
+                        Check(controls.HoldingBall && !pickup.Busy && !controls.CanThrowBall, "Catch or Q latch");
+                        head = OtterRig.FindActiveBone(controls.transform, OtterRig.Head);
+                        skin = OtterRig.FollowingVertices(head).ConvertAll(head.InverseTransformPoint).ToArray();
+                        if (wall)
+                        {
+                            var rock = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                            rock.transform.localScale = new Vector3(.09f,.65f,.5f);
+                            rock.transform.position = controls.FloatBallPosition + .245f * Vector3.right;
+                        }
+                    }
+                    if (guard && f < 343)
+                    {
+                        keys.GrabHeld |= f is >= 310 and < 337;
+                        if (f == 336) Check(controls.CanThrowBall, "Could not rearm Q");
+                        if (f == 340) Check(!controls.CanThrowBall && controls.HoldingBall, "Q release did not cancel");
+                        return;
+                    }
+                    if (guard)
+                    {
+                        keys.Dive = f >= 345 && f < 350;
+                        if (f >= 355) keys.GrabHeld = true;
+                        keys.ClickDown = f == 420;
+                        Check(!controls.CanThrowBall && !pickup.InFlight && controls.HoldingBall, "Throw through Q latch or dive");
+                        if (f < 455) return;
+                        Check(controls.Gears.Underwater, "Dive command missed");
+                        Debug.Log("[Throw] PASS guard");
+                        EditorApplication.Exit(0);
+                        return;
+                    }
+                    if (repeat && splash >= 0)
+                    {
+                        int t = f - splash;
+                        // A full throw goes beyond pickup range. Swim back
+                        // into reach first, just as a player must.
+                        keys.Go = t >= 3 && t < 8;
+                        keys.GrabHeld = t >= 85 && t <= 102;
+                        keys.ScreenPosition = cam.WorldToScreenPoint(pickup.Position(0));
+                        keys.ClickDown = t == 102;
+                        if (t == 102) Check(pickup.Available(0), "Landed ball not selectable");
+                        if (t < 265) return;
+                        Check(controls.HoldingBall && pickup.TargetIndex == 0 && !pickup.Busy, "Could not catch again");
+                        Debug.Log("[Throw] PASS re-grab");
+                        EditorApplication.Exit(0);
+                        return;
+                    }
+                    keys.Go = cruise && (f is >= 310 and < 315 or >= 375 and < 380 || (air || sprint) && f >= 572);
+                    keys.Back = stand && f is >= 312 and < 316 or >= 322 and < 326;
+                    keys.JumpDown = air && f == 718;
+                    int hold = sprint ? 715 : cruise ? 597 : stand ? 400 : 321;
+                    if (f == hold && !air)
+                    {
+                        Check(!stand || controls.Gears.Upright, "Lookout command missed");
+                        Check(!cruise || controls.Gears.Posture == Posture.Prone, "Not prone at Q");
+                        Check(!sprint || controls.Gears.Dolphin, "No dolphin wave");
+                    }
+                    bool aiming = air ? (name == "pickThrowAirUp" ? f >= 731 : rider.JumpAirborne || released >= 0) : f >= hold;
+                    keys.GrabHeld = aiming;
+                    if (aiming)
+                    {
+                        Vector3 aim = wall ? Vector3.right : name == "pickThrowReverse" ? Vector3.back : new Vector3(.2f, 0, .9f);
+                        keys.ScreenPosition = cam.WorldToScreenPoint((controls.HoldingBall ? controls.FloatBallPosition :
+                            controls.SurfaceAimOrigin) + aim);
+                    }
+                    if (video && f % 2 == 0 && f >= (air ? 676 : stand ? 300 : hold - 24)) Capture($"f{f:D4}");
+                    if (controls.CanThrowBall && clicked < 0)
+                    {
+                        Check(pickup.AimPose == expected, "Incorrect pose");
+                        if (readyAt < 0) readyAt = f;
+                        if (air ? name == "pickThrowAirUp" || rider.JumpApexVisited &&
+                            (name != "pickThrowAirDown" || controls.GetComponent<Rigidbody>().velocity.y < -.25f) : f - readyAt >= 24)
+                        {
+                            Check(wall == pickup.AimingAtObstacle, "Wrong contact type");
+                            shown = pickup.PredictedHit;
+                            ringCentre = controls.transform.position;
+                            float Pad(LimbId id) => Vector3.Distance(limbs.ForePadPosition(id), controls.FloatBallPosition)
+                                - .082f * controls.BodyLength;
+                            Debug.Log($"[Throw] pad gaps {Pad(LimbId.FL):F4} / {Pad(LimbId.FR):F4} m");
+                            Check(Mathf.Max(Pad(LimbId.FL), Pad(LimbId.FR)) < .012f * controls.BodyLength, "Detached grip");
+                            Debug.Log($"[Throw] {name} click at {f} grip={controls.FloatBallPosition:F4} target={shown:F4} viewport={cam.WorldToViewportPoint(shown):F3}");
+                            Capture("aim");
+                            var viewport = cam.WorldToViewportPoint(shown);
+                            Check(viewport.x > .03f && viewport.x < .97f && viewport.y > .04f && viewport.y < .96f,
+                                "Throw marker outside the camera safe area");
+                            clicked = f;
+                            keys.ClickDown = true;
+                        }
+                    }
+                    if (clicked >= 0 && f > clicked)
+                    {
+                        Check(!controls.HoldingBall && !pickup.Preview && !controls.CanThrowBall, "Did not release cleanly");
+                        if (released < 0)
+                        {
+                            released = f;
+                            Check(pickup.InFlight, "No ball in flight");
+                        }
+                        if (f == released + 6) Capture("flight");
+                        if (pickup.InFlight)
+                        {
+                            Vector3 centre = pickup.Position(0);
+                            foreach (Vector3 vertex in skin)
+                                gap = Mathf.Min(gap, Vector3.Distance(head.TransformPoint(vertex), centre) - .082f * controls.BodyLength);
+                        }
+                        if (!pickup.InFlight)
+                        {
+                            if (splash < 0)
+                            {
+                                splash = f;
+                                Capture("splash");
+                                float error = Vector3.Distance(shown, pickup.LastHit);
+                                float reach = Vector3.ProjectOnPlane(pickup.LastHit - ringCentre, Vector3.up).magnitude;
+                                Debug.Log($"[Throw] {name} speed={pickup.LastSpeed:F3} range={pickup.LastRange:F4} reach={reach:F4} hit={pickup.LastHit:F4} error={error:F5} headGap={gap:F4}");
+                                Check(wall || reach >= pickup.radius, "Unobstructed throw fell inside the pickup ring");
+                                Check(error < .003f && splashes == 1, "Forecast or splash mismatch");
+                                Check(gap >= -.012f * controls.BodyLength, "Flight intersected the muzzle");
+                            }
+                            if (f < splash + 15) return;
+                            Vector3 ball = pickup.Position(0);
+                            Check(Mathf.Abs(ball.y - river.Height(ball)) < .045f, "Ball did not float");
+                            Debug.Log($"[Throw] PASS {name} range={pickup.LastRange:F4}");
+                            EditorApplication.Exit(0);
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[Throw] FAIL at {frame}: {e}");
+                    EditorApplication.Exit(1);
+                }
+            }
+        }
+    }
+}

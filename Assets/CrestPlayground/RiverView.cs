@@ -13,7 +13,7 @@ namespace OtterLocomotion.Playground
         [Range(1f, 1.6f)] public float lookoutZoom = 1.42f;
         Camera view;
         OtterCamera follow;
-        float depth, lean;
+        float depth, lean, throwExtra, throwRate;
 
         void Awake()
         {
@@ -38,6 +38,23 @@ namespace OtterLocomotion.Playground
             // Limit the swimming view first so ultrawide displays still gain the full lookout range.
             view.orthographicSize = Mathf.Min(view.orthographicSize * framing, 3.36f / view.aspect) * zoom;
             var rotation = transform.rotation * Quaternion.Euler(lean, 0, 0);
+            // Fit the whole throw circle around the existing pointer anchor.
+            // Keep framing stable as the pointer sweeps around and the ball flies.
+            var pickup = actor.Pickup;
+            if (!pickup || !pickup.InFlight)
+            {
+                float extra = 0f;
+                if (pickup && pickup.AimRange > 0f)
+                {
+                    float reach = pickup.AimRange + actor.BodyLength;
+                    float pitch = Mathf.Abs((rotation * Vector3.forward).y);
+                    float size = reach * Mathf.Max(1f / view.aspect, pitch) / .86f;
+                    extra = Mathf.Max(0f, size - view.orthographicSize);
+                }
+                throwExtra = Mathf.SmoothDamp(throwExtra, extra, ref throwRate, extra > throwExtra ? .075f : .24f);
+            }
+            else throwRate = 0f;
+            view.orthographicSize += throwExtra;
             var offset = (2 * OtterCamera.RibbonAnchor - Vector2.one) * view.orthographicSize;
             var target = actor.transform.position;
             target.y = river.water.SurfaceY - .47f * depth;

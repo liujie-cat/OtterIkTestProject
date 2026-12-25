@@ -9,7 +9,7 @@ namespace OtterLocomotion.Playground
     // Drive the actual keys, pointer, current and rig. Never set the swimmer's pose.
     static class PickupPlaytest
     {
-        sealed class Keys : OtterControls.IInput, OtterControls.IPickupInput, OtterControls.IFlipInput
+        internal sealed class Keys : OtterControls.IInput, OtterControls.IPickupInput, OtterControls.IFlipInput, OtterControls.IJumpInput
         {
             public bool Go { get; set; }
             public bool Back { get; set; }
@@ -18,6 +18,7 @@ namespace OtterLocomotion.Playground
             public bool GrabHeld { get; set; }
             public bool ClickDown { get; set; }
             public bool FlipDown { get; set; }
+            public bool JumpDown { get; set; }
         }
 
         public static void Start(OtterControls controls, CrestRiver river, Camera camera, string[] args)
@@ -32,6 +33,11 @@ namespace OtterLocomotion.Playground
             camera.targetTexture = target;
             var keys = new Keys();
             var pickup = controls.GetComponent<SurfacePickup>();
+            if (name.StartsWith("pickThrow", StringComparison.Ordinal))
+            {
+                ThrowPlaytest.Start(name, controls, river, camera, keys, image, output, video);
+                return;
+            }
             if (name == "pickNear") pickup.spawns[0] = new Vector2(.13f, .15f);
             if (name == "pickFront") pickup.spawns[0] = new Vector2(.02f, .92f);
             if (name == "pickPort") pickup.spawns[4] = new Vector2(-.73f, 3.55f);

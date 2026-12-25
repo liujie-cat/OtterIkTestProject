@@ -463,6 +463,18 @@ namespace OtterLocomotion
             diveTap = jumpDivePressed = jumpDiveHeld = jumpDiveTapped = false;
         }
 
+        // Spend the current W press, as a committed S tap would. The usual
+        // posture planner owns the roll, including the turn out of a wave.
+        internal void PrepareThrow(float time, List<ControlEvent> events)
+        {
+            if (Underwater || Upright || Braking || Posture == Posture.Supine) return;
+            goGear = null;
+            goHeld = backTapped = false;
+            bool wave = Dolphin;
+            Shift(Gear.Slow, "throw", time, events);
+            DolphinTurnover = wave;
+        }
+
         internal void BeginPickup(float time, List<ControlEvent> events)
         {
             Select(time, events);

@@ -6,7 +6,7 @@ namespace OtterLocomotion
     // Optional surface interaction. The controller owns keyboard edges, gears and the
     // rigidbody. This component owns the candidate set and one confirmed swim route.
     [DefaultExecutionOrder(650), DisallowMultipleComponent, RequireComponent(typeof(OtterControls))]
-    public sealed class SurfacePickup : MonoBehaviour
+    public sealed partial class SurfacePickup : MonoBehaviour
     {
         [Min(.1f)] public float radius = 1.46f;
         [Tooltip("Ball offsets from the starting position, in metres along world X and Z.")]
@@ -42,7 +42,8 @@ namespace OtterLocomotion
         internal float ShownRoll => Mathf.Lerp(lastRoll, Roll, OtterControls.SwimRenderProgress);
         internal float Speed { get; private set; }
         internal Vector3 Heading { get; private set; }
-        internal string Status => controls.HoldingBall ? "Holding ball" : Busy ? "Picking up" : "Hold Q and click a ball";
+        internal string Status => Busy ? "Picking up" : controls.HoldingBall ? ThrowStatus
+            : InFlight ? "Ball in flight" : "Hold Q and click a ball";
         float focus;
         internal float Focus => Mathf.Lerp(lastFocus, focus, OtterControls.SwimRenderProgress);
         internal float LookWeight => .55f * Focus;
@@ -84,6 +85,9 @@ namespace OtterLocomotion
             if (balls == null) return;
             if (!shown)
             {
+                CancelAim();
+                markers.HideTrail();
+                draw = 0f;
                 End();
                 Preview = false;
                 markers.Hide();
@@ -101,7 +105,7 @@ namespace OtterLocomotion
             if (balls == null) return;
             foreach (var ball in balls)
             {
-                if (ball.Held) continue;
+                if (ball.Held || ball.Flying) continue;
                 Vector3 move = Flow(ball.Position) * dt;
                 if (move != Vector3.zero && !Clear(ball.Position, ball.Position + move, ball.Radius))
                     move = Vector3.zero;
@@ -114,7 +118,12 @@ namespace OtterLocomotion
         // A swept sphere also detects starting overlaps. Exclude the swimmer's own rig.
         bool Clear(Vector3 a, Vector3 b, float width)
         {
-            int count = gameObject.scene.GetPhysicsScene().OverlapCapsule(Surface(a), Surface(b), width,
+            return ClearWorld(Surface(a), Surface(b), width);
+        }
+
+        bool ClearWorld(Vector3 a, Vector3 b, float width)
+        {
+            int count = gameObject.scene.GetPhysicsScene().OverlapCapsule(a, b, width,
                 hits, controls.contactLayers, QueryTriggerInteraction.Ignore);
             if (count == hits.Length) return false;
             for (int i = 0; i < count; i++)
@@ -156,8 +165,9 @@ namespace OtterLocomotion
         internal bool WantsPointer(bool held)
         {
             if (!held) waitForRelease = false;
-            else if (!AtSurface) waitForRelease = true;
-            return held && !waitForRelease && !controls.HoldingBall;
+            else if (Busy || InFlight || !(AtSurface || controls.HoldingBall && (AirWindow || PreparingJump)))
+                waitForRelease = true;
+            return held && !waitForRelease;
         }
 
         internal void ReadPointer(bool held, bool click, Vector2 pointer, bool interrupt)
@@ -165,7 +175,8 @@ namespace OtterLocomotion
             if (balls == null) return;
             var cam = controls.PointerCamera;
             if (Busy && (!AtSurface || interrupt)) End();
-            Preview = held && !interrupt && !Busy && AtSurface && !controls.HoldingBall && cam;
+            ReadThrow(held, click, pointer, interrupt);
+            Preview = held && !waitForRelease && !interrupt && !Busy && AtSurface && !controls.HoldingBall && cam;
             Hovered = -1;
             if (!Preview) return;
             float closest = float.PositiveInfinity;
@@ -185,6 +196,7 @@ namespace OtterLocomotion
                 closest = distance;
             }
             if (!click || Hovered < 0) return;
+            waitForRelease = true;
             TargetIndex = Hovered;
             Preview = false;
             phase = controls.Gears.Upright ? Phase.Recline : Phase.Approach;
@@ -281,6 +293,7 @@ namespace OtterLocomotion
         void LateUpdate()
         {
             if (markers == null || !controls.isActiveAndEnabled) return;
+            UpdateThrow();
             if (!Preview) { markers.Hide(); return; }
             markers.Show(Surface(transform.position), radius, controls.PointerCamera, available, Hovered);
         }

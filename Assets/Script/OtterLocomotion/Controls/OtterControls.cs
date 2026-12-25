@@ -175,12 +175,12 @@ namespace OtterLocomotion
             ? .17f * BodyLength * Mathf.SmoothStep(0f, 1f, pawLoad) : 0f;
         public bool HasFloatBall => ball != null;
         internal float LookoutWeight => periscope && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
-        public bool CanThrowBall => !pickup && ball?.Gathered == true && water != null && GripCentre.y > water.SurfaceY;
+        public bool CanThrowBall => pickup ? pickup.ThrowReady : ball?.Gathered == true && water != null && GripCentre.y > water.SurfaceY;
         public Vector3 FloatBallPosition => HoldingBall ? ball.CarriedPosition(GripCentre, chest.rotation) : ball?.Position ?? Vector3.zero;
         public string FloatBallStatus => pickup ? pickup.Status : !HoldingBall ? ball?.Status : !ball.Gathered ? "Drawing ball to chest"
             : CanThrowBall ? "Holding ball | LMB: throw" : "Holding ball | lift paws above water to throw";
-        public float LastBallThrowSpeed => ball?.ThrowSpeed ?? 0f;
-        public float LastBallThrowDistance => ball?.ThrowDistance ?? 0f;
+        public float LastBallThrowSpeed => pickup ? pickup.LastSpeed : ball?.ThrowSpeed ?? 0f;
+        public float LastBallThrowDistance => pickup ? pickup.LastRange : ball?.ThrowDistance ?? 0f;
         public float DolphinTurnRadiusBL => SwimCurveActive && Mathf.Abs(swimCurve.CurvatureBL) > 0.035f
             ? 1f / Mathf.Abs(swimCurve.CurvatureBL) : float.PositiveInfinity;
         public float DolphinBank => SwimCurveActive ? SwimCurveShownBank : 0f;
@@ -419,10 +419,10 @@ namespace OtterLocomotion
 
             gestureList.Clear();
             events.Clear();
-            bool preview = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
-            if (preview || pickup && pickup.Busy)
+            bool interacting = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
+            if (interacting || pickup && pickup.Busy)
             {
-                // The pointer is choosing a ball. Do not also steer or select the swimmer.
+                // Selection and throw aim use the pointer without steering the swimmer.
                 swimAim = Vector3.zero;
                 PointerOverOtter = true;
                 idlePointerValid = false;
@@ -441,7 +441,7 @@ namespace OtterLocomotion
             {
                 bool interrupt = jumpDown || flipDown || gestureList.Exists(g =>
                     g.kind is GestureKind.GoPress or GestureKind.BackPress or GestureKind.DivePress);
-                pickup.ReadPointer(preview, click, screen, interrupt);
+                pickup.ReadPointer(interacting, click, screen, interrupt);
             }
             else if (ball != null && !pickup)
             {
@@ -781,6 +781,7 @@ namespace OtterLocomotion
         internal bool ReachPickup(float duration) =>
             ball.BeginReach(GripCentre, chest.right, transform.right, false, .50f * BodyLength, duration);
         internal void ReleasePickup() => ball = null;
+        internal void PrepareThrow() => machine.PrepareThrow(Time.time, events);
 
         private Vector3 RestGrip
         {
@@ -792,7 +793,8 @@ namespace OtterLocomotion
                 float roll = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.8f, .18f, chest.forward.y));
                 // Support the raised chest, allowing the ball to sink slightly into soft tissue.
                 float lift = HoldingBall ? .019f * GripLift * Cradle : 0f;
-                return chest.position + length * (.032f * chest.up + (.276f + .0075f * roll + lift) * chest.forward);
+                Vector3 ready = pickup && HoldingBall ? pickup.GripOffset(chest) : Vector3.zero;
+                return chest.position + length * (.032f * chest.up + (.276f + .0075f * roll + lift) * chest.forward + ready);
             }
         }
 
@@ -802,7 +804,7 @@ namespace OtterLocomotion
             Quaternion local = Quaternion.Inverse(head.rotation);
             Vector3 centre = local * (ball.CarriedPosition(RestGrip, chest.rotation) - head.position);
             Vector3 up = local * chest.up;
-            float radius = BallRadius + .012f * BodyLength;
+            float radius = BallRadius + .012f * BodyLength + (pickup ? pickup.MuzzleClearance : 0f);
             float slide = 0f;
             // Intersect each sample's clearance sphere with the grip's line of travel.
             // Only the head-facing side can block a slide towards the belly.

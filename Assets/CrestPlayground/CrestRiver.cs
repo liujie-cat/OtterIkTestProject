@@ -111,11 +111,12 @@ namespace OtterLocomotion.Playground
         }
 
         // Vertical part of ComputeGerstner in the deep channel (all four depth weights = 1).
-        public float Height(Vector3 point)
+        public float Height(Vector3 point, float secondsAhead = 0f)
         {
             float h = water.SurfaceY;
+            float time = Time.time + secondsAhead;
             for (int i = 0; i < 4; i++)
-                h += amplitude[i] * Mathf.Cos(k[i] * (x[i] * point.x + z[i] * point.z) - omega[i] * Time.time + Phase[i]);
+                h += amplitude[i] * Mathf.Cos(k[i] * (x[i] * point.x + z[i] * point.z) - omega[i] * time + Phase[i]);
             return h;
         }
 

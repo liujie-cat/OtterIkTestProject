@@ -596,7 +596,7 @@ namespace OtterLocomotion
             public Vector3 palmLocal, fingersLocal;
             public float padReach;
             public Quaternion graspRotation;
-            public Vector3 reachFrom;
+            public Vector3 reachFrom, sendFrom;
             public bool gripping;
             public float scoop, grasp;
             /// <summary>Forepaw: the chest's turn as the water lets the paw follow it (world, ForeFollow) and the chest's
@@ -1387,6 +1387,12 @@ namespace OtterLocomotion
             return joint + Vector3.Slerp(from, wrist - joint, reach) + back * (.56f * controls.BallRadius * under);
         }
 
+        public Vector3 ForePadPosition(LimbId limb)
+        {
+            var l = limbs[(int)limb];
+            return l.valid && l.paw && OtterRig.IsFore(limb) ? PadPoint(l) : Vector3.zero;
+        }
+
         private static Vector3 PadPoint(in Limb l) =>
             l.paw.position + l.paw.TransformDirection(l.fingersLocal + PadDepth * l.palmLocal) * l.padReach;
 
@@ -1617,6 +1623,7 @@ namespace OtterLocomotion
                 bool busy = fore && holding && l.paw != null;
                 if (busy && !l.gripping)
                     l.reachFrom = l.girdle.InverseTransformPoint(l.paw.position) - l.jointLocal;
+                if (l.gripping && !busy) l.sendFrom = l.currentLocal;
                 l.gripping = busy;
                 if (l.blade != null) l.blade.localPosition = l.bladeHome;
                 float tuck = Tuck(l);
@@ -1736,6 +1743,8 @@ namespace OtterLocomotion
                         goal += l.girdle.InverseTransformVector(l.flowBend);
                     }
                 }
+                if (fore && !busy && brain.controls != null && brain.controls.Pickup)
+                    goal = brain.controls.Pickup.FollowThrough(l.sendFrom, goal, l.girdle, l.length);
                 l.grasp = reach;
                 Vector3 before = l.currentLocal;
                 // The reach and gather already ease the target. Further lag lets the

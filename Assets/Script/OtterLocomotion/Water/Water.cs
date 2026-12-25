@@ -12,7 +12,7 @@ namespace OtterLocomotion
     // waves without feeding the swimmer's own splash back into the simulation.
     public interface IWaterSurface
     {
-        float Height(Vector3 point);
+        float Height(Vector3 point, float secondsAhead = 0f);
     }
 
     /// <summary>
@@ -25,7 +25,8 @@ namespace OtterLocomotion
         // A scene can supply a field without making locomotion depend on a renderer.
         public IWaterCurrent Current { get; set; }
         public IWaterSurface Surface { get; set; }
-        public float HeightAt(Vector3 point) => Surface?.Height(point) ?? SurfaceY;
+        public float HeightAt(Vector3 point, float secondsAhead = 0f) =>
+            Surface?.Height(point, secondsAhead) ?? SurfaceY;
         public Vector3 CurrentAt(Vector3 point)
         {
             if (Current == null) return Vector3.zero;
