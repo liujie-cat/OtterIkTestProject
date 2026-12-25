@@ -141,14 +141,17 @@ namespace OtterLocomotion
         }
 
         private SurfaceArc arc;
-        private enum Motion { None, Rising, Reclining }
+        private enum Motion { None, Rising, Reclining, Unwinding }
         private Motion motion;
         private const float ReleaseDuration = .24f;
         private float phase, releaseTime, arcStart, pitchOffset;
+        private float unwindFrom, unwindTime;
+        private bool fromBack;
         internal int RollSide { get; private set; }
-        internal bool FollowingArc => motion != Motion.None;
+        internal bool FollowingArc => motion is Motion.Rising or Motion.Reclining;
+        internal bool Unwinding => motion == Motion.Unwinding;
         internal float TimeToStand => motion == Motion.Rising ? (1f - phase) * arc.duration : 0f;
-        internal float RollProgress => motion == Motion.Rising
+        internal float RollProgress => motion == Motion.Rising || Unwinding
             ? Mathf.Clamp01(phase / .46f) : Mathf.InverseLerp(.025f, .79f, phase);
 
         private void BeginArc(Motion direction)
@@ -162,6 +165,7 @@ namespace OtterLocomotion
             {
                 var brain = GetComponent<OtterLocomotionBrain>();
                 float back = brain != null ? brain.Posture.SupineFraction : 0f;
+                fromBack = back > .99f;
                 // A prone resurfacing needs only the last scoop. From a moving
                 // backstroke, use the extra distance to round off the stop.
                 float scale = size * Mathf.Lerp(.55f, 1f, back);
@@ -169,7 +173,7 @@ namespace OtterLocomotion
                 arc.carry = Mathf.Clamp(Vector3.Dot(body.velocity, arc.forward) * arc.duration, 0f, .85f * scale);
                 float run = entryRunBL * scale + .16f * arc.carry;
                 float dip = Mathf.Min(entryDipBL * scale, Mathf.Max(0f, chest.position.y - water.FloorY - .5f * size));
-                float rise = water.SurfaceY + standHeight - chest.position.y;
+                float rise = water.HeightAt(chest.position) + standHeight - chest.position.y;
                 arc.first = new Vector2(.35f * run, 0f);
                 arc.middle = new Vector2(.68f * run, -2.4f * dip - .15f * rise);
                 arc.last = new Vector2(run, Mathf.Min(-.70f * dip, rise - .04f * size));
@@ -180,7 +184,7 @@ namespace OtterLocomotion
                 arc.swim = controls.Gears.Gear != Gear.Park;
                 float run = exitRunBL * size * (arc.swim ? 1f : .55f);
                 float drop = Mathf.Max(water.FloorY + .5f * size,
-                    water.SurfaceY - (arc.swim ? .155f : .13f) * size) - chest.position.y;
+                    water.HeightAt(chest.position) - (arc.swim ? .155f : .13f) * size) - chest.position.y;
                 // Lead up and over, then skim out level. Let a swim carry on
                 // through the last tangent, a drift settle close to the start.
                 arc.duration = Mathf.Max(.1f, lieTime + rollInTime);
@@ -197,7 +201,7 @@ namespace OtterLocomotion
 
         private float PitchAt(float behind)
         {
-            if (!FollowingArc) return pitch * Weight + pitchOffset * (Up ? 1f - Weight : Weight);
+            if (motion == Motion.None) return pitch * Weight + pitchOffset * (Up ? 1f - Weight : Weight);
             // Average tangents over a short span, with the hips trailing.
             float span = 4f * phase * (1f - phase);
             float t = phase - .09f * behind * span;
@@ -218,13 +222,19 @@ namespace OtterLocomotion
             if (!ready) return;
             bool want = controls.isActiveAndEnabled && controls.Gears.Upright;
             bool toBack = controls.isActiveAndEnabled && controls.Gears.Posture == Posture.Supine;
-            if (want != Up || (motion == Motion.Reclining && !toBack))
+            if (want != Up || ((motion == Motion.Reclining || Unwinding) && !toBack))
             {
                 // Only launch from a settled endpoint. On a gear change keep
                 // the current inclination and relinquish the old world path.
                 float tilt = Raised;
                 releaseTime = !want && motion == Motion.Rising ? ReleaseDuration : 0f;
-                motion = Motion.None;
+                bool unwind = releaseTime > 0f && toBack && fromBack && RollProgress < 1f;
+                motion = unwind ? Motion.Unwinding : Motion.None;
+                if (unwind)
+                {
+                    unwindFrom = progress;
+                    unwindTime = 0f;
+                }
                 Up = want;
                 pitchOffset = (tilt - pitch * Weight) / Mathf.Max(1e-5f, Up ? 1f - Weight : Weight);
                 if (body && chest && water)
@@ -232,6 +242,18 @@ namespace OtterLocomotion
                     if (Up && progress <= 0f && entryRunBL > 0f) BeginArc(Motion.Rising);
                     if (!Up && progress >= 1f && toBack && exitRunBL > 0f) BeginArc(Motion.Reclining);
                 }
+            }
+            if (Unwinding)
+            {
+                // Retain the incoming phase velocity, then retrace the same pitch
+                // and roll together. Release the world-space drive immediately.
+                float duration = Mathf.Max(ReleaseDuration, 2.1f * unwindFrom * arc.duration);
+                unwindTime += Time.deltaTime;
+                phase = progress = SwimTrajectoryHandoff.Carry(unwindFrom, 1f / arc.duration,
+                    Mathf.Clamp01(unwindTime / duration), duration);
+                Weight = Mathf.SmoothStep(0f, 1f, progress);
+                if (progress <= 0f) motion = Motion.None;
+                return;
             }
             float span = FollowingArc ? arc.duration : Up ? standTime : lieTime;
             progress = Mathf.MoveTowards(progress, Up ? 1f : 0f, Time.deltaTime / Mathf.Max(1e-3f, span));
@@ -294,7 +316,7 @@ namespace OtterLocomotion
             if (buoyancy == null || !buoyancy.isActiveAndEnabled || water == null || chest == null) return;
             if (follow > 0f) FollowArc(t, follow * available);
             if (w <= 1e-3f) return;
-            float goal = water.SurfaceY + standHeight - (chest.position.y - body.position.y);
+            float goal = buoyancy.SurfaceHeight + standHeight - (chest.position.y - body.position.y);
             // two pushes a beat, the feet half a beat apart; held to the rise and fall rather than against it
             float rise = 0f, riseSpeed = 0f, riseAccel = 0f;
             if (limbs != null && limbs.isActiveAndEnabled && limbs.tread.enabled)

@@ -596,7 +596,7 @@ namespace OtterLocomotion
             public Vector3 palmLocal, fingersLocal;
             public float padReach;
             public Quaternion graspRotation;
-            public Vector3 reachFrom;
+            public Vector3 reachFrom, sendFrom;
             public bool gripping;
             public float scoop, grasp;
             /// <summary>Forepaw: the chest's turn as the water lets the paw follow it (world, ForeFollow) and the chest's
@@ -626,6 +626,7 @@ namespace OtterLocomotion
             /// far it has taken it up (0..1).</summary>
             public float curve, curving;
             public float surfaceFollow, dolphinBend, hindBend;
+            public Vector3 flowBend;
             public float fin;
             public Quaternion previousPalm;
             public bool previousPalmReady;
@@ -827,6 +828,8 @@ namespace OtterLocomotion
         internal float DolphinPaddleBend(LimbId limb) => limbs[(int)limb].dolphinBend;
         /// <summary>Magnitude of the hip path correction applied to this ankle target, in metres.</summary>
         public float HindSweepBend(LimbId limb) => limbs[(int)limb].hindBend;
+        /// <summary>Additional sweep displacement from current shear, in world metres.</summary>
+        public Vector3 FlowBend(LimbId limb) => limbs[(int)limb].flowBend;
         internal float ForeSlip(LimbId limb) => limbs[(int)limb].waterSlip.magnitude;
         internal float InsideBraceWeight(LimbId limb) => limbs[(int)limb].brace;
 
@@ -1384,6 +1387,12 @@ namespace OtterLocomotion
             return joint + Vector3.Slerp(from, wrist - joint, reach) + back * (.56f * controls.BallRadius * under);
         }
 
+        public Vector3 ForePadPosition(LimbId limb)
+        {
+            var l = limbs[(int)limb];
+            return l.valid && l.paw && OtterRig.IsFore(limb) ? PadPoint(l) : Vector3.zero;
+        }
+
         private static Vector3 PadPoint(in Limb l) =>
             l.paw.position + l.paw.TransformDirection(l.fingersLocal + PadDepth * l.palmLocal) * l.padReach;
 
@@ -1395,7 +1404,7 @@ namespace OtterLocomotion
             if (!isActiveAndEnabled || brain == null || !brain.HasLimbGeometry) return;
             float inward = chestRest.inward * Mathf.Deg2Rad;
             bool surfaceRibbon = track != null && track.RibbonSteering;
-            bool onArc = periscope != null && periscope.FollowingArc;
+            bool onArc = periscope != null && (periscope.FollowingArc || periscope.Unwinding);
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1436,11 +1445,14 @@ namespace OtterLocomotion
                         Vector3.Cross(l.fingersLocal, l.palmLocal)) * l.digitsRest : l.digitsRest;
                 float paddle = l.gripping ? 0f : Mathf.Max(engaged, l.fin) * (1f - supine);
                 bool limitTurn = surfaceRibbon || (onArc && !l.gripping) || paddle > 1e-3f;
-                if (limitTurn)
+                // The stroke can finish before the pad reaches its resting angle.
+                // Finish that last turn in chest space unless a grip takes over.
+                if (limitTurn || (l.previousPalmReady && !l.gripping))
                 {
                     Quaternion target = Quaternion.Inverse(l.girdle.rotation) * l.paw.rotation;
                     l.previousPalm = l.previousPalmReady ? FollowPalm(l, target, paddle, Time.deltaTime) : target;
                     l.paw.rotation = l.girdle.rotation * l.previousPalm;
+                    limitTurn |= Quaternion.Angle(l.previousPalm, target) > .1f;
                 }
                 l.previousPalmReady = limitTurn;
                 if (l.gripping)
@@ -1611,6 +1623,7 @@ namespace OtterLocomotion
                 bool busy = fore && holding && l.paw != null;
                 if (busy && !l.gripping)
                     l.reachFrom = l.girdle.InverseTransformPoint(l.paw.position) - l.jointLocal;
+                if (l.gripping && !busy) l.sendFrom = l.currentLocal;
                 l.gripping = busy;
                 if (l.blade != null) l.blade.localPosition = l.bladeHome;
                 float tuck = Tuck(l);
@@ -1711,7 +1724,27 @@ namespace OtterLocomotion
                     Vector3 heel = hip + l.length * (.81f * caudal + .31f * lateral + .37f * ventral);
                     goal = Vector3.Lerp(goal, l.girdle.InverseTransformPoint(heel), .43f * FloatRest);
                 }
+                l.flowBend = Vector3.zero;
                 if (busy) goal = l.girdle.InverseTransformPoint(Grasp(ref l, brain.controls, reach));
+                else if (water && water.Current != null && !(track && track.JumpActive))
+                {
+                    // The route already carries the whole animal downstream. Only the
+                    // difference across the arc loads a planted paw or an extended web.
+                    float engagement = fore ? ForeEngagement(l) * (1f - l.chestFold)
+                        : Mathf.Max(KickEngagement(l.size), Fluke);
+                    float load = Mathf.Lerp(.28f, 1f, Mathf.Max(PowerPulse(st, phase), fore ? l.brace : Fluke));
+                    Vector3 tip = l.girdle.TransformPoint(goal);
+                    Vector3 joint = l.girdle.TransformPoint(l.jointLocal);
+                    Vector3 shear = water.CurrentAt(tip) - water.CurrentAt(transform.position);
+                    if (shear.sqrMagnitude > 1e-10f && engagement > 0f)
+                    {
+                        float exposure = PressWet(tip) * engagement * load * (1 - tuck);
+                        l.flowBend = LimitPlanarSweep(tip - joint, shear * (.22f * exposure), l.length, .12f);
+                        goal += l.girdle.InverseTransformVector(l.flowBend);
+                    }
+                }
+                if (fore && !busy && brain.controls != null && brain.controls.Pickup)
+                    goal = brain.controls.Pickup.FollowThrough(l.sendFrom, goal, l.girdle, l.length);
                 l.grasp = reach;
                 Vector3 before = l.currentLocal;
                 // The reach and gather already ease the target. Further lag lets the
@@ -2159,7 +2192,7 @@ namespace OtterLocomotion
                 free = Vector3.Lerp(free, support, l.brace);
             }
 
-            Vector3 travel = Horizontal(free - l.freeWrist);
+            Vector3 travel = Horizontal(free - l.freeWrist) - (water ? water.CurrentAt(free) * dt : Vector3.zero);
             bool continuous = l.hasFreeWrist && travel.sqrMagnitude < 0.36f * l.length * l.length;
             l.freeWrist = free;
             l.hasFreeWrist = true;
@@ -2357,7 +2390,12 @@ namespace OtterLocomotion
             float standing = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, f.standTime));
             float turnOut = Mathf.Lerp(f.turnOut, f.backTurnOut, brain.Posture.SupineFraction) * Mathf.Deg2Rad;
             Quaternion hipFrame = Quaternion.identity;
-            float cruise = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame) ? track.RibbonPronePose : 0f;
+            bool onPath = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame);
+            // The chest can begin a prone stroke while the hips are still on the
+            // turnover. Use the displayed pelvis until its path sample is valid.
+            bool joining = !onPath && f.enabled && track != null && track.CanJoinProneRibbon
+                && brain.Intent.gait == Gait.ProneTogether && !track.HasJumpWave;
+            float cruise = onPath ? track.RibbonPronePose : joining ? 1f - brain.Posture.SupineFraction : 0f;
             float proneWeb = cruise * (1f - Tread);
             // Leave the entering/exiting shape's kick on its existing setup
             // while the handoff still owns body pace. Take up the stronger
@@ -2391,17 +2429,19 @@ namespace OtterLocomotion
                 Quaternion webAtRest = l.web.rotation;
                 var carriedPose = Quaternion.LookRotation(l.web.TransformDirection(l.toesLocal), l.web.TransformDirection(l.normalLocal));
                 Quaternion rest = LegFrame(l) * l.onLeg;
-                // the web's path through still water as the leg carries it, before its own turn: the turn swings the web
+                // the web's path relative to local water as the leg carries it, before its own turn: the turn swings the web
                 // about the ankle the way it is already going, so pitching it by its posed path would run away
                 Vector3 carried = l.web.TransformPoint(l.centerLocal);
                 float tuck = TuckAt(carried);
-                Vector3 water = l.hasLastCarried ? (carried - l.lastCarried) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
+                Vector3 carriedVelocity = l.hasLastCarried ? (carried - l.lastCarried) / Mathf.Max(1e-4f, Time.deltaTime)
+                    - (water ? water.CurrentAt(carried) : Vector3.zero) : Vector3.zero;
                 l.lastCarried = carried;
                 l.hasLastCarried = true;
-                l.carriedFlow = FlipperPose.FilterFlow(l.carriedFlow, water, f.flowFilterTime, Time.deltaTime);
+                l.carriedFlow = FlipperPose.FilterFlow(l.carriedFlow, carriedVelocity, f.flowFilterTime, Time.deltaTime);
                 FlukePitch(ref l, l.carriedFlow);
                 Vector3 ankleAt = l.end.position;
-                Vector3 flow = l.hasLastAnkle ? (ankleAt - l.lastAnkle) / Mathf.Max(1e-4f, Time.deltaTime) : Vector3.zero;
+                Vector3 flow = l.hasLastAnkle ? (ankleAt - l.lastAnkle) / Mathf.Max(1e-4f, Time.deltaTime)
+                    - (water ? water.CurrentAt(ankleAt) : Vector3.zero) : Vector3.zero;
                 l.lastAnkle = ankleAt;
                 l.hasLastAnkle = true;
                 l.ankleFlow = FlipperPose.FilterFlow(l.ankleFlow, flow, f.flowFilterTime, Time.deltaTime);
@@ -2414,6 +2454,11 @@ namespace OtterLocomotion
                 float jointTime = followTime;
                 if (surface > 1e-3f)
                 {
+                    if (joining)
+                    {
+                        KickAxes(l, out _, out var back, out _, out var belly);
+                        hipFrame = Quaternion.LookRotation(-back, -belly);
+                    }
                     float set = surface * f.surfaceSet;
                     float catchShare = SurfaceWebCatch(l.phase, l.powerFraction);
                     float powerTime = l.powerFraction / Mathf.Max(1e-3f, l.rate);

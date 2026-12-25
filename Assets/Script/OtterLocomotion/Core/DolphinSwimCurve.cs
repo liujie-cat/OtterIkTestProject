@@ -74,10 +74,10 @@ namespace OtterLocomotion
         private static float Blend(float u) => u * u * u * (10f + u * (-15f + 6f * u));
 
         // Reconcile an inherited offset and slope; both are zero at the end.
-        internal static float Carry(float value, float rate, float u)
+        internal static float Carry(float value, float rate, float u, float duration = EntryTime)
         {
             float left = 1f - u;
-            return left * left * (value * (1f + 2f * u) + rate * EntryTime * u);
+            return left * left * (value * (1f + 2f * u) + rate * duration * u);
         }
 
         internal static float CarryRate(float value, float rate, float u)
@@ -114,6 +114,20 @@ namespace OtterLocomotion
             yaw = Mathf.Atan2(heading.x, heading.z);
             CurvatureBL = Mathf.Clamp(curvatureBL, -2.98f, 2.98f);
             BankDeg = Mathf.Clamp(bankDeg, -50f, 50f);
+        }
+
+        internal void TurnAtContact(Vector3 target, float weight, float dt)
+        {
+            if (target == Vector3.zero) return;
+            float error = SteeringError(target);
+            float turn = Mathf.Clamp(error * 5f, -120f, 120f) * weight * dt;
+            yaw += turn * Mathf.Deg2Rad;
+            // Pivot an unfinished coil with the swimmer. Rotating its offset in
+            // Step would otherwise turn the pivot into a sideways impulse.
+            offset = Quaternion.AngleAxis(turn, Vector3.up) * offset;
+            float ease = 1f - Mathf.Exp(-10f * weight * dt);
+            CurvatureBL = Mathf.Lerp(CurvatureBL, 0f, ease);
+            BankDeg = Mathf.Lerp(BankDeg, 0f, ease);
         }
 
         /// <returns>The ribbon chord in body lengths, from the last point to the next. Its Y is only Coil.</returns>

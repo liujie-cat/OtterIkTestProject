@@ -119,7 +119,7 @@ namespace OtterLocomotion
             if (Standing > 1e-3f) LastJumpReject |= JumpRejectCondition.Standing;
             if (jumpControls != null)
             {
-                if (jumpControls.Gears.Gait != Gait.Dolphin || (waitingForWave && !waitingForWetStroke
+                if (jumpControls.Gears.Gait != Gait.Dolphin || jumpControls.Gears.LeavingWave || (waitingForWave && !waitingForWetStroke
                     && (!jumpControls.GoHeld || !jumpControls.Gears.JumpEligible)))
                     LastJumpReject |= JumpRejectCondition.Gait;
                 if (jumpControls.Gears.Underwater

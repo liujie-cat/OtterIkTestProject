@@ -35,6 +35,7 @@ public class WaterDrag : MonoBehaviour
     [SerializeField] private bool horizontalOnly = true;
 
     private PathRider rider;
+    private Water water;
 
     private void Reset() => rb = GetComponent<Rigidbody>();
 
@@ -44,7 +45,11 @@ public class WaterDrag : MonoBehaviour
         rider = rb != null ? rb.GetComponent<PathRider>() : null;
     }
 
-    private void Start() => rider = rb != null ? rb.GetComponent<PathRider>() : null;
+    private void Start()
+    {
+        rider = rb != null ? rb.GetComponent<PathRider>() : null;
+        water = FindFirstObjectByType<Water>();
+    }
 
     private void FixedUpdate()
     {
@@ -52,7 +57,7 @@ public class WaterDrag : MonoBehaviour
         bool onCurve = rider != null && rider.FollowingCurve;
 
         // Velocity drag
-        Vector3 v = rb.velocity;
+        Vector3 v = rb.velocity - (water ? water.CurrentAt(rb.position) : Vector3.zero);
         if (horizontalOnly) v.y = 0f;
 
         float linearDrag = Mathf.Max(0f, linear), quadraticDrag = Mathf.Max(0f, quadratic);

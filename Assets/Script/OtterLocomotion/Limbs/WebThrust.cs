@@ -215,7 +215,8 @@ namespace OtterLocomotion
             bool hasHipStation = track != null && track.TryHipSweep(0f, out hip, out _);
             float ribbon = onRibbon ? Mathf.Max(Mathf.Max(track.SurfacePronePose, diving), track.BackstrokeWeight) : 0f;
             float hipsLying = Mathf.Max(Mathf.Max(lying, trailing), Mathf.Max(diving, ribbon));
-            Vector3 moved = pivot - previousPivot, across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
+            Vector3 moved = pivot - previousPivot - dt * (water ? water.CurrentAt(pivot) : Vector3.zero);
+            Vector3 across = Vector3.ProjectOnPlane(moved, Vector3.up) - heading * Vector3.Dot(moved, heading);
             Vector3 glide = Vector3.up * (Mathf.Max(diving, lying) * moved.y) + lying * across;
             // standing up in the water and lying back down (Periscope), the hips swing down under the chest and back
             // up, carrying the legs round with them: no stroke of theirs either, as far as the hips' own turn and travel
@@ -255,6 +256,7 @@ namespace OtterLocomotion
                 Vector3 p = w.bone.TransformPoint(w.centerLocal);
                 Vector3 n = w.bone.TransformDirection(w.normalLocal).normalized;
                 Vector3 from = previousPivot + swing * (w.previous - previousPivot) + glide + carried;
+                if (water) from += water.CurrentAt(p) * dt;
                 from = hang + stand * (from - hang);
                 from = rollAbout + roll * (from - rollAbout);
                 Vector3 ankle = w.ankle != null ? w.ankle.position : p;
@@ -406,7 +408,7 @@ namespace OtterLocomotion
         {
             if (push <= 0f || weight <= 0f) return push;
             float length = controls.BodyLength;
-            float pace = Vector3.ProjectOnPlane(body.GetPointVelocity(body.position), Vector3.up).magnitude / length;
+            float pace = Vector3.ProjectOnPlane(body.GetPointVelocity(body.position) - controls.WaterVelocity, Vector3.up).magnitude / length;
             float target = controls.Gears.SpeedBL;
             float room = target > 0f ? Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.80f * target, 1.09f * target, pace)) : 0f;
             float delivered = Mathf.Min(push, 8f * length * body.mass * Time.fixedDeltaTime * room);

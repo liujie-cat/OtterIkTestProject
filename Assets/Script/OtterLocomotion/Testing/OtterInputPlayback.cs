@@ -18,7 +18,7 @@ namespace OtterLocomotion.Testing
     public class OtterInputPlayback : MonoBehaviour, OtterControls.IInput, OtterControls.IJumpInput
     {
         /// <summary>Go and Steer pick the otter up first with a press of the go key if it is not picked up yet.</summary>
-        public enum Action { Idle, Go, GoHold, Steer, Back, BackHold, Dive, DiveHold, Jump }
+        public enum Action { Idle, Go, GoHold, Steer, Back, BackHold, Dive, DiveHold, Jump, Lookout }
 
         [Serializable]
         public struct Segment
@@ -43,7 +43,7 @@ namespace OtterLocomotion.Testing
                 this.sweepDegPerSec = sweepDegPerSec;
             }
 
-            public bool Points => action == Action.Go || action == Action.GoHold || action == Action.Steer || action == Action.Jump;
+            public bool Points => action == Action.Go || action == Action.GoHold || action == Action.Steer || action == Action.Jump || action == Action.Lookout;
         }
 
         public OtterControls controls;
@@ -85,7 +85,7 @@ namespace OtterLocomotion.Testing
         public static List<Segment> BaselineScript() => new List<Segment>
         {
             new Segment("parked: idle", 1.0f, Action.Idle),
-            new Segment("parked: pick it up, steer left 90, small arc", 2.5f, Action.Steer, -90f),
+            new Segment("lookout: steer left 90, small arc", 2.5f, Action.Lookout, -90f),
             new Segment("parked: go, slow", 3.0f, Action.Go, -90f),
             new Segment("slow: straight on the back", 2.5f, Action.Idle),
             new Segment("slow: steer right 90", 3.0f, Action.Steer, 0f),
@@ -104,7 +104,7 @@ namespace OtterLocomotion.Testing
         public static List<Segment> TurnScript() => new List<Segment>
         {
             new Segment("parked: rest", 1.0f, Action.Idle),
-            new Segment("parked: small left 20", 1.5f, Action.Steer, -20f),
+            new Segment("lookout: small left 20", 1.5f, Action.Lookout, -20f),
             new Segment("parked: small right 20", 1.5f, Action.Steer, 0f),
             new Segment("parked: large right 120", 2.5f, Action.Steer, 120f),
             new Segment("parked: large left 160", 3.0f, Action.Steer, -40f),
@@ -244,21 +244,19 @@ namespace OtterLocomotion.Testing
         };
 
         /// <summary>
-        /// Standing up in the water: picked up parked, it stands up and looks about, turning after the pointer a little
-        /// and a long way round; the go key lays it back on its back to swim slowly and the back key stands it up again;
-        /// it dives from there and back at the surface stands up again; let go, it lies back on its back.
+        /// Double-tap back to look around from rest, backstroke and a resurfaced cruise.
         /// </summary>
         public static List<Segment> PeriscopeScript() => new List<Segment>
         {
             new Segment("parked: idle", 1.0f, Action.Idle),
-            new Segment("parked: pick it up, it stands up", 3.0f, Action.Steer, 0f),
+            new Segment("parked: double back to look around", 3.0f, Action.Lookout, 0f),
             new Segment("upright: look right 40", 2.0f, Action.Steer, 40f),
             new Segment("upright: turn left 150", 3.5f, Action.Steer, -110f),
             new Segment("upright: go, it lies back to swim slowly", 3.0f, Action.Go, -110f),
-            new Segment("slow: back, it stands up again", 3.0f, Action.Back),
+            new Segment("slow: double back to stand up again", 3.0f, Action.Lookout, -110f),
             new Segment("upright: dive", 3.0f, Action.Dive),
             new Segment("under: dive, back up", 4.0f, Action.Dive),
-            new Segment("upright: at the surface again", 2.5f, Action.Idle),
+            new Segment("cruise: double back to look around", 2.5f, Action.Lookout, -110f),
             new Segment("upright: back, let go, it lies on its back", 2.5f, Action.Back),
         };
 
@@ -419,6 +417,7 @@ namespace OtterLocomotion.Testing
             Back = s.action switch
             {
                 Action.Back => InTap(lead),
+                Action.Lookout => InTap(lead) || InTap(lead + tap + gap),
                 Action.BackHold => holdOn || u >= lead,
                 _ => false,
             };

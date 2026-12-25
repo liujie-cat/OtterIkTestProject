@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace OtterLocomotion
 {
-    /// <summary>Visual-only animation of the unselected otter resting on its back.</summary>
+    /// <summary>Visual-only breathing and rocking while the otter rests on its back.</summary>
     [DefaultExecutionOrder(380)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(OtterControls), typeof(Rigidbody))]
@@ -75,8 +75,8 @@ namespace OtterLocomotion
         {
             if (brain == null || water == null || !controls.isActiveAndEnabled) return false;
             GearMachine gears = controls.Gears;
-            if (gears.Gear != Gear.Park || gears.Selected || gears.Braking || gears.Diving || gears.Underwater
-                || controls.GoHeld || controls.BackHeld || controls.DiveHeld || controls.HoldingBall
+            if (gears.Gear != Gear.Park || gears.Upright || gears.Braking || gears.Diving || gears.Underwater
+                || controls.GoHeld || controls.BackHeld || controls.DiveHeld || controls.HoldingBall || controls.SwimmingToBall
                 || controls.DivePath.DivingOrSurfacing || brain.Posture.Current != Posture.Supine || brain.Posture.IsFlipping
                 || track != null && (track.OnPostureManeuver || track.HasJumpWave))
                 return false;

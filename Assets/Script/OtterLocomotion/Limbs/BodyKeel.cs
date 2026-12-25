@@ -21,6 +21,7 @@ namespace OtterLocomotion
         private Rigidbody body;
         private Transform head;
         private PathRider rider;
+        private Water water;
 
         private void Awake() => body = GetComponent<Rigidbody>();
 
@@ -28,6 +29,7 @@ namespace OtterLocomotion
         {
             head = OtterRig.FindActiveBone(transform, OtterRig.Head);
             rider = GetComponent<PathRider>();
+            water = FindFirstObjectByType<Water>();
         }
 
         private void FixedUpdate()
@@ -37,7 +39,7 @@ namespace OtterLocomotion
             Vector3 centre = body.worldCenterOfMass;
             Vector3 at = head != null ? Vector3.Lerp(centre, head.position, pivot) : centre;
             at.y = centre.y;
-            float slip = Vector3.Dot(body.GetPointVelocity(at), side);
+            float slip = Vector3.Dot(body.GetPointVelocity(at) - (water ? water.CurrentAt(at) : Vector3.zero), side);
             body.AddForce(-side * (slip * sidewaysDamping * body.mass), ForceMode.Force);
         }
     }
