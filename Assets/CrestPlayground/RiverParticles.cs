@@ -49,13 +49,14 @@ namespace OtterLocomotion.Playground
         public void Splash(Vector3 p, Vector3 drift, float energy, bool airborne)
         {
             p.y = river.Height(p);
-            for (int i = 0; i < Mathf.RoundToInt(energy * 9); i++)
+            int count = Mathf.RoundToInt(energy * 6);
+            for (int i = 0; i < count; i++)
             {
-                Vector3 v = Spread(.38f) + drift * .22f;
+                Vector3 v = Spread(.26f) + drift * .2f;
                 if (airborne)
-                    Add(Kind.Spray, p + Spread(.029f), v + Vector3.up * Range(.38f, 1.12f) * Mathf.Sqrt(energy),
-                        Range(.003f, .011f), .6f);
-                Add(Kind.Foam, p + Spread(.044f), v * .4f, Range(.005f, .017f), Range(.36f, .94f));
+                    Add(Kind.Spray, p + Spread(.022f), v + Vector3.up * Range(.32f, .85f) * Mathf.Sqrt(energy),
+                        Range(.002f, .0065f), .48f);
+                Add(Kind.Foam, p + Spread(.032f), v * .34f, Range(.003f, .010f), Range(.23f, .62f));
             }
         }
 

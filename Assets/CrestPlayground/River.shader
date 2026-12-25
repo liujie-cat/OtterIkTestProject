@@ -44,18 +44,18 @@ Shader "Otter/Crest River"
                     if (source.w <= 0 || age > 1.16) continue;
                     float4 f = _Flow[j];
                     float2 d = p.xz - source.xy;
-                    float radius = f.z + age * .385;
+                    float radius = f.z + age * .32;
                     if (dot(d,d) > (radius + .12) * (radius + .12)) continue;
                     float dist = max(.001, length(d));
                     float facing = saturate(1 - length(f.xy) + dot(f.xy, d / dist));
                     float power = source.w * saturate(1 - age / 1.16) * (.16 + .84 * facing);
-                    float q = (dist - radius) * 34;
+                    float q = (dist - radius) * 42;
                     float rim = exp2(-q*q);
                     float trough = exp2(-(q+1.55)*(q+1.55));
-                    wave.y += power * .012 * (rim - .66 * trough);
-                    slope -= power * d / dist * .28 * (q * rim - .66 * (q+1.55) * trough);
+                    wave.y += power * .008 * (rim - .66 * trough);
+                    slope -= power * d / dist * .19 * (q * rim - .66 * (q+1.55) * trough);
                     crest = max(crest, power * rim);
-                    foam = max(foam, power * f.w * (rim + .4 * trough));
+                    foam = max(foam, power * f.w * rim * saturate(1 - age * 1.85));
                 }
                 p.y += wave.y;
                 o.pos = TransformWorldToHClip(p);
@@ -101,9 +101,12 @@ Shader "Otter/Crest River"
                 float2 delta = TransformWorldToView(i.world).xy - TransformWorldToView(_Swimmer.xyz).xy;
                 float clear = _Swimmer.w * (1 - smoothstep(.29,.60,length(delta)));
                 shine *= smoothstep(.95,1.18,depth) * (1-clear);
-                float contact = (1-smoothstep(.005,.023,depth)) * (.38+.62*fleck);
-                float white = max(contact,.68*i.white.x + i.white.y * (.27 + fleck));
-                white = saturate(smoothstep(.04,.95,white) * (.52 + .63 * fleck) + shine);
+                // Keep the travelling ripple after the broken surface foam dissolves.
+                float glints = smoothstep(.38,.79,fleck);
+                float contact = (1-smoothstep(.003,.017,depth)) * (.14 + .46*glints);
+                color += i.white.x * float3(.014,.065,.064) * (.55 + .45*fleck);
+                float white = max(contact, i.white.x * .13 + i.white.y * (.14 + .61*glints));
+                white = saturate(white + shine);
                 color = lerp(color,float3(.84,1,.94),white);
                 float opacity = .29+.41*smoothstep(.94,1.23,depth);
                 return half4(color,lerp(lerp(opacity,.24,clear),.97,white));

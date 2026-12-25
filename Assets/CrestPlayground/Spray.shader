@@ -22,7 +22,7 @@ Shader "Otter/River Spray"
                     o.data = corner;
                     return o;
                 }
-                float aspect = corner.z < .5 ? 1.37 : corner.z > 1.5 ? 1 : .49;
+                float aspect = corner.z < .5 ? 1.18 : corner.z > 1.5 ? 1 : .55;
                 view.xy += corner.xy * float2(1,aspect);
                 o.pos = mul(UNITY_MATRIX_P,float4(view,1));
                 o.data = float4(sign(corner.xy), corner.zw);
@@ -45,6 +45,13 @@ Shader "Otter/River Spray"
                 {
                     alpha *= saturate(.13 + .74*smoothstep(.46,.75,radius) + sparkle);
                     tint = lerp(float3(.29,.94,1),1,saturate(sparkle+uv.y));
+                }
+                else
+                {
+                    // Translucent flecks with a small, brighter edge on the lit side.
+                    float foam = step(.5,i.data.z);
+                    alpha *= lerp(.72,.49,foam) * (.8 + .32*sparkle);
+                    tint = lerp(tint,float3(.59,.93,.92),foam * saturate(.7-uv.y));
                 }
                 return half4(tint, alpha * i.data.w);
             }

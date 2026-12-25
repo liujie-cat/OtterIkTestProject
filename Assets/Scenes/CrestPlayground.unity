@@ -1219,6 +1219,11 @@ PrefabInstance:
       propertyPath: floatBallDemo
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 7889866950994361095, guid: af9d7f57704effa45868ed21c66315f0,
+        type: 3}
+      propertyPath: contactLayers.m_Bits
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 9168428576822680048, guid: af9d7f57704effa45868ed21c66315f0,
         type: 3}
       propertyPath: rhythmSettings.kickPushTime

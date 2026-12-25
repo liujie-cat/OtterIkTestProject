@@ -181,6 +181,10 @@ namespace OtterLocomotion.EditorTools
             Check("快速按两下 W：选中加慢游，全程仰着，不站，正常转向", s.gears.Gear == Gear.Slow && s.Supine
                 && !s.StoodUp && s.Rolls == 0 && tookAimAtStart, s);
 
+            s = new Sim().Run(.10f, go: true).Wait(.32f).Go();
+            Check("间隔约 0.42 秒按两次 W，直接仰泳，途中没有起身再翻回的动作",
+                s.gears.Gear == Gear.Slow && s.Supine && !s.StoodUp && s.Rolls == 0, s);
+
             s = new Sim().Go().Go().Go().Wait(0.5f);
             Check("快速按三下 W：选中、慢游、巡航，中间一直仰着，最后只翻一次成俯身", s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone && !s.StoodUp && s.Rolls == 1, s);
 
@@ -433,7 +437,8 @@ namespace OtterLocomotion.EditorTools
             s.Back().Guide(s.settings.aimFade + 0.05f, Head + Vector3.right);
             Check("停驻点 S 解除选中：瞄准淡出，光标不再引导", !s.gears.Selected && s.gears.AimBlend == 0f && Vector3.Angle(s.gears.Heading, Vector3.left) < 1f, s);
 
-            s = new Sim().Go().Guide(0.2f, Head + Vector3.left);
+            s = new Sim().Go();
+            s.Guide(s.settings.standDelay, Head + Vector3.left);
             Check("选中停驻时引导大角度转弯：带一点漂移", s.gears.SpeedBL == s.settings.parkDriftBL, s);
 
             s.Back();

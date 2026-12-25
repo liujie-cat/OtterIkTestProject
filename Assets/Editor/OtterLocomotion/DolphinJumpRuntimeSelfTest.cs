@@ -1777,7 +1777,8 @@ namespace OtterLocomotion.EditorTools
             // Bound the added baseline motion separately from the steep dive's natural vertical travel.
             float span = (float)typeof(PathRider).GetField("recoveryBaselineLength", Instance).GetValue(f.rider);
             float maxBaselineSlope = 1.875f * Mathf.Abs(f.rider.middle - before) / span;
-            f.Input(GestureKind.BackPress, GestureKind.BackRelease, GestureKind.DivePress);
+            // Space consumes a simultaneous S. Release the launch W to dive off the wave.
+            f.Input(GestureKind.GoRelease, GestureKind.DivePress);
             Set(f.rider.animator, "<Fluke>k__BackingField", 0f);
             Require(f.controls.Gears.Diving && f.controls.Gears.Gait != Gait.Dolphin, "first ordinary input did not request a dive off-gait");
             for (int i = 0; i < 65; i++)

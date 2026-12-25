@@ -1398,7 +1398,7 @@ namespace OtterLocomotion
             if (!isActiveAndEnabled || brain == null || !brain.HasLimbGeometry) return;
             float inward = chestRest.inward * Mathf.Deg2Rad;
             bool surfaceRibbon = track != null && track.RibbonSteering;
-            bool onArc = periscope != null && periscope.FollowingArc;
+            bool onArc = periscope != null && (periscope.FollowingArc || periscope.Unwinding);
             for (int i = 0; i < OtterRig.LimbCount; i++)
             {
                 ref var l = ref limbs[i];
@@ -1439,11 +1439,14 @@ namespace OtterLocomotion
                         Vector3.Cross(l.fingersLocal, l.palmLocal)) * l.digitsRest : l.digitsRest;
                 float paddle = l.gripping ? 0f : Mathf.Max(engaged, l.fin) * (1f - supine);
                 bool limitTurn = surfaceRibbon || (onArc && !l.gripping) || paddle > 1e-3f;
-                if (limitTurn)
+                // The stroke can finish before the pad reaches its resting angle.
+                // Finish that last turn in chest space unless a grip takes over.
+                if (limitTurn || (l.previousPalmReady && !l.gripping))
                 {
                     Quaternion target = Quaternion.Inverse(l.girdle.rotation) * l.paw.rotation;
                     l.previousPalm = l.previousPalmReady ? FollowPalm(l, target, paddle, Time.deltaTime) : target;
                     l.paw.rotation = l.girdle.rotation * l.previousPalm;
+                    limitTurn |= Quaternion.Angle(l.previousPalm, target) > .1f;
                 }
                 l.previousPalmReady = limitTurn;
                 if (l.gripping)
@@ -2378,7 +2381,12 @@ namespace OtterLocomotion
             float standing = 1f - Mathf.Exp(-Time.deltaTime / Mathf.Max(1e-3f, f.standTime));
             float turnOut = Mathf.Lerp(f.turnOut, f.backTurnOut, brain.Posture.SupineFraction) * Mathf.Deg2Rad;
             Quaternion hipFrame = Quaternion.identity;
-            float cruise = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame) ? track.RibbonPronePose : 0f;
+            bool onPath = f.enabled && track != null && track.TrySurfaceHipFrame(out hipFrame);
+            // The chest can begin a prone stroke while the hips are still on the
+            // turnover. Use the displayed pelvis until its path sample is valid.
+            bool joining = !onPath && f.enabled && track != null && track.CanJoinProneRibbon
+                && brain.Intent.gait == Gait.ProneTogether && !track.HasJumpWave;
+            float cruise = onPath ? track.RibbonPronePose : joining ? 1f - brain.Posture.SupineFraction : 0f;
             float proneWeb = cruise * (1f - Tread);
             // Leave the entering/exiting shape's kick on its existing setup
             // while the handoff still owns body pace. Take up the stronger
@@ -2437,6 +2445,11 @@ namespace OtterLocomotion
                 float jointTime = followTime;
                 if (surface > 1e-3f)
                 {
+                    if (joining)
+                    {
+                        KickAxes(l, out _, out var back, out _, out var belly);
+                        hipFrame = Quaternion.LookRotation(-back, -belly);
+                    }
                     float set = surface * f.surfaceSet;
                     float catchShare = SurfaceWebCatch(l.phase, l.powerFraction);
                     float powerTime = l.powerFraction / Mathf.Max(1e-3f, l.rate);

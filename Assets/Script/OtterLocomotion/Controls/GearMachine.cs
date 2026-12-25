@@ -43,7 +43,7 @@ namespace OtterLocomotion
         public float diveSpeedBL = 1.85f;
 
         [Header("Standing")]
-        [Tooltip("Time parked and selected at the surface before beginning to stand. Rising from its back, it picks up the pointer once upright. Pressing go again meanwhile still shifts into swimming; back lets it go.")]
+        [Tooltip("Time parked before rising. A short selection tap waits from release for the next tap. Holding go or stopping from a swim counts from entering Park.")]
         public float standDelay = 0.3f;
 
         [Header("Aim")]
@@ -255,6 +255,10 @@ namespace OtterLocomotion
                         }
                         break;
                     case GestureKind.GoRelease:
+                        // A selection tap often starts a sequence. Give the player a
+                        // full interval between taps. Never restart an active rise.
+                        if (goGear == Gear.Park && !goHeld && StandsParked && !standing)
+                            parkedSince = time;
                         goHeld = false;
                         goGear = null;
                         if (!Accelerating) break;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace OtterLocomotion
 {
@@ -92,6 +93,8 @@ namespace OtterLocomotion
         public KeyCode grabKey = KeyCode.Q;
 
         [Header("Body")]
+        [Tooltip("Block only motion into solid colliders on these layers. Select Nothing to disable.")]
+        public LayerMask contactLayers;
         [Tooltip("Time for the body's turning to follow the brain's yaw rate target (s).")]
         public float turnResponse = 0.1f;
         [Tooltip("Deceleration while the back key is held (body lengths/s^2).")]
@@ -249,10 +252,15 @@ namespace OtterLocomotion
         private DolphinSwimCurve swimCurve, beforeSwimStep;
         private SwimTrajectoryHandoff ribbonHandoff;
         private Vector3 swimStepOrigin, swimStepChord, swimStepAim, swimAim;
-        private float swimDrivePace, swimStepBL, swimStepRoomBL;
+        private float swimDrivePace, swimStepBL, swimStepRoomBL, projectedLoss;
         private float entryDip, entryDipRate, entryYaw, beforeDip, beforeDrive, beforeEntry;
         private float swimPaddle, swimError, pawLoad;
         private ForepawTurn swimStepSteering;
+        private Collider[] contacts = new Collider[8];
+        private (Vector3 normal, float clearance)[] walls = new (Vector3, float)[8];
+        private float ContactBand => .18f * RibbonLength;
+        private int contactCount;
+        internal bool Blocked { get; private set; }
         private bool swimPointerValid, idlePointerValid, swimPaddling;
         private LimbStrokeAnimator limbs;
         private OtterFloatBall ball;
@@ -296,6 +304,7 @@ namespace OtterLocomotion
         {
             if (body == null) return;
             SwimCurveActive = false;
+            Blocked = false;
             previousCurrent = Vector3.zero;
             SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
             ribbonHandoff = default;
@@ -415,6 +424,7 @@ namespace OtterLocomotion
             if (body == null) return;
             float dt = Time.fixedDeltaTime;
             StepDive(dt);
+            ReadContacts();
             previousCurrent = WaterVelocity;
             if (ball != null && water != null) ball.Step(dt, water.SurfaceY);
             pawLoad = Mathf.Lerp(pawLoad, HoldingBall ? 1f : 0f, 1f - Mathf.Exp(-9f * dt));
@@ -455,6 +465,62 @@ namespace OtterLocomotion
             }
         }
 
+        // Only the space occupied by the swimmer, plus a short easing band. A wall
+        // removes the component into it, never choosing a direction along its face.
+        private void ReadContacts()
+        {
+            contactCount = 0;
+            Blocked = false;
+            if (contactLayers.value == 0 || !machine.Selected || (rider && rider.JumpActive)) return;
+            float stop = .52f * RibbonLength, edge = stop + ContactBand;
+            var scene = gameObject.scene.GetPhysicsScene();
+            int count;
+            while ((count = scene.OverlapSphere(body.position, edge, contacts, contactLayers,
+                QueryTriggerInteraction.Ignore)) == contacts.Length)
+            {
+                Array.Resize(ref contacts, contacts.Length * 2);
+                Array.Resize(ref walls, contacts.Length);
+            }
+            for (int i = 0; i < count; i++)
+            {
+                var c = contacts[i];
+                if (c.attachedRigidbody == body || c.transform.IsChildOf(transform)
+                    || Physics.GetIgnoreLayerCollision(gameObject.layer, c.gameObject.layer)
+                    || c is not (BoxCollider or CapsuleCollider or SphereCollider or MeshCollider { convex: true })) continue;
+                Vector3 away = body.position - c.ClosestPoint(body.position);
+                float gap = away.magnitude;
+                if (gap >= edge || Flat(away).sqrMagnitude < .25f * gap * gap || gap < 1e-5f) continue;
+                walls[contactCount++] = (Flat(away).normalized, gap - stop);
+            }
+        }
+
+        private float WallSupport(Vector3 heading)
+        {
+            float support = 0f;
+            for (int i = 0; i < contactCount; i++)
+            {
+                var (normal, clearance) = walls[i];
+                float into = Mathf.Max(0f, -Vector3.Dot(heading, normal));
+                support = Mathf.Max(support, into * into * Mathf.InverseLerp(ContactBand, 0f, clearance));
+            }
+            return support;
+        }
+
+        internal Vector3 ContactCorrection(Vector3 velocity)
+        {
+            Vector3 correction = Vector3.zero;
+            for (int i = 0; i < contactCount; i++)
+            {
+                var (normal, clearance) = walls[i];
+                // Limit closing speed by the remaining gap. Late kicks can push the
+                // muzzle past the stop, so gently recover only that shortfall.
+                float minimum = Mathf.Min(-10f * clearance, .4f * BodyLength);
+                float speed = Vector3.Dot(velocity + correction, normal);
+                if (speed <= 0f && speed < minimum) correction += normal * (minimum - speed);
+            }
+            return correction;
+        }
+
         private void SteerRibbon(float dt, bool dolphin, bool onBack)
         {
             float length = Mathf.Max(0.1f, RibbonLength);
@@ -466,7 +532,10 @@ namespace OtterLocomotion
             if (!SwimCurveActive || onBack != backstroke || (body.position - swimStepOrigin).sqrMagnitude > 0.25f)
             {
                 backstroke = onBack;
-                Vector3 incoming = speed > 0.05f * length ? horizontal : facing;
+                // A roll against the bank can leave only a lateral slip. It isn't
+                // the heading of the next stroke.
+                Vector3 incoming = speed > 0.05f * length && WallSupport(facing) < .5f ? horizontal : facing;
+                projectedLoss = 0f;
                 entryDip = SwimCurveDip;
                 entryDipRate = SwimCurveDipRate;
                 entryYaw = body.angularVelocity.y;
@@ -497,12 +566,18 @@ namespace OtterLocomotion
             float drive = ribbonHandoff.Drive;
             float paceDrive = ribbonHandoff.PaceDrive;
             swimDrivePace = paceDrive > 0f ? Mathf.MoveTowards(swimDrivePace, wantedPace, 2f * BodyLength * dt) : speed;
-            float swimPace = Mathf.Lerp(speed, swimDrivePace, paceDrive);
+            // Reusing the already projected speed would multiply it by cos(angle)
+            // on every tick of a glide. Restore only the last projection, bounded
+            // by real motion so a swimmer pushing head-on can't store a launch.
+            float swimPace = Mathf.Lerp(speed + Mathf.Min(projectedLoss, speed), swimDrivePace, paceDrive);
+            // Allow a blocked swimmer to pivot without spending forward travel.
+            float support = WallSupport(swimCurve.Heading);
+            if (support > 0f) swimCurve.TurnAtContact(swimAim, support, dt);
             swimStepOrigin = body.position;
             beforeSwimStep = swimCurve;
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
-            swimStepRoomBL = onBack ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
+            swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
             Vector3 aim = machine.Selected ? swimAim : Vector3.zero;
             // Lean into cross-flow a little while the player actively steers. Feed the
             // existing curvature planner, so this can never bypass its joint limits.
@@ -510,7 +585,7 @@ namespace OtterLocomotion
             {
                 Vector3 across = Vector3.ProjectOnPlane(current, aim);
                 float pace = Mathf.Max(.3f * length, wantedPace);
-                aim = (aim - Vector3.ClampMagnitude(.38f * across / pace, .22f)).normalized;
+                aim = (aim - (1f - support) * Vector3.ClampMagnitude(.38f * across / pace, .22f)).normalized;
             }
             swimStepAim = aim != Vector3.zero ? aim : swimCurve.Heading;
             swimError = swimCurve.SteeringError(swimStepAim);
@@ -543,8 +618,8 @@ namespace OtterLocomotion
             SwimCurveBaseYawRate = swimCurve.CurvatureBL * swimPace / length * Mathf.Rad2Deg;
             Vector3 w = body.angularVelocity;
             const float maxCorrection = 720f;
-            float yaw = swimStepChord.sqrMagnitude > 1e-12f
-                ? Mathf.Clamp(Vector3.SignedAngle(facing, swimStepChord, Vector3.up) / dt, -maxCorrection, maxCorrection) * Mathf.Deg2Rad : 0f;
+            Vector3 tangent = swimStepChord.sqrMagnitude > 1e-12f ? swimStepChord : support > 0f ? swimCurve.Heading : facing;
+            float yaw = Mathf.Clamp(Vector3.SignedAngle(facing, tangent, Vector3.up) / dt, -maxCorrection, maxCorrection) * Mathf.Deg2Rad;
             // The roll may leave the root still facing away from its travel.
             // Keep that incoming chord and start steering it immediately, but
             // let the root catch up without spending the entire angle in one tick.
@@ -554,7 +629,11 @@ namespace OtterLocomotion
             Vector3 orbit = Quaternion.AngleAxis(w.y * dt * Mathf.Rad2Deg, Vector3.up) * com - com;
             // Swim, pitch and turn in the water frame. Only the world chord gets drift.
             groundChord = swimStepChord + current * dt;
-            body.velocity = (groundChord + Flat(orbit)) / dt + Vector3.up * velocity.y;
+            Vector3 correction = ContactCorrection(groundChord / dt);
+            projectedLoss = correction == Vector3.zero ? 0f
+                : Mathf.Max(0f, Mathf.Min(swimPace, wantedPace) - (swimStepChord / dt + correction).magnitude);
+            Blocked = correction.sqrMagnitude > 1e-8f || support > .01f;
+            body.velocity = (groundChord + Flat(orbit)) / dt + correction + Vector3.up * velocity.y;
             SwimCurveYawRate = w.y * Mathf.Rad2Deg;
             body.angularVelocity = w;
         }

@@ -29,7 +29,7 @@ namespace OtterLocomotion.Playground
         void OnEnable() => water.Current = this;
         void OnDisable()
         {
-            if (water && water.Current == this) water.Current = null;
+            if (water && ReferenceEquals(water.Current, this)) water.Current = null;
         }
 
         Vector3 TargetVelocity()

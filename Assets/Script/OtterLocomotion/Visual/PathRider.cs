@@ -801,7 +801,14 @@ namespace OtterLocomotion
                 && brain.Posture.Current == Posture.Supine && WaitingForDolphinTurnover;
             if (!fresh && !beginTurnover && brain.Posture.Current != rolledTo)
             {
-                if (inPlace) BeginRoll(speed);
+                if (rolling && rollStanding && periscope && periscope.Unwinding && rolledTo == Posture.Prone)
+                {
+                    // Reverse the same roll once the physics posture catches up.
+                    // Starting another roll here would reset its velocity and side.
+                    (rollFrom, rolledOver) = (rolledOver, rollFrom);
+                    rolledTo = Posture.Supine;
+                }
+                else if (inPlace) BeginRoll(speed);
                 else BeginManeuver(chest);
             }
             if (maneuvering) return;
@@ -815,10 +822,21 @@ namespace OtterLocomotion
                 float slack = (brain.controls != null ? brain.controls.gears.maneuverSpeedBL * BodyLength : Cruise) - speed;
                 if (slack > 0f) path.Settle(180f * slack / (0.5f * Mathf.PI * rollDiameterBL * BodyLength) * dt);
             }
-            if (!fresh && !following && !leavingTurnover)
+            bool contact = following && swim.Blocked;
+            if (!fresh && contact)
+            {
+                // A sideways shuffle carries the body together. Feeding that delta
+                // into the spine as forward travel would bend it through a right angle.
+                Vector3 slide = went - Heading * Mathf.Max(0f, Vector3.Dot(went, Heading));
+                path.Shift(slide);
+                centre += slide;
+                went -= slide;
+                step = went.magnitude;
+            }
+            if (!fresh && (!following || contact) && !leavingTurnover)
             {
                 Vector3 current = Flat(centreFrame * Vector3.forward);
-                // Only free pivots move the old samples with the root. Swimming keeps its travelled arc.
+                // A stationary or wall-supported pivot carries the recorded spine with it.
                 Quaternion carry = CarryHeadingTurn(current, Heading, step, turnRadiusBL * BodyLength);
                 if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
                 {
@@ -974,9 +992,11 @@ namespace OtterLocomotion
         // circle's bend where it goes slow. The roll at the chest
         private float RollOn(float step, float w, float dt)
         {
-            rollThrough = rollStanding && periscope != null && periscope.FollowingArc
-                ? Mathf.Max(rollThrough, periscope.RollProgress)
-                : Mathf.Min(1f, rollThrough + rollPace * dt);
+            if (rollStanding && periscope && periscope.Unwinding)
+                rollThrough = rolledTo == Posture.Supine ? 1f - periscope.RollProgress : periscope.RollProgress;
+            else if (rollStanding && periscope && periscope.FollowingArc)
+                rollThrough = Mathf.Max(rollThrough, periscope.RollProgress);
+            else rollThrough = Mathf.Min(1f, rollThrough + rollPace * dt);
             float roll = Mathf.Lerp(rollFrom, rolledOver, Screw.Ease(rollThrough));
             float whole = step > 1e-6f ? 1f - rollReach : 1f;
             path.Roll(whole * (roll - path.Present.roll));
@@ -1074,6 +1094,14 @@ namespace OtterLocomotion
                 // Grow the tracking force into the curve instead of correcting that gap in one tick.
                 float join = Screw.Ease(Mathf.Clamp01(travelled / (0.23f * BodyLength)));
                 accel = Vector3.ClampMagnitude(accel, 9f * BodyLength) * join;
+            }
+            if (controls)
+            {
+                // Let the roll finish at the wall without forcing the root through it.
+                Vector3 free = Flat(body.velocity + accel * dt);
+                Vector3 correction = controls.ContactCorrection(free);
+                if (correction != Vector3.zero) path.Shift(correction * dt);
+                accel += correction / dt;
             }
             body.AddForce(Flat(accel) * body.mass, ForceMode.Force);
             if (buoyancy != null && buoyancy.isActiveAndEnabled)
