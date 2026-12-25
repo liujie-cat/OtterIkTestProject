@@ -10,7 +10,7 @@ namespace OtterLocomotion
     /// (GearMachine), which set the gait, heading and speed the brain swims to; a jump, each shift, picking the otter
     /// up or letting it go, the dives and the duck dive's kick go out as Control events. The go key picks it up and
     /// shifts up, held cruising it sprints, and the jump key jumps while it is held in the dolphin wave; the back key shifts down and, parked,
-    /// lets it go, and held it brakes to a stop and lets it go. The mouse points along the water plane in the ribbon
+    /// lets it go. A double tap enters lookout, and a hold brakes to a stop and lets it go. The mouse points along the water plane in the ribbon
     /// view (or through the old back-height ring in other views). The dive key sends it under along its way through the depth (DivePath),
     /// deeper while held, and a tap under water brings it back up; both feet kick as the duck dive's hips go over.
     /// Turns the body toward the heading at the brain's yaw rate target (through a maneuver PathRider turns it to face
@@ -162,6 +162,7 @@ namespace OtterLocomotion
         internal float PickupRoll => ball?.Roll ?? 0f;
         internal float CarryLift => .17f * BodyLength * Mathf.SmoothStep(0f, 1f, pawLoad);
         public bool HasFloatBall => ball != null;
+        internal float LookoutWeight => periscope && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
         public bool CanThrowBall => ball?.Gathered == true && water != null && GripCentre.y > water.SurfaceY;
         public Vector3 FloatBallPosition => HoldingBall ? ball.CarriedPosition(GripCentre, chest.rotation) : ball?.Position ?? Vector3.zero;
         public string FloatBallStatus => !HoldingBall ? ball?.Status : !ball.Gathered ? "Drawing ball to chest"

@@ -1701,8 +1701,8 @@ namespace OtterLocomotion.EditorTools
                 Periscope periscope = null;
                 if (upright)
                 {
-                    f.controls.gears.standDelay = 0f;
-                    f.Input(GestureKind.BackPress, GestureKind.BackRelease, GestureKind.BackPress);
+                    f.Input(GestureKind.BackPress, GestureKind.BackRelease);
+                    f.Input(GestureKind.BackPress, GestureKind.BackRelease);
                     periscope = f.body.gameObject.AddComponent<Periscope>();
                     Set(periscope, "body", f.body);
                     Set(periscope, "buoyancy", buoyancy);
@@ -1822,6 +1822,8 @@ namespace OtterLocomotion.EditorTools
             PathPoint old = f.path.Sample(-0.08f);
             float travelled = f.path.Travelled;
             f.Input(GestureKind.BackPress, GestureKind.BackRelease);
+            // Resolve the single tap on the input clock before the first physics step.
+            for (float wait = 0f; wait <= f.controls.gears.lookoutWindow; wait += .11f) f.Input();
             var brain = f.body.GetComponent<OtterLocomotionBrain>();
             brain.Posture.Step(f.controls.Gears.Posture, "first ordinary tick", 0f);
             Require(brain.Posture.Current == Posture.Supine, "did not request the next posture");

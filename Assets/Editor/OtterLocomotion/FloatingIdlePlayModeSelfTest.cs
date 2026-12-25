@@ -117,12 +117,12 @@ namespace OtterLocomotion.EditorTools
                     SampleIdle(time);
                     return;
                 }
-                // Select with a large off-axis aim. Change sides mid-rise to
+                // Request lookout with a large off-axis aim. Change sides mid-rise to
                 // verify the first upright look uses the live pointer.
                 float after = time - GoAt;
                 if (after < 1.75f) Point(after < 0.55f ? -1.4f : 1.4f);
-                input.Go = after < 0.88f;
-                input.Back = after is >= 1.75f and < 2.5f;
+                input.Go = false;
+                input.Back = DoubleBack(after) || after is >= 1.75f and < 2.5f;
                 if (after < 1.75f && controls.Gears.Selected) SampleStand();
                 if (after is >= 1.75f and < 3f) SampleRecline();
                 if (after is >= 0.32f and < 1.25f)
@@ -192,13 +192,15 @@ namespace OtterLocomotion.EditorTools
                 exitRoll = Mathf.Max(exitRoll, brain.Posture.SupineFraction);
         }
 
-        // Repeat the departure with forward input, then park while still
+        static bool DoubleBack(float t) => t is >= 0f and < .08f or >= .18f and < .26f;
+
+        // Repeat the departure with forward input, then request lookout while still
         // moving. A swim must travel farther than an unselected drift.
         static void SampleSwimAndStop(float t)
         {
             Point(null);
-            input.Go = t < .12f || t is >= 1.8f and < 1.92f;
-            input.Back = t is >= 3.6f and < 3.72f;
+            input.Go = t is >= 1.8f and < 1.92f;
+            input.Back = DoubleBack(t) || DoubleBack(t - 3.6f);
             if (t < .1f) drifted |= brain.Posture.SupineFraction > .95f && periscope.Weight == 0f;
             if (t < 1.8f) swimStart = chest.position;
             else if (t < 2.7f)

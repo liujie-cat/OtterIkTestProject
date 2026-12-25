@@ -1590,7 +1590,11 @@ namespace OtterLocomotion
             bool dolphin = swim.Gears.Gait == Gait.Dolphin;
             bool sameRoute = surfaceGaitEntry == swim.RibbonEntryId;
             if (!sameRoute) surfaceHandoffDuration = 0f;
-            if ((sameRoute && dolphin != surfaceGaitDolphin) || (wasFollowingJumpWave && !dolphin))
+            // Holding W through a roll can enter Dolphin before the hips leave
+            // the old path. Carry the chest height and pitch into the first wave
+            // just as we do when the same change starts in settled cruise.
+            bool rollIntoWave = !sameRoute && dolphin && trailing && dive?.Under != true;
+            if (rollIntoWave || (sameRoute && dolphin != surfaceGaitDolphin) || (wasFollowingJumpWave && !dolphin))
             {
                 // Sample the body, not the old wave phase. A renewed press of W
                 // starts from the current height and tangent of this same route.

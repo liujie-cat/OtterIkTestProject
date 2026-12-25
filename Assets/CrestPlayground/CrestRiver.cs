@@ -129,7 +129,7 @@ namespace OtterLocomotion.Playground
         void LateUpdate()
         {
             if (lastWind != new Vector2(windSpeed, windDirection)) SetWind();
-            // Snap to a whole cell so vertices already in view stay still as the camera tracks.
+            // Snap to a whole cell to keep the detailed wave grid stable around the swimmer.
             transform.position = new Vector3(0, water.SurfaceY, Mathf.Round(swimmer.position.z * 40) / 40);
             surface.SetFloat("_Clock", Time.time);
             if (head && hip)
@@ -160,16 +160,22 @@ namespace OtterLocomotion.Playground
             var indices = new int[width * length * 6];
             int t = 0;
             for (int j = 0; j <= length; j++)
-            for (int i = 0; i <= width; i++)
             {
-                int a = i + (width + 1) * j, b = a + width + 1;
-                points[a] = new Vector3(i - width / 2, 0, j - length / 2) * .025f;
-                if (i == width || j == length) continue;
-                indices[t++] = a; indices[t++] = b; indices[t++] = b + 1;
-                indices[t++] = a; indices[t++] = b + 1; indices[t++] = a + 1;
+                // Keep 2.5 cm cells within 2.55 m of the swimmer. Spread the outer rows
+                // to ±5.7 m for the widest lookout without increasing the vertex count.
+                int row = j - length / 2;
+                int outer = row - Mathf.Clamp(row, -102, 102);
+                for (int i = 0; i <= width; i++)
+                {
+                    int a = i + (width + 1) * j, b = a + width + 1;
+                    points[a] = new Vector3(i - width / 2, 0, row + 2 * outer) * .025f;
+                    if (i == width || j == length) continue;
+                    indices[t++] = a; indices[t++] = b; indices[t++] = b + 1;
+                    indices[t++] = a; indices[t++] = b + 1; indices[t++] = a + 1;
+                }
             }
             return new Mesh { name = "Crest channel", vertices = points, triangles = indices,
-                bounds = new Bounds(Vector3.zero, new Vector3(5.6f, .4f, 7.2f)) };
+                bounds = new Bounds(Vector3.zero, new Vector3(5.6f, .4f, 2 * points[points.Length - 1].z)) };
         }
 
         void OnDestroy()

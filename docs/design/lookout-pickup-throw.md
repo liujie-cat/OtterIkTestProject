@@ -1,6 +1,6 @@
 # 海獭操作提案 · 瞭望、拾取与投掷
 
-**设计草案，尚未接入 Unity。** 本文记录下一版操作目标。当前可运行的按键和场景设置见 [Crest Playground](crest-playground.md)。下文标为“建议”或“待定”的内容留给试玩决定。
+**第一步已接入 Unity。** 现在可以在 [Crest Playground](crest-playground.md) 试玩水面瞭望与镜头变化。第二至第四节的拾取、瞄准和投掷仍是设计提案。
 
 ## 希望玩家能完成的一次操作
 
@@ -16,10 +16,12 @@
 
 - 取消停驻后的自动站立。无论躺多久，起游都可直接接上仰泳。减速回到静止时，海獭自然躺平。选中状态与是否站立分开处理。
 - 任意水面泳姿都可以双击 S 发起瞭望，包括仰泳、俯泳、海豚泳和静止漂浮。复用已有起身曲线，按当前姿态和速度衔接，保留仰泳翻身入水再立起的动作。瞭望结束后也沿曲线回到漂浮或游泳。
-- 瞭望时扩大实际可见的水域。沿用 Crest 的镜头平滑过渡与近岸构图，保持鼠标指向的水面位置稳定。退出瞭望后恢复正常视距。视野变远和手能直接够到多远分别计算。
+- Crest 的视距跟随起身曲线，站稳时可见宽度默认为平时的 1.42 倍。以海獭在水面上的投影为锚点，保留近岸构图。起身中途转回游泳，视距也随姿态收回。视野变化不增加伸爪范围。
 - 水下维持现有 S 无效规则。空中不触发站立。
 
-**建议的输入处理**　单按 S 仍减档，长按仍刹车。第一次按下可以立即开始减速，双击判定结束前暂缓解除选中和不可撤销的翻身。识别到第二次短按，整组输入只发出一次瞭望请求。特别检查静止时第一次 S 解除选中、海豚泳第一次 S 触发翻身这两种冲突。
+**按键规则**　两次 S 按下间隔默认不超过 0.26 秒。等待第二次按键期间保留当前泳姿，海豚泳开始减速并取消待起跳请求。第二次按下即发起瞭望。单按在窗口结束且确认松开后减档，停驻时解除选中。长按 0.30 秒刹停并解除选中。
+
+**退出瞭望**　按 W 直接进入仰泳。单按或双击 S 回到未选中的仰躺漂浮。按空格下潜，水下保持俯泳。
 
 ## 二、Q 根据双爪状态决定意图
 
@@ -87,16 +89,15 @@ HTML 中的距离上限为 3.2 个原型单位，伸爪从接近段约 32% 处�
 | 3 · 持物切姿 | 持球俯泳按住 Q、瞭望按住 Q、水下按 Q、持球起跳后按 Q | 分别进入仰泳、保持站立、无响应、空中瞄准。收球、下潜、落水时没有误投 |
 | 4 · 射程与反馈 | 对着同一方向分别仰投、站投、跃投；再做顺游、逆游和有障碍的投掷 | 记录释放高度、继承速度、预测与实际首碰点、射程。三种姿态有明确距离收益，风线不遮挡角色 |
 
-建议用 [Motion Lab](motion-lab.md) 录制同一组输入反复对照。另保留原起步回放中相隔 0.42 秒的两次 W，检查全身抖动。旧的“等到自动起身再中断”测试需要改成双击 S 主动起身后中断。
+建议用 [Motion Lab](motion-lab.md) 录制同一组输入反复对照。河道回放保留了相隔 0.42 秒的两次 W，用于检查全身抖动。两组起身中断测试都已改用双击 S，分别在刚起身和翻滚中段按 W。瞭望视距与恢复过程见 [Crest 批处理复测](crest-playground.md#批处理复测)。
 
 ### 仍需试玩确定
 
-- 双击 S 的时间窗，瞭望用 W 退出、再次双击 S 退出，还是两者都支持。静止时单按 S 的解除选中行为是否保留。
 - Q 的长按门槛、松开后的姿态、空中瞄准窗口，以及提前按住 Q 起跳时的输入优先级。
-- 鼠标只控制方向，还是也通过远近控制落点。三种射程、继承比例、拾取范围、瞭望镜头倍率和风线长度均待调试。
+- 鼠标只控制方向，还是也通过远近控制落点。三种射程、继承比例、拾取范围和风线长度均待调试。
 
 ### 接入位置
 
-- [GearMachine](../../Assets/Script/OtterLocomotion/Controls/GearMachine.cs)、[Periscope](../../Assets/Script/OtterLocomotion/Visual/Periscope.cs)、[PathRider](../../Assets/Script/OtterLocomotion/Visual/PathRider.cs) 管理输入、起身和姿态曲线。保留曲线与中断衔接，替换自动起身的触发方式。
+- [GearMachine](../../Assets/Script/OtterLocomotion/Controls/GearMachine.cs) 识别双击并发出瞭望请求。[Periscope](../../Assets/Script/OtterLocomotion/Visual/Periscope.cs) 与 [PathRider](../../Assets/Script/OtterLocomotion/Visual/PathRider.cs) 沿用起身曲线和中断衔接。
 - [OtterControls](../../Assets/Script/OtterLocomotion/Controls/OtterControls.cs)、[OtterFloatBall](../../Assets/Script/OtterLocomotion/Controls/OtterFloatBall.cs) 与 [LimbStrokeAnimator](../../Assets/Script/OtterLocomotion/Limbs/LimbStrokeAnimator.cs) 已有单球、近距伸爪、接触、收球和投掷。当前 Q 直接尝试近距抓取，尚缺多目标选择和整段接近路线。
-- [RiverView](../../Assets/CrestPlayground/RiverView.cs) 已处理近岸和下潜构图。瞭望扩展视野时需要检查现有视距上限。[CrestPlayground](../../Assets/Scenes/CrestPlayground.unity) 当前关闭了浮球演示，后续试玩需准备可拾取物和遮挡场景。
+- [RiverView](../../Assets/CrestPlayground/RiverView.cs) 用起身进度控制视距，保留近岸和下潜构图。[CrestPlayground](../../Assets/Scenes/CrestPlayground.unity) 当前关闭了浮球演示，后续试玩需准备可拾取物和遮挡场景。

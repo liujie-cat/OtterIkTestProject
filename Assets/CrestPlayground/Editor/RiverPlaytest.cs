@@ -27,16 +27,17 @@ namespace OtterLocomotion.Playground
         sealed class Keys : OtterControls.IInput, OtterControls.IJumpInput
         {
             public int frame;
-            public bool flowTest;
+            public bool flowTest, interrupt, lookout;
             public string obstacle;
             public bool PaceTest => obstacle is "open" or "glide" or "graze" or "exit";
             public int Surface => flowTest ? 670 : 440;
             public int secondPress = 61;
-            public bool Go => frame is >= 40 and < 45 || frame >= secondPress && frame < secondPress + 5
+            public bool Go => lookout ? frame is >= 153 and < 158 or >= 270 and < 275
+                : frame is >= 40 and < 45 || frame >= secondPress && frame < secondPress + 5
                 || obstacle is not ("back" or "roll") && frame is >= 164 and < 169
                 || obstacle == "sprint" && frame >= 206
                 || obstacle == null && !flowTest && frame is >= 536 and < 820;
-            public bool Dive => obstacle switch
+            public bool Dive => !lookout && obstacle switch
             {
                 "dive" => frame is >= 262 and < 267,
                 "roll" => frame is >= 495 and < 500,
@@ -54,8 +55,10 @@ namespace OtterLocomotion.Playground
                 float angle = frame < 215 ? 0 : frame < 550 ? 90 : frame < 625 ? 45 : frame < 700 ? 135 : -70;
                 return obstacle == "back" ? -angle : angle;
             }
-            public bool JumpDown => obstacle == null && !flowTest && frame == 665;
-            public bool Back => false;
+            public bool JumpDown => obstacle == null && !flowTest && !lookout && frame == 665;
+            public bool Back => lookout ? DoubleTap(40) || DoubleTap(461) || frame is >= 575 and < 579
+                : interrupt && DoubleTap(54);
+            bool DoubleTap(int start) => frame - start is >= 0 and < 4 or >= 10 and < 14;
             public Vector2 ScreenPosition { get; set; }
         }
 
@@ -80,7 +83,12 @@ namespace OtterLocomotion.Playground
                 // Reproduce the original two W presses, or interrupt an actual rise.
                 bool midRoll = Array.IndexOf(args, "-interruptRoll") >= 0;
                 bool interrupt = midRoll || Array.IndexOf(args, "-interruptRise") >= 0;
+                keys.interrupt = interrupt;
                 if (interrupt) keys.secondPress = midRoll ? 75 : 69;
+                keys.lookout = Array.IndexOf(args, "-lookout") >= 0;
+                bool wide = keys.lookout && Array.IndexOf(args, "-ultrawide") >= 0;
+                float normalSize = 0, lastSize = 0, maxSizeStep = 0, anchorError = 0;
+                Vector2 normalAnchor = default;
                 var rise = controls.GetComponent<Periscope>();
                 bool beganRise = false;
                 Quaternion lastChest = default, lastLeft = default, lastRight = default;
@@ -89,7 +97,7 @@ namespace OtterLocomotion.Playground
                 float peakTurn = 0, peakJolt = 0, peakPitchStep = 0, lastPitch = 0;
                 int index = Array.IndexOf(args, "-flowCase");
                 keys.flowTest = index >= 0;
-                string output = Output, mode = null;
+                string output = keys.lookout ? Path.Combine(Output, wide ? "lookout-wide" : "lookout") : Output, mode = null;
                 if (keys.flowTest)
                 {
                     mode = args[index+1];
@@ -143,7 +151,7 @@ namespace OtterLocomotion.Playground
                 controls.InputOverride = keys;
                 bool video = Array.Exists(Environment.GetCommandLineArgs(), arg => arg == "-riverFrames");
                 bool nearBank = Array.Exists(Environment.GetCommandLineArgs(), arg => arg == "-nearBank");
-                var target = new RenderTexture(1152,648,24);
+                var target = wide ? new RenderTexture(1536,432,24) : new RenderTexture(1152,648,24);
                 var image = new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
                 cam.targetTexture = target;
                 Directory.CreateDirectory(output);
@@ -161,6 +169,7 @@ namespace OtterLocomotion.Playground
                     {
                         int f = keys.frame;
                         float yaw = f < 193 ? 0 : f < 286 ? Mathf.Sin((f-193)*.0675f)*47 : 0;
+                        if (keys.lookout) yaw = f is >= 105 and < 140 ? 35 : f is >= 519 and < 575 ? -40 : 0;
                         if (nearBank && f < 290) yaw = 50;
                         // Return to open water to leave room for the jump planner's clearance envelope.
                         if (nearBank && f >= 490 && f < 610) yaw = -48;
@@ -210,7 +219,32 @@ namespace OtterLocomotion.Playground
                         }
                         if (!coat.Display || !coat.Display.enabled) throw new InvalidOperationException("Coat not active.");
                         var nose = contacts.muzzle.position;
-                        if (f >= 40 && f <= 150 && !nearBank && keys.obstacle == null)
+                        if (keys.lookout)
+                        {
+                            float size = cam.orthographicSize;
+                            Vector2 anchor = cam.WorldToViewportPoint(new Vector3(pos.x, river.water.SurfaceY, pos.z));
+                            if (f == 30) { normalSize = size; normalAnchor = anchor; }
+                            if (f > 30)
+                            {
+                                maxSizeStep = Mathf.Max(maxSizeStep, Mathf.Abs(size - lastSize) / normalSize);
+                                anchorError = Mathf.Max(anchorError, Vector2.Distance(anchor, normalAnchor));
+                            }
+                            lastSize = size;
+                            if (f is 36 or 49 or 135 or 237 or 460 or 470 or 557 or 695)
+                            {
+                                bool up = f is 135 or 557;
+                                var gear = f switch { 237 => Gear.Slow, 460 or 470 => Gear.Cruise, _ => Gear.Park };
+                                Bounds patch = river.GetComponent<MeshRenderer>().bounds;
+                                float margin = patch.extents.z - Mathf.Abs(patch.center.z - cam.transform.position.z) - size * cam.aspect;
+                                bool viewOK = margin >= 0 && controls.Gears.Gear == gear && controls.Gears.Upright == up
+                                    && (up ? rise.Weight > .99f && size > 1.25f * normalSize
+                                        : rise.Weight < .01f && Mathf.Abs(size / normalSize - 1) < .015f)
+                                    && maxSizeStep < .04f && anchorError < .005f;
+                                Debug.Log($"[Lookout] {(viewOK ? "PASS" : "FAIL")} f={f} {controls.Gears.Gear} up={rise.Weight:F3} size={size:F3} ratio={size / normalSize:F3} step={maxSizeStep:F4} anchor={anchorError:F4} margin={margin:F3}");
+                                if (!viewOK) { EditorApplication.Exit(1); return; }
+                            }
+                        }
+                        else if (f >= 40 && f <= 150 && !nearBank && keys.obstacle == null)
                         {
                             beganRise |= rise.Up;
                             var localNose = nose - pos;
@@ -294,8 +328,9 @@ namespace OtterLocomotion.Playground
                             RenderTexture.active = old;
                             File.WriteAllBytes($"{output}/f{f:D4}.png",image.EncodeToPNG());
                         }
-                        if (++keys.frame < (keys.PaceTest ? 625 : keys.obstacle == "corner" ? 1100 : keys.obstacle != null ? 950 : 850)) return;
+                        if (++keys.frame < (keys.lookout ? 700 : keys.PaceTest ? 625 : keys.obstacle == "corner" ? 1100 : keys.obstacle != null ? 950 : 850)) return;
                         File.WriteAllText($"{output}/motion.csv",csv.ToString());
+                        if (keys.lookout) { EditorApplication.Exit(0); return; }
                         if (keys.PaceTest)
                         {
                             bool okPace = approach > .3f && minGap > .005f && (keys.obstacle == "open" || minGap < .35f)

@@ -950,6 +950,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   river: {fileID: 594209876}
   framing: 0.86
+  lookoutZoom: 1.42
 --- !u!1 &1763826012
 GameObject:
   m_ObjectHideFlags: 0
