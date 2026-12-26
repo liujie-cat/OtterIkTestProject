@@ -10,7 +10,7 @@ namespace OtterLocomotion.Playground
         public CrestRiver river;
         [Range(.75f, 1)] public float framing = .86f;
         [Tooltip("Visible width relative to swimming once the otter is upright.")]
-        [Range(1f, 1.6f)] public float lookoutZoom = 1.42f;
+        [Range(1f, 1.6f)] public float lookoutZoom = OtterControls.DefaultLookoutZoom;
         Camera view;
         OtterCamera follow;
         float depth, lean, throwExtra, throwRate;
@@ -34,7 +34,7 @@ namespace OtterLocomotion.Playground
 
             // Periscope already eases both directions, including an interrupted rise.
             // Zoom about the same water-plane anchor the steering projection uses.
-            float zoom = Mathf.Lerp(1f, lookoutZoom, actor.LookoutWeight);
+            float zoom = actor.LookoutViewScale(lookoutZoom);
             // Limit the swimming view first so ultrawide displays still gain the full lookout range.
             view.orthographicSize = Mathf.Min(view.orthographicSize * framing, 3.36f / view.aspect) * zoom;
             var rotation = transform.rotation * Quaternion.Euler(lean, 0, 0);

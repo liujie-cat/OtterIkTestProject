@@ -179,6 +179,11 @@ namespace OtterLocomotion
         internal float DemoThrowLift => floatBallDemo && !pickup
             ? .17f * BodyLength * Mathf.SmoothStep(0f, 1f, pawLoad) : 0f;
         public bool HasFloatBall => ball != null;
+        // Both the playground and the illustrated river frame the same eased rise.
+        public const float DefaultLookoutZoom = 1.42f;
+        public float LookoutViewScale(float fullWidth = DefaultLookoutZoom) =>
+            Mathf.Lerp(1f, fullWidth, LookoutWeight);
+
         internal float LookoutWeight => periscope && periscope.isActiveAndEnabled ? periscope.Weight : 0f;
         public bool CanThrowBall => pickup ? pickup.ThrowReady : ball?.Gathered == true && water != null && GripCentre.y > water.SurfaceY;
         public Vector3 FloatBallPosition => HoldingBall ? ball.CarriedPosition(GripCentre, chest.rotation) : ball?.Position ?? Vector3.zero;
