@@ -22,6 +22,11 @@ namespace OtterLocomotion
     public class OtterControls : MonoBehaviour
     {
         /// <summary>Stands in for the mouse and keys (scripted playback, tests): the go, back and dive keys, and the pointer's screen position in pixels.</summary>
+        public interface IRibbonInput
+        {
+            bool Project(Vector2 screen, Vector3 origin, out Vector3 point, out bool idle);
+        }
+
         public interface IInput
         {
             bool Go { get; }
@@ -185,10 +190,9 @@ namespace OtterLocomotion
             ? 1f / Mathf.Abs(swimCurve.CurvatureBL) : float.PositiveInfinity;
         public float DolphinBank => SwimCurveActive ? SwimCurveShownBank : 0f;
         internal float SwimCurveShownDip => SwimCurveActive
-            ? Mathf.Lerp(beforeDip, SwimCurveDip, swimStepChord.sqrMagnitude > 1e-12f
-                ? SwimStepFraction(transform.position) : SwimRenderProgress) : SwimCurveDip;
+            ? Mathf.Lerp(beforeDip, SwimCurveDip, ShownFraction) : SwimCurveDip;
         internal float SwimCurveShownBank => SwimCurveActive
-            ? Mathf.Lerp(beforeSwimStep.BankDeg, SwimCurveBankDeg, SwimStepFraction(transform.position)) : SwimCurveBankDeg;
+            ? Mathf.Lerp(beforeSwimStep.BankDeg, SwimCurveBankDeg, ShownFraction) : SwimCurveBankDeg;
         internal static float SwimRenderProgress => Mathf.Clamp01((Time.time - Time.fixedTime) / Mathf.Max(1e-4f, Time.fixedDeltaTime));
         private bool CanSteerRibbon => isActiveAndEnabled && body != null && !body.isKinematic && water != null
             && rider != null && rider.isActiveAndEnabled && !rider.JumpActive && !rider.Maneuvering
@@ -253,8 +257,27 @@ namespace OtterLocomotion
         private readonly List<ControlEvent> events = new List<ControlEvent>();
         private Rigidbody body;
         private Water water;
+        // Spatial progress belongs to the through-water stroke. Neither a
+        // drifting hull nor an opposing current that cancels its ground speed
+        // can supply a heading. Integrate completed physics strokes once, then
+        // interpolate the current one on the same clock as the Rigidbody.
+        private double strokeDistance;
+        private Vector3 entrySlip;
+        private float StrokeReached(Vector3 position)
+        {
+            float length = swimStepChord.magnitude;
+            if (length <= 1e-6f) return 0f;
+            Vector3 correction = Flat(position - swimStepOrigin) - groundChord;
+            return Mathf.Clamp(length + Vector3.Dot(correction, swimStepChord) / length, 0f, length);
+        }
+
+        internal double ShownStroke => strokeDistance + (FollowingCurve
+            ? StrokeReached(body.position) * DisplayPhase
+            : 0f);
+        private HullFlow flow;
+        internal float ShearRate => flow.TurnRate;
         internal Vector3 WaterVelocity => water && body && !(rider && rider.JumpActive)
-            ? water.CurrentAt(body.position) : Vector3.zero;
+            ? flow.Drift : Vector3.zero;
         private Vector3 previousCurrent, groundChord;
         private PathRider rider;
         private Periscope periscope;
@@ -322,6 +345,8 @@ namespace OtterLocomotion
             SwimCurveActive = false;
             pickupNeedsHandoff = false;
             Blocked = false;
+            flow = default;
+            strokeDistance = 0;
             previousCurrent = Vector3.zero;
             SwimCurveDip = SwimCurveDipRate = SwimCurveBankDeg = SwimCurveYawRate = 0f;
             ribbonHandoff = default;
@@ -404,7 +429,10 @@ namespace OtterLocomotion
             bool ribbonIdle = false;
             Vector3 point = default;
             // Keep scripted projections on the documented back-height plane.
-            swimPointerValid = ribbon != null
+            var projection = InputOverride as IRibbonInput;
+            swimPointerValid = projection != null
+                ? projection.Project(screen, SurfaceAimOrigin, out point, out ribbonIdle)
+                : ribbon != null
                 ? Application.isFocused && ribbon.TryRibbonPointer(screen, SurfaceAimOrigin, out point, out ribbonIdle)
                 : TryPointerPoint(screen, out point);
             idlePointerValid = false;
@@ -414,8 +442,8 @@ namespace OtterLocomotion
                 var view = PointerCamera;
                 idlePointerValid = (InputOverride != null || Application.isFocused) && view != null && view.pixelRect.Contains(screen);
             }
-            PointerOverOtter = ribbon != null ? !swimPointerValid || ribbonIdle : OverOtter(PointerPoint);
-            swimAim = ribbon != null ? (PointerOverOtter ? Vector3.zero : Flat(point - SurfaceAimOrigin).normalized) : SurfacePointerAim();
+            PointerOverOtter = projection != null || ribbon != null ? !swimPointerValid || ribbonIdle : OverOtter(PointerPoint);
+            swimAim = projection != null || ribbon != null ? (PointerOverOtter ? Vector3.zero : Flat(point - SurfaceAimOrigin).normalized) : SurfacePointerAim();
 
             gestureList.Clear();
             events.Clear();
@@ -470,8 +498,11 @@ namespace OtterLocomotion
         {
             if (body == null) return;
             float dt = Time.fixedDeltaTime;
+            if (SwimCurveActive) strokeDistance += StrokeReached(body.position);
             StepDive(dt);
             ReadContacts();
+            if (!water || water.Current == null || (rider && rider.JumpActive)) flow = default;
+            else flow.Sample(water, body, Mathf.Max(.1f, BodyLength), dt);
             previousCurrent = WaterVelocity;
             if (pickup && pickup.isActiveAndEnabled) pickup.Float(dt);
             else if (ball != null && water != null) ball.Step(dt, water.SurfaceY);
@@ -512,6 +543,8 @@ namespace OtterLocomotion
             // toward the heading at the brain's yaw rate target, swinging round mostly while the turning strokes push
             float rate = brain != null && brain.isActiveAndEnabled ? brain.Demand.yawRateTarget * Mathf.Deg2Rad : 0f;
             if (strokes != null && strokes.isActiveAndEnabled) rate *= strokes.Turn;
+            if (!(rider && rider.Maneuvering))
+                rate += flow.TurnRate * (machine.Gear == Gear.Park ? .35f : 1f);
             Vector3 w = body.angularVelocity;
             w.y = Mathf.Lerp(w.y, rate, 1f - Mathf.Exp(-dt / Mathf.Max(1e-3f, turnResponse)));
             body.angularVelocity = w;
@@ -630,16 +663,18 @@ namespace OtterLocomotion
             if (!SwimCurveActive || onBack != backstroke || (body.position - swimStepOrigin).sqrMagnitude > 0.25f)
             {
                 backstroke = onBack;
-                // A roll against the bank can leave only a lateral slip. It isn't
-                // the heading of the next stroke.
-                Vector3 incoming = speed > 0.05f * length && WallSupport(facing) < .5f ? horizontal : facing;
+                // Preserve the arriving velocity, but never seed a forward
+                // trajectory from a drifting hull's sideways or reverse slip.
+                float along = Mathf.Max(0f, Vector3.Dot(horizontal, facing));
+                entrySlip = horizontal - facing * along;
+                speed = along;
                 projectedLoss = 0f;
                 entryDip = SwimCurveDip;
                 entryDipRate = SwimCurveDipRate;
                 entryYaw = body.angularVelocity.y;
                 ribbonHandoff.Begin();
                 RibbonEntryId++;
-                swimCurve.Seed(incoming, body.angularVelocity.y * length / Mathf.Max(speed, 0.2f * length), SwimCurveBankDeg);
+                swimCurve.Seed(facing, body.angularVelocity.y * length / Mathf.Max(speed, 0.2f * length), SwimCurveBankDeg);
                 swimDrivePace = speed;
                 swimPaddling = false;
                 SwimCurveActive = true;
@@ -648,7 +683,7 @@ namespace OtterLocomotion
             {
                 // Contacts are still solved by the rigidbody. Only keep the section of the route
                 // that was actually travelled; a blocked step cannot scroll the Coil past the body.
-                float reached = SwimStepFraction(body.position);
+                float reached = StrokeFraction;
                 if (reached < 0.999f)
                 {
                     swimCurve = beforeSwimStep;
@@ -661,6 +696,8 @@ namespace OtterLocomotion
             beforeDrive = ribbonHandoff.Drive;
             beforeEntry = ribbonHandoff.Entry;
             ribbonHandoff.Step(dolphin, dt, divePath.ChangingDepth);
+            Vector3 slip = entrySlip * (1f - ribbonHandoff.Entry);
+            speed = Mathf.Max(0f, Vector3.Dot(horizontal - slip, swimCurve.Heading));
             float drive = ribbonHandoff.Drive;
             float paceDrive = ribbonHandoff.PaceDrive;
             swimDrivePace = paceDrive > 0f ? Mathf.MoveTowards(swimDrivePace, wantedPace, 2f * BodyLength * dt) : speed;
@@ -685,7 +722,7 @@ namespace OtterLocomotion
                 float pace = Mathf.Max(.3f * length, wantedPace);
                 aim = (aim - (1f - support) * Vector3.ClampMagnitude(.38f * across / pace, .22f)).normalized;
             }
-            swimStepAim = aim != Vector3.zero ? aim : swimCurve.Heading;
+            swimStepAim = flow.Bend(aim != Vector3.zero ? aim : swimCurve.Heading, support, swimPace / length);
             swimError = swimCurve.SteeringError(swimStepAim);
             float from = Mathf.Lerp(40f, Mathf.Clamp(dolphinPaddleFrom, 10f, 120f), drive);
             float reach = Mathf.Abs(swimError);
@@ -723,7 +760,7 @@ namespace OtterLocomotion
             // let the root catch up without spending the entire angle in one tick.
             w.y = Mathf.Lerp(entryYaw, yaw, ribbonHandoff.Entry);
             // Swim, pitch and turn in the water frame. Only the world chord gets drift.
-            groundChord = swimStepChord + current * dt;
+            groundChord = swimStepChord + (current + slip) * dt;
             Vector3 correction = ContactCorrection(groundChord / dt);
             projectedLoss = correction == Vector3.zero ? 0f
                 : Mathf.Max(0f, Mathf.Min(swimPace, wantedPace) - (swimStepChord / dt + correction).magnitude);
@@ -742,13 +779,10 @@ namespace OtterLocomotion
             body.angularVelocity = w;
         }
 
-        private float SwimStepFraction(Vector3 position)
-        {
-            float chordSq = groundChord.sqrMagnitude;
-            return chordSq > 1e-12f
-                ? Mathf.Clamp01(Vector3.Dot(position - swimStepOrigin, groundChord) / chordSq)
-                : swimStepChord.sqrMagnitude > 1e-12f ? 1f : 0f;
-        }
+        private float StrokeFraction => swimStepChord.sqrMagnitude > 1e-12f
+            ? StrokeReached(body.position) / swimStepChord.magnitude : 1f;
+        private float DisplayPhase => body.interpolation == RigidbodyInterpolation.Interpolate ? SwimRenderProgress : 1f;
+        private float ShownFraction => StrokeFraction * DisplayPhase;
 
         // Extrapolate the route from the displayed point, not from the next physics pose.
         // A preview never consumes Coil travel or changes the command sent to the rigidbody.
@@ -761,7 +795,7 @@ namespace OtterLocomotion
             // Input can switch gait between physics steps. The last travelled curve is
             // still a valid preview until the next step picks up the new gait.
             if (!RibbonSteering) return false;
-            shown.Step(aim, swimStepBL * SwimStepFraction(transform.position), roomBL, steering);
+            shown.Step(aim, swimStepBL * ShownFraction, roomBL, steering);
             return true;
         }
 
@@ -842,7 +876,7 @@ namespace OtterLocomotion
         {
             Vector3 v = body.velocity - WaterVelocity;
             v.y = 0f;
-            bool ribbon = InputOverride == null && RibbonPointerCamera != null;
+            bool ribbon = InputOverride is IRibbonInput || InputOverride == null && RibbonPointerCamera != null;
             return new GearBody
             {
                 position = body.position, head = ribbon || CanSteerDolphinSwim || CanSteerProneSwim || CanSteerBackstroke ? SurfaceAimOrigin : HeadPoint,

@@ -29,6 +29,7 @@ namespace OtterLocomotion
         float elapsed, fromRoll, lastRoll, lastFocus;
         Vector3 drift, initialBall, fromHeading;
         OtterFloatBall Target => TargetIndex >= 0 ? balls[TargetIndex] : null;
+        internal OtterFloatBall Item(int slot) => balls[slot];
         public int Count => balls?.Length ?? 0;
         public int TargetIndex { get; private set; } = -1;
         public int Hovered { get; private set; } = -1;
@@ -105,7 +106,7 @@ namespace OtterLocomotion
             if (balls == null) return;
             foreach (var ball in balls)
             {
-                if (ball.Held || ball.Flying) continue;
+                if (ball.Suspended || ball.Held || ball.Flying) continue;
                 Vector3 move = Flow(ball.Position) * dt;
                 if (move != Vector3.zero && !Clear(ball.Position, ball.Position + move, ball.Radius))
                     move = Vector3.zero;
@@ -184,7 +185,7 @@ namespace OtterLocomotion
             {
                 var ball = balls[i];
                 Vector3 p = ball.Position;
-                available[i] = Flat(p - body.position).sqrMagnitude <= radius * radius
+                available[i] = !ball.Suspended && Flat(p - body.position).sqrMagnitude <= radius * radius
                     && !rider.OnPostureManeuver && Open(ball, Plan(ball), 0f);
                 if (!available[i] || !cam.pixelRect.Contains(pointer)) continue;
                 Vector3 pixel = cam.WorldToScreenPoint(p);

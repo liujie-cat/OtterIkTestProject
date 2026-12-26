@@ -16,6 +16,7 @@ namespace OtterLocomotion
         float started, lean;
         Vector3 pickupOffset;
 
+        internal bool Suspended;
         internal bool Held => phase == Phase.Held;
         internal bool Flying => phase == Phase.Flying;
         internal bool Reaching => phase == Phase.Reaching;
