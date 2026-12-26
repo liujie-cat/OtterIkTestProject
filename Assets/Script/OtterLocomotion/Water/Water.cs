@@ -41,11 +41,18 @@ namespace OtterLocomotion
         public float FloorY => transform.TransformPoint(0f, -0.5f, 0f).y;
 
         /// <summary>How far below the surface a point lies (m; negative above it); out past the box's sides it is never in the water.</summary>
-        public float Depth(Vector3 point)
+        public float Depth(Vector3 point) =>
+            InsideFootprint(point) ? HeightAt(point) - point.y : float.NegativeInfinity;
+
+        // Future route geometry uses the same datum as the planner. A live
+        // displacement sample is only valid for contact at the current tick.
+        internal float PlanningDepth(Vector3 point) =>
+            InsideFootprint(point) ? SurfaceY - point.y : float.NegativeInfinity;
+
+        private bool InsideFootprint(Vector3 point)
         {
             Vector3 local = transform.InverseTransformPoint(point);
-            if (Mathf.Abs(local.x) > 0.5f || Mathf.Abs(local.z) > 0.5f) return float.NegativeInfinity;
-            return HeightAt(point) - point.y;
+            return Mathf.Abs(local.x) <= .5f && Mathf.Abs(local.z) <= .5f;
         }
     }
 }

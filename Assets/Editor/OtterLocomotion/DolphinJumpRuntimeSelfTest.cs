@@ -177,6 +177,9 @@ namespace OtterLocomotion.EditorTools
                 Set(buoyancy, "body", body);
                 Set(buoyancy, "rider", rider);
                 Set(buoyancy, "water", water);
+                // This skinless fixture bypasses MeasureHull. Supply the same
+                // initial hull sample before declaring buoyancy ready.
+                Set(buoyancy, "<SurfaceHeight>k__BackingField", water.HeightAt(body.position));
                 Set(buoyancy, "started", true);
                 buoyancy.enabled = afloat;
                 Call(buoyancy, "Float", afloat);
@@ -309,6 +312,8 @@ namespace OtterLocomotion.EditorTools
                 Check("launch preserves the rendered spine and tail across the anchor", RenderedLaunchSeam);
                 Check("a blocked non-contact correction uses a clear route without false progress", BlockedCorrection);
                 Check("an airborne blocked reroute retains control across later ticks in both buoyancy modes", ObstructedCorrection);
+                Check("a changing wave under the future handoff cannot swallow E", () => TroughAtTakeoff(false));
+                Check("a steady trough at arrival still requires a wet handoff", () => TroughAtTakeoff(true));
                 Check("a dry late recovery cannot hand off; it finds a nearby wet exit", DryRecoveryExit);
                 Check("a dry wave at the footprint edge cannot strand the jump", () => FootprintEdge(dry: true));
                 Check("a wet chest at the footprint edge still needs room for the handoff", () => FootprintEdge(dry: false));
@@ -422,6 +427,8 @@ namespace OtterLocomotion.EditorTools
             f.Request();
             Require(!f.Active && f.path.Future.Count == 0 && f.body.useGravity,
                 "blocked candidate was committed or changed physics ownership");
+            Require(!f.rider.JumpPending && f.rider.LastJumpBlockedAt == Time.time,
+                "a blocked launch must be distinguishable from a pending wet stroke");
             UnityEngine.Object.DestroyImmediate(obstacle);
             Call(f.rider, "StartRequestedJump");
             Require(!f.Active, "removing an obstacle replayed its rejected takeoff");
@@ -1551,6 +1558,30 @@ namespace OtterLocomotion.EditorTools
                 }
             }
             return "held 16 blocked ticks, then restored each flotation mode at a clear wet exit and stepped ordinary physics";
+        }
+
+        sealed class Trough : IWaterSurface
+        {
+            public float drop;
+            public float Height(Vector3 point, float secondsAhead = 0f) =>
+                Surface - (point.z > 1f ? drop : 0f);
+        }
+
+        static string TroughAtTakeoff(bool persistent)
+        {
+            using var f = new Fixture();
+            var trough = new Trough { drop = .012f };
+            f.water.Surface = trough;
+            f.Begin();
+            var exit = f.path.Sample(f.path.FutureLength).position;
+            Require(f.water.Depth(exit) < 0f, "fixture did not put a trough at recovery");
+            // In both cases the actual handoff still needs live water.
+            if (!persistent) trough.drop = 0f;
+            for (int i = 0; i < 600 && f.Active; i++) f.Step();
+            Require(f.Requests == 1 && !f.Active && f.water.Depth(f.body.position) >= 0f,
+                $"one E should finish wet: requests={f.Requests}, active={f.Active}, " +
+                $"depth={f.water.Depth(f.body.position):F4}, travelled={f.path.Travelled:F3}");
+            return $"one press, 12 mm trough, persistent={persistent}, wet release";
         }
 
         static string DryRecoveryExit()

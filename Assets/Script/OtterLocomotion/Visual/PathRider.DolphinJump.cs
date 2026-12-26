@@ -45,6 +45,8 @@ namespace OtterLocomotion
         private DolphinJumpWave recoveryWave;
         private Vector3 lastRecoveryChest, recoverySeam;
         internal JumpRejectCondition LastJumpReject { get; private set; }
+        public bool JumpPending => jumpRequested;
+        public float LastJumpBlockedAt { get; private set; } = float.NegativeInfinity;
 
         /// <summary>PathRider owns rigidbody translation through all four stages, including recovery.</summary>
         public bool JumpActive => jump != null && jump.Active;
@@ -97,6 +99,7 @@ namespace OtterLocomotion
             if (e.kind == ControlEventKind.Jump && !JumpActive && !jumpRequested)
             {
                 jumpRequested = true;
+                LastJumpBlockedAt = float.NegativeInfinity;
                 waitingForWetStroke = false;
                 jumpRequestedAt = e.time;
                 waveRetryUntil = lastWaveAttempt = float.NegativeInfinity;
@@ -181,7 +184,10 @@ namespace OtterLocomotion
                 headReach, tailReach, pace, reachScale, jumpControls.Gears.Heading, wave, pose);
             if (!runtime.TryBegin(out bool waitForWave))
             {
-                LastJumpReject |= JumpRejectCondition.PlannerCandidate;
+                // A valid route that failed its sweep is a final refusal. A
+                // missing phase candidate can still use this same input edge.
+                LastJumpReject |= waitForWave || body.isKinematic
+                    ? JumpRejectCondition.PlannerCandidate : JumpRejectCondition.Clearance;
                 if (waitForWave && (waitingForWetStroke || jumpControls.GoHeld && jumpControls.Gears.JumpEligible))
                 {
                     // Some stroke phases cannot carry their incoming tangent and curvature to the
@@ -237,6 +243,7 @@ namespace OtterLocomotion
         private void RejectRequestedJump()
         {
             jumpRequested = false;
+            if (LastJumpReject == JumpRejectCondition.Clearance) LastJumpBlockedAt = Time.time;
             if (jumpControls != null && jumpControls.logEvents)
                 Debug.Log($"[PathRider] Dolphin jump rejected: {LastJumpReject}.", this);
         }

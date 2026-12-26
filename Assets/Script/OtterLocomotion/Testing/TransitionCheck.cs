@@ -36,7 +36,8 @@ namespace OtterLocomotion.Testing
         bool Tap(int start) => f >= start && f < start+5;
         bool Jump => mode=="jump";
         bool DiveTest => mode=="dive";
-        public bool Go => Tap(40) || Tap(155) ||
+        bool ReturnSwim => !Jump && !DiveTest && Array.IndexOf(Args,"-returnSwim")>=0;
+        public bool Go => Tap(40) || Tap(155) || (ReturnSwim && Tap(815)) ||
             (Jump && f>=210 && f<540) ||
             (mode=="dolphin" && f>=340 && f<510);
         public bool Dive => DiveTest && (Tap(414) || Tap(684));
@@ -128,16 +129,17 @@ namespace OtterLocomotion.Testing
             previousStation = station;
             log.WriteLine(FormattableString.Invariant($"{f},{gears.Gear},{gears.Gait},{rider.JumpStage},{rider.JumpAirborne},{controls.RibbonSteering},{rider.Maneuvering},{controls.LookoutWeight:F4},{controls.DivePath.Depth:F4},{dh:F4},{dc:F4},{Vector3.Distance(lastHeadAt,head.position):F6},{pos.x:F5},{pos.y:F5},{pos.z:F5},{head.position.y:F5},{chest.position.y:F5},{controls.transform.eulerAngles.y:F3},{rider.Path.Present.position.y:F5},{rider.Path.Present.Ahead.y:F6},{rider.Path.Present.roll:F4},{rider.Path.Travelled:F5},{eye.orthographicSize:F5},{gears.JumpEligible},{events},{(int)rider.LastJumpReject}"));
             lastHead=head.rotation;lastChest=chest.rotation;lastHeadAt=head.position;
-            if (Array.IndexOf(Args,"-stills")>=0 && (f==324 || f==466 || f==410 || f==601 || f==676 || f==807 || f==960)) Snapshot();
+            if (Array.IndexOf(Args,"-stills")>=0 && (f==324 || f==380 || f==514 || f==466 || f==410 || f==601 || f==676 || f==807 || f==960)) Snapshot();
             if(++f<1030)return;
             enabled=false;
             log.Dispose();
             float zoom=uprightSize/Mathf.Max(.001f,swimSize);
             if(Jump)Debug.Log($"LAUNCH edge={jumpAt} events={events} launch={launchFrame} reject={rider.LastJumpReject}");
-            else if(!DiveTest)Debug.Log($"LOOKOUT swim={swimSize:F4} upright={uprightSize:F4} zoom={zoom:F4}");
+            else if(!DiveTest)Debug.Log($"LOOKOUT swim={swimSize:F4} upright={uprightSize:F4} zoom={zoom:F4} final={eye.orthographicSize:F4}");
             bool ok=Jump?events==1 && jumped && airborne && landed && returned : DiveTest?dived && !gears.Underwater && controls.DivePath.Depth<.01f :
                 stood && Mathf.Abs(zoom-1.42f)<.01f && (mode=="dolphin"?dolphin:prone);
             // At 60 Hz, a 10 cm station would imply a 6 m/s burst in this test lane.
+            if(ReturnSwim)ok &= controls.LookoutWeight<.001f && Mathf.Abs(eye.orthographicSize-swimSize)<.001f;
             ok &= largestStep < .10f && peakSpine < 15 && peakHead < 10;
             Debug.Log($"TRANSITION {mode} ok={ok} jump={jumped} air={airborne} landed={landed} returned={returned} upright={stood} prone={prone} dolphin={dolphin} dive={dived} maxStation={largestStep:F4} maxChest={peakSpine:F2} maxHead={peakHead:F2}");
             Application.Quit(ok?0:8);

@@ -620,6 +620,11 @@ namespace OtterLocomotion
             float blend = path.Future.Count == 0 ? remainingFrameBlend : 0f;
             bool AlreadyAtExit() => path.Future.Count == 0 && CanRelease(start);
             if (planner.IsWaterExit) return !AlreadyAtExit() && TryWaterExit(start, blend, normal);
+            // A trough can still be here on arrival. With no planned distance
+            // left, solve a live wet exit instead of repeatedly rejoining the
+            // same dry mean-level seam. This exit is swept and checked again.
+            if (Stage == DolphinJumpStage.Recovery && path.Future.Count == 0 && !InWater(Chest))
+                return TryWaterExit(start, blend, normal);
             float gap = (settings.rejoinLengthBL + settings.clearanceBL + 0.35f) * length + blend;
             float latestJoin = planner.RecoveryEnd - 0.3f * length;
             float join = Mathf.Min(at + hitAt + gap, latestJoin);
@@ -732,7 +737,7 @@ namespace OtterLocomotion
         bool CommitIfClear(DolphinJumpPlanner.RouteCandidate candidate)
         {
             float entry = candidate.AirborneEnd - Progress;
-            if (!WaterAvailable || (entry > 0f && float.IsNegativeInfinity(water.Depth(candidate.Sample(entry).position)))) return false;
+            if (!WaterAvailable || (entry > 0f && float.IsNegativeInfinity(water.PlanningDepth(candidate.Sample(entry).position)))) return false;
             // Landing at a wet chest point is insufficient. Reserve the footprint for the
             // posed hull through recovery and for the same forward handoff used by Observe.
             return CommitWithClearance(candidate, Mathf.Max(0f, candidate.ReentryEnd - Progress));
@@ -741,7 +746,12 @@ namespace OtterLocomotion
         bool CommitWithClearance(DolphinJumpPlanner.RouteCandidate candidate, float? footprintFrom = null)
         {
             float end = candidate.Samples[candidate.Samples.Count - 1].s;
-            if (!InWater(candidate.Sample(end).position, TrackingTolerance)) return false;
+            // This is the far end of the recovery, often several seconds away.
+            // A trough here now says nothing about the instant of arrival. Keep
+            // the full swept hull and floor tests. CanRelease requires live water.
+            Vector3 exit = candidate.Sample(end).position;
+            if (!WaterAvailable || !(water.PlanningDepth(exit) >= TrackingTolerance)
+                || !(exit.y >= water.FloorY + clearance.Radius)) return false;
             Vector3 anchorOffset = candidate.Start.position - path.Present.position;
             return !clearance.Sweep(candidate.Sample, end, end + exitLookAhead, Progress, leavingContact, true,
                 out _, out _, out _, anchorOffset, footprintFrom ?? end)
