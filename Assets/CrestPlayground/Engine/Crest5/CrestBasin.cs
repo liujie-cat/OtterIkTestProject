@@ -20,6 +20,28 @@ namespace OtterBasin
         readonly System.Collections.Generic.List<Vector4> tiles = new System.Collections.Generic.List<Vector4>(16);
         static readonly int TileId = Shader.PropertyToID("g_Crest_SamplingParametersCascadeAnimatedWaves");
 
+#if UNITY_EDITOR
+        // A renderer created in Play Mode skips the inspector's Reset. Crest
+        // validates these references when the inactive root is first enabled,
+        // even though the basin uses its own surface shader.
+        static void PrepareEditorRenderer(WaterRenderer renderer, BasinAssets assets)
+        {
+            using var settings = new UnityEditor.SerializedObject(renderer);
+            var resources = settings.FindProperty("_Resources");
+            var perCamera = settings.FindProperty("_EditorMultipleViewpoints");
+            if (resources == null || perCamera == null)
+                throw new System.InvalidOperationException("Check the Crest 5 WaterRenderer resource and viewpoint settings.");
+            resources.objectReferenceValue = assets.rendererResources;
+            // Physics queries run outside camera rendering. Keep one wave field
+            // centred on the swimmer, just as in the standalone player.
+            perCamera.boolValue = false;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            const string materials = "Packages/com.waveharmonic.crest/Runtime/Materials/";
+            renderer.Surface.Material = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(materials + "Water.mat");
+            renderer.Meniscus.Material = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(materials + "Meniscus.mat");
+        }
+#endif
+
         public void Install(Transform target, Material material, Transform[] contacts, float height)
         {
             swimmer = target;
@@ -31,6 +53,9 @@ namespace OtterBasin
             root.SetActive(false);
             root.transform.position = Vector3.up * height;
             ocean = root.AddComponent<WaterRenderer>();
+#if UNITY_EDITOR
+            PrepareEditorRenderer(ocean, assets);
+#endif
             ocean.Viewer = Camera.main;
             ocean.Viewpoint = swimmer;
             ocean.PrimaryLight = RenderSettings.sun ? RenderSettings.sun : FindFirstObjectByType<Light>();

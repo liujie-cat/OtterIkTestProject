@@ -101,7 +101,7 @@ namespace OtterLocomotion
             float reach = AirWindow ? Mathf.Lerp(.05f, .10f, Descent) : Mathf.Lerp(.067f, .094f, stand);
             Vector3 offset = reach * chest.forward + Mathf.Lerp(-.025f, .155f, stand) * chest.up;
             // Limit the extra drop to what both forepaws can still reach.
-            if (AirWindow) offset -= Vector3.up * Mathf.Min(.033f, .065f * Descent);
+            if (AirWindow) offset -= Vector3.up * Mathf.Min(.026f, .065f * Descent);
             return amount * offset;
         }
 
@@ -200,7 +200,7 @@ namespace OtterLocomotion
                 float time = FlightTime(up, drop);
                 if (time <= 0f) return false;
                 velocity = travel / time + up * Vector3.up;
-                float nextLevel = water.HeightAt(grip + travel, time);
+                float nextLevel = water.ForecastHeightAt(grip + travel, time);
                 if (Mathf.Abs(nextLevel - level) < .00001f) break;
                 level = nextLevel;
             }
@@ -255,6 +255,8 @@ namespace OtterLocomotion
                 return;
             }
 
+            // Preserve the aimed horizontal point. Splash and flotation use
+            // the actual wave under the ball on this frame.
             p.y = water.HeightAt(p);
             projectile.Land(p + .74f * projectile.Radius * Vector3.up);
             projectile = null;

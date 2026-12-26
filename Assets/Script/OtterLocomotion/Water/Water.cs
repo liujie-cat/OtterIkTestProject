@@ -15,6 +15,13 @@ namespace OtterLocomotion
         float Height(Vector3 point, float secondsAhead = 0f);
     }
 
+    // A live GPU sample describes the current frame only. Providers can supply
+    // a repeatable flight surface when they cannot predict individual ripples.
+    public interface IWaterForecast
+    {
+        float ForecastHeight(Vector3 point, float secondsAhead);
+    }
+
     /// <summary>
     /// The sea: water filling the unit cube this sits on (scaled to the sea's size and depth) up to its top
     /// face. The one place the water's height is kept: what floats in the water or marks it reads the surface here.
@@ -27,6 +34,8 @@ namespace OtterLocomotion
         public IWaterSurface Surface { get; set; }
         public float HeightAt(Vector3 point, float secondsAhead = 0f) =>
             Surface?.Height(point, secondsAhead) ?? SurfaceY;
+        internal float ForecastHeightAt(Vector3 point, float secondsAhead) =>
+            Surface is IWaterForecast forecast ? forecast.ForecastHeight(point, secondsAhead) : HeightAt(point, secondsAhead);
         public Vector3 CurrentAt(Vector3 point)
         {
             if (Current == null) return Vector3.zero;

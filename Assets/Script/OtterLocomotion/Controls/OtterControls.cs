@@ -456,6 +456,10 @@ namespace OtterLocomotion
                 screen = Input.mousePosition;
             }
             OtterCamera ribbon = InputOverride == null ? RibbonPointerCamera : null;
+            // Q only owns the pointer during an accepted interaction. Underwater,
+            // during flight and while waiting for a key release, keep steering.
+            bool interacting = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
+            bool pointerClaimed = interacting || pickup && pickup.Busy;
             bool ribbonIdle = false;
             Vector3 point = default;
             // Keep scripted projections on the documented back-height plane.
@@ -466,7 +470,7 @@ namespace OtterLocomotion
                 ? Application.isFocused && ribbon.TryRibbonPointer(screen, SurfaceAimOrigin, RibbonDeadZone(PointerCamera.pixelHeight), out point, out ribbonIdle)
                 : TryPointerPoint(screen, out point);
             if (projection != null || ribbon != null)
-                point = SteerRibbon(point, !swimPointerValid || ribbonIdle || grabHeld);
+                point = SteerRibbon(point, !swimPointerValid || ribbonIdle || pointerClaimed);
             else aimingRibbon = false;
             idlePointerValid = false;
             if (swimPointerValid)
@@ -480,8 +484,7 @@ namespace OtterLocomotion
 
             gestureList.Clear();
             events.Clear();
-            bool interacting = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
-            if (interacting || pickup && pickup.Busy)
+            if (pointerClaimed)
             {
                 // Selection and throw aim use the pointer without steering the swimmer.
                 swimAim = Vector3.zero;

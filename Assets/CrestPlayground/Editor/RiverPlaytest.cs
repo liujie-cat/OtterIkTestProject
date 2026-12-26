@@ -80,6 +80,11 @@ namespace OtterLocomotion.Playground
                 var coat = contacts.GetComponent<CoatMotion>();
                 var river = contacts.river;
                 var args = Environment.GetCommandLineArgs();
+                if (Array.IndexOf(args, "-interactionCheck") >= 0)
+                {
+                    InteractionPlaytest.Start(controls, river, Array.IndexOf(args, "-requireCrest") >= 0);
+                    return;
+                }
                 if (Array.IndexOf(args, "-pickup") >= 0)
                 {
                     PickupPlaytest.Start(controls, river, cam, args);

@@ -5,7 +5,7 @@ namespace OtterLocomotion.Playground
 {
     // One surface for contacts, a pre-wake layer for hull lift and a controlled test current.
     [DefaultExecutionOrder(1200), RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
-    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent, IWaterSurface, IWaveLayers
+    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent, IWaterSurface, IWaterForecast, IWaveLayers
     {
         public Water water;
         public Transform swimmer;
@@ -133,6 +133,11 @@ namespace OtterLocomotion.Playground
             surface.SetVector("_Amplitude", amplitude);
             surface.SetVector("_Omega", omega);
         }
+
+        // The GPU readback follows the swimmer and cannot predict the wave at
+        // arrival. Use the river datum for ballistics, then float on live water.
+        float IWaterForecast.ForecastHeight(Vector3 point, float secondsAhead) =>
+            basin == null ? Height(point, secondsAhead) : water.SurfaceY;
 
         // Vertical part of ComputeGerstner in the deep channel (all four depth weights = 1).
         public float Height(Vector3 point, float secondsAhead = 0f)

@@ -32,7 +32,14 @@ namespace OtterLocomotion.Playground
             Vector3[] skin = null;
             float gap = float.PositiveInfinity;
             int splashes = 0;
-            pickup.BallSplash += (_, __) => splashes++;
+            Vector3 splashPoint = default;
+            float splashHeightError = 0f;
+            pickup.BallSplash += (point, _) =>
+            {
+                splashes++;
+                splashPoint = point;
+                splashHeightError = Mathf.Abs(point.y - river.Height(point));
+            };
             void Check(bool ok, string reason)
             {
                 if (!ok) throw new InvalidOperationException(reason);
@@ -221,11 +228,14 @@ namespace OtterLocomotion.Playground
                                     Vector3 contact = pickup.LastHit - .082f * controls.BodyLength * Vector3.up;
                                     float miss = Vector3.Cross(clickRay.direction, contact - clickRay.origin).magnitude;
                                     Debug.Log($"[Throw] click ray error={miss:F6}m");
-                                    Check(miss < .003f, "Actual splash missed the click");
+                                    Check(miss < .003f, "Ballistic target missed the click");
                                 }
                                 if (sweep) Check(Mathf.Abs(capped - pickup.LastRange) < .025f, "Range kept growing past the limit");
                                 if (!flick) Check(error < .003f, "Forecast mismatch");
                                 Check(splashes == 1, "Splash count mismatch");
+                                Check(splashHeightError < .001f, "Splash missed the live wave");
+                                if (!wall) Check(Vector3.ProjectOnPlane(splashPoint - pickup.LastHit, Vector3.up).magnitude < .003f,
+                                    "Splash moved off the horizontal target");
                                 Check(gap >= -.012f * controls.BodyLength, "Flight intersected the muzzle");
                             }
                             if (f < splash + 15) return;

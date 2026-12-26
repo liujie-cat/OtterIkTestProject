@@ -23,7 +23,7 @@ namespace OtterLocomotion
         float Gap(Water water, float t)
         {
             Vector3 p = At(t);
-            return p.y - radius - water.HeightAt(p, t - Age);
+            return p.y - radius - water.ForecastHeightAt(p, t - Age);
         }
 
         internal struct Hit
