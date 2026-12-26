@@ -151,8 +151,12 @@ namespace OtterLocomotion
         internal bool FollowingArc => motion is Motion.Rising or Motion.Reclining;
         internal bool Unwinding => motion == Motion.Unwinding;
         internal float TimeToStand => motion == Motion.Rising ? (1f - phase) * arc.duration : 0f;
+        // When swimming away, distribute the half-turn over the same arc
+        // that lowers the chest and returns the camera to its swimming view.
+        // The shorter drift still settles on its back before the arc ends.
         internal float RollProgress => motion == Motion.Rising || Unwinding
-            ? Mathf.Clamp01(phase / .46f) : Mathf.InverseLerp(.025f, .79f, phase);
+            ? Mathf.Clamp01(phase / .46f)
+            : arc.swim ? phase : Mathf.InverseLerp(.025f, .79f, phase);
 
         private void BeginArc(Motion direction)
         {

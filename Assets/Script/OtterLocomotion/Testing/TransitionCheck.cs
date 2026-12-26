@@ -129,7 +129,11 @@ namespace OtterLocomotion.Testing
             previousStation = station;
             log.WriteLine(FormattableString.Invariant($"{f},{gears.Gear},{gears.Gait},{rider.JumpStage},{rider.JumpAirborne},{controls.RibbonSteering},{rider.Maneuvering},{controls.LookoutWeight:F4},{controls.DivePath.Depth:F4},{dh:F4},{dc:F4},{Vector3.Distance(lastHeadAt,head.position):F6},{pos.x:F5},{pos.y:F5},{pos.z:F5},{head.position.y:F5},{chest.position.y:F5},{controls.transform.eulerAngles.y:F3},{rider.Path.Present.position.y:F5},{rider.Path.Present.Ahead.y:F6},{rider.Path.Present.roll:F4},{rider.Path.Travelled:F5},{eye.orthographicSize:F5},{gears.JumpEligible},{events},{(int)rider.LastJumpReject}"));
             lastHead=head.rotation;lastChest=chest.rotation;lastHeadAt=head.position;
-            if (Array.IndexOf(Args,"-stills")>=0 && (f==324 || f==380 || f==514 || f==466 || f==410 || f==601 || f==676 || f==807 || f==960)) Snapshot();
+            bool still = Array.IndexOf(Args,"-stills")>=0 &&
+                (f==324 || f==380 || f==410 || f==466 || f==514 || f==601 || f==676 || f==807 || f==960);
+            bool film = Array.IndexOf(Args,"-filmFrames")>=0 && f%2==0 &&
+                (Jump ? f>=210 && f<630 : f>=480 && f<990);
+            if(still || film) Snapshot();
             if(++f<1030)return;
             enabled=false;
             log.Dispose();
