@@ -154,9 +154,10 @@ namespace OtterLocomotion.EditorTools
             var s = new Sim().Go();
             bool waiting = s.gears.Selected && !s.gears.Upright && s.Supine;
             s.Wait(5f);
-            Check("只按一下 W：选中后继续仰漂，不会自动站起来", waiting && s.gears.Gear == Gear.Park && !s.StoodUp && s.Supine && s.Rolls == 0 && s.events.Count == 1 && s.events[0].kind == ControlEventKind.Select, s);
+            Check("第一次 W 同时选中并进入仰泳", waiting && s.gears.Gear == Gear.Slow && !s.StoodUp && s.Supine && s.Rolls == 0
+                && s.events.Count == 2 && s.events[0].kind == ControlEventKind.Select && s.events[1].kind == ControlEventKind.Shift, s);
             s.Go();
-            Check("停留后再按 W 直接仰泳", s.gears.Gear == Gear.Slow && s.Supine && s.Rolls == 0, s);
+            Check("第二次 W 进入俯泳，未重复选中", s.gears.Gear == Gear.Cruise && s.events.Count(e => e.kind == ControlEventKind.Select) == 1, s);
 
             s = new Sim { point = Head + Vector3.left, standingPosePending = true }.Lookout();
             bool roseInPlace = s.gears.Upright && !s.gears.Guided && s.gears.AimBlend == 0f && s.gears.SpeedBL == 0f
@@ -176,24 +177,24 @@ namespace OtterLocomotion.EditorTools
             Check("起身时 S 解除选中，不回放之前的转向", !s.gears.Selected && !s.gears.Guided && s.Supine
                 && Vector3.Angle(s.gears.BodyHeading, Vector3.forward) < 1f && s.gears.SpeedBL == 0f, s);
 
-            s = new Sim { point = Head + Vector3.right, standingPosePending = true }.Go().Run(Frame, go: true);
+            s = new Sim { point = Head + Vector3.right, standingPosePending = true }.Run(Frame, go: true);
             bool tookAimAtStart = s.gears.Guided && Vector3.Angle(s.gears.BodyHeading, Vector3.right) < 1f;
             s.Wait(0.5f);
-            Check("快速按两下 W：选中加慢游，全程仰着，不站，正常转向", s.gears.Gear == Gear.Slow && s.Supine
+            Check("按一下 W 开始慢游，全程仰着，不站，正常转向", s.gears.Gear == Gear.Slow && s.Supine
                 && !s.StoodUp && s.Rolls == 0 && tookAimAtStart, s);
 
             s = new Sim().Run(.10f, go: true).Wait(.32f).Go();
-            Check("间隔约 0.42 秒按两次 W，直接仰泳，途中没有起身再翻回的动作",
-                s.gears.Gear == Gear.Slow && s.Supine && !s.StoodUp && s.Rolls == 0, s);
+            Check("间隔约 0.42 秒按两次 W 进入巡航",
+                s.gears.Gear == Gear.Cruise && !s.StoodUp && s.Rolls == 1, s);
 
             s = new Sim().Go().Go().Go().Wait(0.5f);
-            Check("快速按三下 W：选中、慢游、巡航，中间一直仰着，最后只翻一次成俯身", s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone && !s.StoodUp && s.Rolls == 1, s);
+            Check("快速三次点按不会额外翻身", s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone && !s.StoodUp && s.Rolls == 1, s);
 
             s = new Sim().Run(0.08f, go: true).Run(0.04f).Run(0.08f, go: true).LetGo().Wait(0.5f);
-            Check("手快连按两下 W（中间只松开 40 毫秒）：选中加慢游，全程仰着，不站", s.gears.Gear == Gear.Slow && s.Supine && !s.StoodUp && s.Rolls == 0, s);
+            Check("两次 W 仅松开 40 毫秒也能进入巡航", s.gears.Gear == Gear.Cruise && !s.StoodUp && s.Rolls == 1, s);
 
             s = new Sim().Run(0.08f, go: true).Run(0.04f).Run(0.08f, go: true).Run(0.04f).Run(0.08f, go: true).LetGo().Wait(0.5f);
-            Check("手快连按三下 W（中间只松开 40 毫秒）：选中、慢游、巡航，只翻一次成俯身", s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone && !s.StoodUp && s.Rolls == 1, s);
+            Check("手快连按三下 W（中间只松开 40 毫秒）：只翻一次成俯身", s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone && !s.StoodUp && s.Rolls == 1, s);
 
             s = new Sim().Go().Lookout().Guide(0.5f, Head + Vector3.right);
             Check("选中后双击 S：瞭望时光标引导转向", s.Kicks == 0 && s.gears.Upright && Vector3.Angle(s.gears.Heading, Vector3.right) < 1f, s);
@@ -242,12 +243,12 @@ namespace OtterLocomotion.EditorTools
                 && s.gears.Selected && s.events.Count(e => e.kind == ControlEventKind.Shift) == 2, s);
 
             s = new Sim().Run(0.6f, go: true).LetGo();
-            Check("未选中按住 W：只选中，不冲刺", s.gears.Selected && s.gears.Gear == Gear.Park && !s.gears.Accelerating, s);
+            Check("第一次按住 W 保持仰泳，不冲刺", s.gears.Selected && s.gears.Gear == Gear.Slow && !s.gears.Accelerating, s);
 
             s = new Sim().Guide(0.3f, Head + Vector3.left).Back().Wait(0.5f);
             Check("未选中：鼠标不引导，S 也不改变移动方式", !s.gears.Selected && s.gears.Gear == Gear.Park && s.Supine && Vector3.Angle(s.gears.Heading, Vector3.forward) < 1f && s.events.Count == 0, s);
 
-            s = new Sim().Go().Go();
+            s = new Sim().Go();
             bool slow = s.gears.Gear == Gear.Slow && s.Supine && s.gears.Gait == Gait.SupineAlternate;
             s.Go();
             Check("选中后每按一下 W 升一档：停驻 → 慢游（仰姿交替）→ 巡航（俯身齐蹬）", slow && s.gears.Gear == Gear.Cruise && s.gears.Posture == Posture.Prone && s.gears.Gait == Gait.ProneTogether && s.Kicks == 0, s);
@@ -446,7 +447,7 @@ namespace OtterLocomotion.EditorTools
             Check("S 按住：急停到停驻并解除选中，回到仰姿；松开结束刹水", braking && !s.gears.Braking && s.Supine, s);
 
             s = new Sim(Gear.Cruise).Run(0.5f, back: true).LetGo().Go().Wait(0.3f);
-            Check("急停解除后再按 W：只重新选中，不直接回到巡航", s.gears.Selected && s.gears.Gear == Gear.Park, s);
+            Check("急停解除后一次 W 恢复仰泳", s.gears.Selected && s.gears.Gear == Gear.Slow && s.Supine, s);
 
             s = new Sim(Gear.Slow);
             s.Guide(0.5f * s.settings.headLead, Head + Vector3.left);
@@ -459,7 +460,7 @@ namespace OtterLocomotion.EditorTools
             s.Back().Guide(s.settings.aimFade + 0.05f, Head + Vector3.right);
             Check("停驻点 S 解除选中：瞄准淡出，光标不再引导", !s.gears.Selected && s.gears.AimBlend == 0f && Vector3.Angle(s.gears.Heading, Vector3.left) < 1f, s);
 
-            s = new Sim().Go().Guide(1f, Head + Vector3.left);
+            s = new Sim().Go().Back().Guide(1f, Head + Vector3.left);
             Check("选中静止时保持躺平，鼠标不拖着身体转向", s.Supine && !s.gears.Upright && s.gears.SpeedBL == 0f
                 && Vector3.Angle(s.gears.BodyHeading, Vector3.forward) < 1f, s);
             s.Lookout().Guide(.3f, Head + Vector3.left);

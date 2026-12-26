@@ -31,9 +31,9 @@ namespace OtterLocomotion.Playground
             public string obstacle;
             public bool PaceTest => obstacle is "open" or "glide" or "graze" or "exit";
             public int Surface => flowTest ? 670 : 440;
-            public int secondPress = 61;
+            public int swimPress = 61;
             public bool Go => lookout ? frame is >= 153 and < 158 or >= 270 and < 275
-                : frame is >= 40 and < 45 || frame >= secondPress && frame < secondPress + 5
+                : frame >= swimPress && frame < swimPress + 5
                 || obstacle is not ("back" or "roll") && frame is >= 164 and < 169
                 || obstacle == "sprint" && frame >= 206
                 || obstacle == null && !flowTest && frame is >= 536 and < 820;
@@ -80,16 +80,21 @@ namespace OtterLocomotion.Playground
                 var coat = contacts.GetComponent<CoatMotion>();
                 var river = contacts.river;
                 var args = Environment.GetCommandLineArgs();
+                if (Array.IndexOf(args, "-interactionCheck") >= 0)
+                {
+                    InteractionPlaytest.Start(controls, river, Array.IndexOf(args, "-requireCrest") >= 0);
+                    return;
+                }
                 if (Array.IndexOf(args, "-pickup") >= 0)
                 {
                     PickupPlaytest.Start(controls, river, cam, args);
                     return;
                 }
-                // Reproduce the original two W presses, or interrupt an actual rise.
+                // Keep the first stroke aligned with the existing trace.
                 bool midRoll = Array.IndexOf(args, "-interruptRoll") >= 0;
                 bool interrupt = midRoll || Array.IndexOf(args, "-interruptRise") >= 0;
                 keys.interrupt = interrupt;
-                if (interrupt) keys.secondPress = midRoll ? 75 : 69;
+                if (interrupt) keys.swimPress = midRoll ? 75 : 69;
                 keys.lookout = Array.IndexOf(args, "-lookout") >= 0;
                 bool wide = keys.lookout && Array.IndexOf(args, "-ultrawide") >= 0;
                 float normalSize = 0, lastSize = 0, maxSizeStep = 0, anchorError = 0;

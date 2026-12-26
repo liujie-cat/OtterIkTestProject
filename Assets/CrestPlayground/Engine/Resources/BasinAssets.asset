@@ -1,0 +1,9 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 199acbc5d70e46b18f3013d0f955f9fe, type: 3}
+  m_Name: BasinAssets
+  rendererResources: {fileID: 11400000, guid: 0817af17dea584e5382e6216db162d4a, type: 2}
+  riverSpectrum: {fileID: 11400000, guid: 2985cdff827b8472bafc9e2da18fbf06, type: 2}

@@ -24,3 +24,8 @@ Thumbs.db
 
 # Crash reports
 sysinfo.txt
+
+# Licensed Crest 5 embedded packages and local settings
+/Packages/com.waveharmonic.crest*/
+/ProjectSettings/Packages/com.waveharmonic.crest*/
+/Builds/

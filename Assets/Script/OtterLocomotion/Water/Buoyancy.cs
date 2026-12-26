@@ -40,6 +40,10 @@ namespace OtterLocomotion
         private Transform chest, hip;
         private bool started;
 
+        private HullWaves waves;
+        internal float WaveSpeed => waves.Rise;
+        internal float FullWaterline => waves.Raw;
+
         private float SampleWaterline()
         {
             if (water.Surface == null) return water.SurfaceY;
@@ -48,7 +52,7 @@ namespace OtterLocomotion
             // ripple under the chest should not lift the full hull by itself.
             Vector3 offset = body.position - transform.position;
             Vector3 a = chest.position + offset, b = hip.position + offset;
-            return .25f * (water.HeightAt(a) + 2f * water.HeightAt((a + b) * .5f) + water.HeightAt(b));
+            return waves.Sample(water, a, b);
         }
 
         /// <summary>The height <paramref name="body"/>'s position floats still at on a surface at <paramref name="surfaceY"/>, its skin as posed now; null without a skin.</summary>
@@ -121,6 +125,7 @@ namespace OtterLocomotion
 
         private void OnDisable()
         {
+            waves = default;
             Push = 0f;
             Float(false);
         }
@@ -165,7 +170,7 @@ namespace OtterLocomotion
             float lift = Submerged / density;
             // the water stills the bob the more of the body is in it
             float damping = 2f * heaveDamping * Mathf.Sqrt(Stiffness * body.mass) * Mathf.Min(1f, lift);
-            Push = body.mass * -Physics.gravity.y * lift - damping * body.velocity.y;
+            Push = body.mass * -Physics.gravity.y * lift - damping * (body.velocity.y - WaveSpeed * Mathf.Clamp01(1f - Submerged));
             body.AddForce(Vector3.up * Push, ForceMode.Force);
         }
     }

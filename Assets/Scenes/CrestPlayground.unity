@@ -546,7 +546,7 @@ GameObject:
   - component: {fileID: 990284661}
   - component: {fileID: 990284660}
   m_Layer: 0
-  m_Name: Reed banks
+  m_Name: Training channel | metre markers
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0

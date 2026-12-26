@@ -3,10 +3,9 @@ using OtterBrook.Crest;
 
 namespace OtterLocomotion.Playground
 {
-    // The same wind waves drive the mesh and the local waterline. Wake impulses
-    // stay visual so the otter cannot kick itself up on its own splash.
+    // One surface for contacts, a pre-wake layer for hull lift and a controlled test current.
     [DefaultExecutionOrder(1200), RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
-    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent, IWaterSurface
+    public sealed class CrestRiver : MonoBehaviour, IWaterCurrent, IWaterSurface, IWaterForecast, IWaveLayers
     {
         public Water water;
         public Transform swimmer;
@@ -76,10 +75,34 @@ namespace OtterLocomotion.Playground
             SetWind();
         }
 
-        void Start() => direction = TargetVelocity();
+        OtterBasin.IBasin basin;
+        void Start()
+        {
+            direction = TargetVelocity();
+            basin = OtterBasin.BasinAssets.Create?.Invoke(gameObject);
+            if (basin == null)
+            {
+                Debug.LogWarning("BASIN analytical preview only. Install Crest 5 for GPU waves.");
+                return;
+            }
+            var c = swimmer.GetComponent<OtterWaterContacts>();
+            basin.Install(swimmer, surface, new[] { c.chest, c.muzzle, c.tail, c.leftPaw, c.rightPaw, c.leftWeb, c.rightWeb }, water.SurfaceY);
+            SetWind();
+        }
+
+        bool IWaveLayers.Background(Vector3 p, out float height)
+        {
+            height = water.SurfaceY;
+            if (basin == null || !basin.Sample(p, true, out float rise)) return false;
+            height += rise;
+            return true;
+        }
 
         void Update()
         {
+            if (Input.GetKeyDown(KeyCode.F1)) { pauseCurrent = true; windSpeed = 0; }
+            if (Input.GetKeyDown(KeyCode.F2)) { pauseCurrent = false; windSpeed = 2.4f; current = .12f; currentAngle = 0; }
+            if (Input.GetKeyDown(KeyCode.F3)) { pauseCurrent = false; windSpeed = 4; current = .27f; currentAngle = 90; }
             if (Input.GetKeyDown(KeyCode.C)) pauseCurrent = !pauseCurrent;
             if (Input.GetKeyDown(KeyCode.V)) currentAngle = Mathf.DeltaAngle(0, currentAngle + 180);
             if (Input.GetKeyDown(KeyCode.X)) currentAngle = Mathf.DeltaAngle(0, currentAngle + 90);
@@ -90,6 +113,7 @@ namespace OtterLocomotion.Playground
 
         void SetWind()
         {
+            basin?.Wind(windSpeed, windDirection);
             lastWind = new Vector2(windSpeed, windDirection);
             var wavelengths = new Vector4(.115f, .213f, .392f, .73f);
             var angles = new Vector4(47, -26, 13, -8);
@@ -110,10 +134,16 @@ namespace OtterLocomotion.Playground
             surface.SetVector("_Omega", omega);
         }
 
+        // The GPU readback follows the swimmer and cannot predict the wave at
+        // arrival. Use the river datum for ballistics, then float on live water.
+        float IWaterForecast.ForecastHeight(Vector3 point, float secondsAhead) =>
+            basin == null ? Height(point, secondsAhead) : water.SurfaceY;
+
         // Vertical part of ComputeGerstner in the deep channel (all four depth weights = 1).
         public float Height(Vector3 point, float secondsAhead = 0f)
         {
             float h = water.SurfaceY;
+            if (basin != null) return basin.Sample(point, false, out float rise) ? h + rise : h;
             float time = Time.time + secondsAhead;
             for (int i = 0; i < 4; i++)
                 h += amplitude[i] * Mathf.Cos(k[i] * (x[i] * point.x + z[i] * point.z) - omega[i] * time + Phase[i]);
