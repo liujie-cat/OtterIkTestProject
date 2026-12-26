@@ -298,6 +298,30 @@ namespace OtterLocomotion
         private int contactCount;
         internal bool Blocked { get; private set; }
         private bool swimPointerValid, idlePointerValid, swimPaddling;
+        private bool aimingRibbon;
+        private float pointerYaw, pointerRate;
+        internal float RibbonDeadZone(int pixelHeight) => (aimingRibbon ? .018f : .029f) * pixelHeight;
+
+        // Each camera projects its own screen anchor onto the horizontal plane.
+        // One angular response drives both rigs, leaving raw pickup pixels intact.
+        private Vector3 SteerRibbon(Vector3 point, bool idle)
+        {
+            Vector3 delta = Flat(point - SurfaceAimOrigin);
+            if (idle || delta.sqrMagnitude < 1e-10f)
+            {
+                aimingRibbon = false;
+                return SurfaceAimOrigin;
+            }
+            if (!aimingRibbon)
+            {
+                pointerRate = 0f;
+                pointerYaw = transform.eulerAngles.y;
+                aimingRibbon = true;
+            }
+            float target = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
+            pointerYaw = Mathf.SmoothDampAngle(pointerYaw, target, ref pointerRate, .135f, 470f, Time.deltaTime);
+            return SurfaceAimOrigin + Quaternion.Euler(0f, pointerYaw, 0f) * Vector3.forward * delta.magnitude;
+        }
         private LimbStrokeAnimator limbs;
         private OtterFloatBall ball;
         private SurfacePickup pickup;
@@ -363,6 +387,7 @@ namespace OtterLocomotion
 
         private void OnDisable()
         {
+            aimingRibbon = false;
             ball?.CancelReach();
             ball?.SetVisible(false);
             if (pickup) pickup.SetVisible(false);
@@ -433,8 +458,11 @@ namespace OtterLocomotion
             swimPointerValid = projection != null
                 ? projection.Project(screen, SurfaceAimOrigin, out point, out ribbonIdle)
                 : ribbon != null
-                ? Application.isFocused && ribbon.TryRibbonPointer(screen, SurfaceAimOrigin, out point, out ribbonIdle)
+                ? Application.isFocused && ribbon.TryRibbonPointer(screen, SurfaceAimOrigin, RibbonDeadZone(PointerCamera.pixelHeight), out point, out ribbonIdle)
                 : TryPointerPoint(screen, out point);
+            if (projection != null || ribbon != null)
+                point = SteerRibbon(point, !swimPointerValid || ribbonIdle || grabHeld);
+            else aimingRibbon = false;
             idlePointerValid = false;
             if (swimPointerValid)
             {

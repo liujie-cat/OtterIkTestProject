@@ -93,13 +93,13 @@ namespace OtterLocomotion
             transform.SetPositionAndRotation(origin - angle * off, angle);
         }
 
-        internal bool TryRibbonPointer(Vector2 screen, Vector3 root, out Vector3 point, out bool idle)
+        internal bool TryRibbonPointer(Vector2 screen, Vector3 root, float radius, out Vector3 point, out bool idle)
         {
             point = default;
             idle = true;
             if (!view.pixelRect.Contains(screen)) return false;
             Vector2 anchor = view.ViewportToScreenPoint(RibbonAnchor);
-            idle = (screen - anchor).sqrMagnitude < 7f * 7f;
+            idle = (screen - anchor).sqrMagnitude < radius * radius;
             var level = new Plane(Vector3.up, new Vector3(0f, water != null ? water.SurfaceY : 0f, 0f));
             // Project the delta from the fixed anchor, not from last frame's camera
             // position. This also works before LateUpdate follows this frame's root.
