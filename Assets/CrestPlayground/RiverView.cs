@@ -41,6 +41,14 @@ namespace OtterLocomotion.Playground
             // Fit the whole throw circle around the existing pointer anchor.
             // Keep framing stable as the pointer sweeps around and the ball flies.
             var pickup = actor.Pickup;
+            // Only the display changes. The targets continue to float and drift.
+            if (pickup && pickup.isActiveAndEnabled)
+                for (int i = 0; i < pickup.Count; i++)
+                {
+                    var item = pickup.Item(i);
+                    bool visible = item.Held || depth < .12f;
+                    if (visible != item.View.gameObject.activeSelf) item.SetVisible(visible);
+                }
             if (!pickup || !pickup.InFlight)
             {
                 float extra = 0f;

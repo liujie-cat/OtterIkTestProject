@@ -1,0 +1,19 @@
+{
+    "name": "Otter.Basin.Crest5",
+    "references": [
+        "Otter.Basin",
+        "WaveHarmonic.Crest",
+        "WaveHarmonic.Crest.Shared",
+        "WaveHarmonic.Crest.Scripting"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.waveharmonic.crest",
+            "expression": "5.0.0",
+            "define": "OTTER_CREST5"
+        }
+    ],
+    "defineConstraints": [
+        "OTTER_CREST5"
+    ]
+}

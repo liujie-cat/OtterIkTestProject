@@ -10,7 +10,8 @@ Shader "Otter/Crest River"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            #pragma target 3.5
+            #pragma target 4.5
+            #include "Engine/Basin.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Crest/GerstnerShared.hlsl"
@@ -32,12 +33,24 @@ Shader "Otter/Crest River"
                 Varyings o;
                 float3 p = TransformObjectToWorld(vertex);
                 float2 slope;
-                float3 wave = ComputeGerstner(p.xz, 1, _Clock, slope);
-                slope *= .43;
                 float foam = 0, crest = 0;
+                float3 wave;
+                if (_CrestOn > .5)
+                {
+                    float ignored;
+                    wave = RiverField(p.xz,foam);
+                    float2 dy = float2(RiverField(p.xz+float2(.025,0),ignored).y,
+                        RiverField(p.xz+float2(0,.025),ignored).y) - wave.y;
+                    slope = dy * 17.2;
+                }
+                else
+                {
+                    wave = ComputeGerstner(p.xz, 1, _Clock, slope);
+                    slope *= .43;
+                }
                 // Travelling pressure ridge with a trailing trough. Bias the bow and
                 // paddle arcs along their original stroke direction, even while turning.
-                [loop] for (int j = 0; j < 32; ++j)
+                [loop] for (int j = 0; j < (_CrestOn > .5 ? 0 : 32); ++j)
                 {
                     float4 source = _Impulses[j];
                     float age = _Clock - source.z;
@@ -99,7 +112,7 @@ Shader "Otter/Crest River"
                 shine += .26 * smoothstep(.85,.91,chop) + .05 * smoothstep(.78,.80,pools);
                 // Keep the face readable through reflected glints on a deep dive.
                 float2 delta = TransformWorldToView(i.world).xy - TransformWorldToView(_Swimmer.xyz).xy;
-                float clear = _Swimmer.w * (1 - smoothstep(.29,.60,length(delta)));
+                float clear = _Swimmer.w;
                 shine *= smoothstep(.95,1.18,depth) * (1-clear);
                 // Keep the travelling ripple after the broken surface foam dissolves.
                 float glints = smoothstep(.38,.79,fleck);
@@ -109,7 +122,7 @@ Shader "Otter/Crest River"
                 white = saturate(white + shine);
                 color = lerp(color,float3(.84,1,.94),white);
                 float opacity = .29+.41*smoothstep(.94,1.23,depth);
-                return half4(color,lerp(lerp(opacity,.24,clear),.97,white));
+                return half4(color,lerp(lerp(opacity,.97,white),.06,clear));
             }
             ENDHLSL
         }
