@@ -1,6 +1,6 @@
 # 海獭与河面交互
 
-在 Unity 2022.3.62f3 打开 `Assets/Scenes/CrestPlayground.unity`，按 Play。河面、河床、岸石、水生植物和六颗浮球在运行时生成。场景使用 SeaOtter 预制体实例，关闭了测试网格、脚蹼轨迹和原单球演示。水面运动档位和双击 S 瞭望由各场景共用。瞭望拉远镜头和多球拾取在 Crest Playground 启用。
+在 Unity 2022.3.62f3 打开 `Assets/Scenes/CrestPlayground.unity`，按 Play。水道、米标、底部网格和六颗浮球在运行时生成。场景使用 SeaOtter 预制体实例，关闭了测试网格、脚蹼轨迹和原单球演示。水面运动档位和双击 S 瞭望由各场景共用。瞭望拉远镜头和多球拾取在 Crest Playground 启用。
 
 ## 试玩
 
@@ -74,11 +74,13 @@
 
 ## Crest 与模拟边界
 
-沿用 OtterEnv 河流示例对 [Wave Harmonic 开源 Crest](https://github.com/wave-harmonic/crest/tree/03cad6837584918bfcc9c8cb54b8888b987178cc/crest/Assets/Crest/Crest) 的适配。波谱、Gerstner 波内核和 MIT 许可证在 `Assets/CrestPlayground/Crest/`。项目内已包含需要的代码，无需安装完整 OceanRenderer 或其他水体包。
+安装授权 Crest 5 后，测试水道会运行 FFT、动态波和泡沫模拟。七个交互点对应胸、吻部、尾、两只前爪和两只脚蹼。F1 停风停流，F2 切换微风逆流，F3 切换横流。
 
-`Water.HeightAt(point)` 在河流场景调用 `CrestRiver.Height`，按位置和时间读取背景风浪。没有水面提供者时，使用水体顶面的高度 `Water.SurfaceY`。每个物理步，浮力按胸口、躯干中点、髋部的水高加权平均，中点权重为两端各自的两倍。水面运动曲线与浮力共用这个结果。浮球、肢体入水和挂点在各自的位置采样。海獭自己激起的局部尾波和飞沫只参与画面表现，避免反复触发水花或把海獭自身顶起来。
+未安装商业包时，预览沿用 OtterEnv 河流示例对 [Wave Harmonic 开源 Crest](https://github.com/wave-harmonic/crest/tree/03cad6837584918bfcc9c8cb54b8888b987178cc/crest/Assets/Crest/Crest) 的适配。波谱、Gerstner 波内核和 MIT 许可证在 `Assets/CrestPlayground/Crest/`。预览依赖的代码已包含在仓库内。
 
-鼠标投影和深水航线保留平均水位作为基准，避免浪头改变指向和潜泳深度。流速场按位置给定。岸壁使用简化碰撞体，岸石和植物仅作布景。
+`Water.HeightAt(point)` 在河流场景调用 `CrestRiver.Height`，在游泳者附近读取 Crest 5 异步波高。超出局部采样范围或读回过期时使用平均水位。解析预览按位置和时间算风浪。没有水面提供者时，使用水体顶面的高度 `Water.SurfaceY`。每个物理步，浮力按胸口、躯干中点、髋部的水高加权平均，中点权重为两端各自的两倍。水面运动曲线与浮力共用这个结果。浮球、肢体入水和挂点在各自的位置采样。Crest 5 模式下，躯干分开采样背景波和含尾波的完整波面，整体升降速度主要跟随背景波，持续扰动保留部分浮力。
+
+鼠标投影和深水航线保留平均水位作为基准，避免浪头改变指向和潜泳深度。流速场按位置给定。岸壁用简化碰撞体。岸标每米一格，橙色标记相隔五米。
 
 ## 批处理复测
 

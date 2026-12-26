@@ -2,7 +2,7 @@
 
 在 Unity 2022.3.62f3 打开 [CrestPlayground](Assets/Scenes/CrestPlayground.unity)，进入 Play。白线相隔 1 米，橙线相隔 5 米。用水底网格观察漂移和潜水方向，用球体测试抓取和投掷。下图均来自 Windows 播放器。
 
-![海豚跳越过五米标记](docs/playground/jump.png)
+![海豚跳落水前](docs/playground/jump.png)
 
 | 操作 | 观察点 |
 | --- | --- |
@@ -33,6 +33,6 @@
 
 用 **Otter → Build Crest Playground** 构建 Windows 播放器。启动 `Builds/CurrentLab/CurrentLab.exe` 时附加 `-batchmode -transition jump -screen-width 1280 -screen-height 720 -logFile <日志绝对路径>`。将 jump 依次换成 prone、dolphin、dive，覆盖普通俯泳转直立、海豚泳转直立和潜水上浮。附加 `-stills` 可在日志旁保存 PNG。
 
-[TransitionCheck](Assets/Script/OtterLocomotion/Testing/TransitionCheck.cs) 使用 60 Hz 的模拟时间，保留物理、输入状态机与 IK。CSV 每行记录胸骨和头部转角、深度、路径切线和累计游程。起跳必须实际离水、落水并回到俯泳。测试中的峰值门槛只用于判定回归。
+[TransitionCheck](Assets/Script/OtterLocomotion/Testing/TransitionCheck.cs) 使用 60 Hz 的模拟时间，保留物理、输入状态机与 IK。两个工程共用按键时序与转向响应，起跳前按出生点的横向偏移朝开阔水道瞄准。CSV 每行记录胸骨和头部转角、深度、路径切线和累计游程。起跳必须实际离水、落水并回到俯泳。测试中的峰值门槛只用于判定回归。
 
 恢复期间持续消费游程，避免把已走过的路径再写一次。转直立时由直立动作接管上一帧脊柱基姿。贴岸时水平行程接近零，沿用已测切线。
