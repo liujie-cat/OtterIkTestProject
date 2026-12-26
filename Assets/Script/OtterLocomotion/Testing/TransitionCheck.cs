@@ -21,6 +21,7 @@ namespace OtterLocomotion.Testing
         }
 
         string mode;
+        Vector3 approach;
         int f;
         float peakSpine, peakHead, largestStep, previousStation;
         bool jumped, airborne, landed, returned, stood, dived, dolphin, prone;
@@ -42,8 +43,7 @@ namespace OtterLocomotion.Testing
         public Vector2 ScreenPosition => Vector2.one*300;
         public bool Project(Vector2 screen,Vector3 origin,out Vector3 target,out bool idle)
         {
-            // The default BankLab island sits directly in the launch corridor.
-            Vector3 heading = Jump && f<430 ? new Vector3(.37f,0,1).normalized : Vector3.forward;
+            Vector3 heading = Jump && f<430 ? approach : Vector3.forward;
             target=origin+heading*1.3f;
             idle=false;
             return true;
@@ -52,6 +52,9 @@ namespace OtterLocomotion.Testing
         void Start()
         {
             controls=FindFirstObjectByType<OtterControls>();
+            // Approach the open lane from the spawn position. In a centred
+            // pool, swimming diagonally would aim the landing at the wall.
+            approach = new Vector3(Mathf.Clamp(-controls.transform.position.x, -.37f, .37f), 0, 1).normalized;
             controls.InputOverride=this;
             rider=controls.GetComponent<PathRider>();
             head=OtterRig.FindActiveBone(controls.transform,OtterRig.Head);
