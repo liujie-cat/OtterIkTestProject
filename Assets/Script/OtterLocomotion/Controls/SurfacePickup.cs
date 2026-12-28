@@ -140,6 +140,8 @@ namespace OtterLocomotion
                 markers.HideTrail();
                 draw = 0f;
                 End();
+                lastChord = -5f;
+                pending = false;
                 Preview = false;
                 markers.Hide();
             }
@@ -157,7 +159,7 @@ namespace OtterLocomotion
             for (int i = 0; i < balls.Length; ++i)
             {
                 var ball = balls[i];
-                if (attached[i] || ball.Suspended || ball.Held || ball.Flying) continue;
+                if (attached[i] || ball.Resting || ball.Suspended || ball.Held || ball.Flying) continue;
                 Vector3 move = Flow(ball.Position) * dt;
                 if (move != Vector3.zero && !Clear(ball.Position, ball.Position + move, ball.Radius))
                     move = Vector3.zero;

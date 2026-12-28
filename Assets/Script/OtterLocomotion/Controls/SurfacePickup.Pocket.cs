@@ -22,6 +22,9 @@ namespace OtterLocomotion
         CatchKind[] kinds;
         bool[] attached;
         public CatchKind[] spawnKinds;
+        public Transform mouthAnchor;
+        Vector3 Mouth => mouthAnchor ? mouthAnchor.position : controls.MouthPoint;
+        bool fromChest;
         Transform bib;
         int mounted = -1, anvil = -1, actionItem = -1;
         bool walking, resolved;
@@ -203,7 +206,8 @@ namespace OtterLocomotion
             if (Busy || InFlight || !AtSurface) return false;
             int food = Meat(KindOf(HandItem)) ? HandItem : mounted;
             if (!Meat(KindOf(food))) return Hint("Open the shell first");
-            if (food == mounted)
+            fromChest = food == mounted;
+            if (fromChest)
             {
                 if (HandItem >= 0) return Hint("Free your paws first");
                 Equip(food, bib.position);
@@ -223,9 +227,9 @@ namespace OtterLocomotion
             float arc = length * .092f * Mathf.Sin(u * Mathf.PI);
             if (action == PocketMove.Eat)
             {
-                Vector3 mouth = controls.MouthPoint;
+                Vector3 mouth = Mouth + (normal - Mouth).normalized * (.48f * balls[actionItem].Radius);
                 float bite = Screw.Ease(Mathf.Clamp01(u * 1.7f));
-                return Vector3.Lerp(normal, mouth, bite) + up * (.016f * length * Mathf.Sin(6f * Mathf.PI * u));
+                return Vector3.Lerp(fromChest ? bib.position : normal, mouth, bite) + up * (.016f * length * Mathf.Sin(6f * Mathf.PI * u));
             }
             if (action == PocketMove.Take) return Vector3.Lerp(gripStart, normal, Screw.Ease(u)) + arc * up;
             if (action == PocketMove.Knock)
@@ -278,7 +282,7 @@ namespace OtterLocomotion
             if (action == PocketMove.Eat)
             {
                 ReleaseHand();
-                HideConsumed(id, controls.MouthPoint);
+                HideConsumed(id, Mouth);
                 Hint("Ate " + kinds[id]);
             }
             action = PocketMove.None;
@@ -296,7 +300,7 @@ namespace OtterLocomotion
 
         public bool ResolveHit(int tool, int other, Vector3 p)
         {
-            if (!Valid(tool) || other >= 0 && !Valid(other) || !CanPair(tool, other)) return false;
+            if (!Valid(tool) || Stored(tool) || other >= 0 && (!Valid(other) || Stored(other)) || !CanPair(tool, other)) return false;
             int id = Brittle(kinds[tool]) ? tool : other;
             if (attached[id])
             {

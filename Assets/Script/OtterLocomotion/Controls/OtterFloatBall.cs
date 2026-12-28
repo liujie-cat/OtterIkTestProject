@@ -125,6 +125,8 @@ namespace OtterLocomotion
             Status = "Ball in flight";
         }
 
+        internal bool Resting { get; set; }
+
         internal void PutAway()
         {
             phase = Phase.Floating;

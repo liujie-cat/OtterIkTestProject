@@ -17,6 +17,31 @@
 ![双按 S 后直立](docs/playground/lookout.png)
 ![水下视野](docs/playground/dive.png)
 
+## 口袋与敲击
+
+水道里的彩球代表同一套可携带物品。灰蓝色是石头，粉色是贝壳，红色是甲壳类，奶油色是肉，褐色是树枝。用它们可以在简单几何场景中复查动作。打开场景后需要重置样品时重新进入 Play。
+
+| 输入 | 效果 |
+| --- | --- |
+| Q + 左键 | 游近拾取。手里有东西时，按住 Q 等瞄准线出现，再点左键投出 |
+| 左右键一起按两次，或 B | 收进第一个空格。先收手中物品，空手时收胸口物品。三格满时保留原物 |
+| 仰泳时按 1、2、3 | 取出对应格的物品。按住 Shift 再选格子放在胸前 |
+| M | 手和胸口之间转移，需要目标位置留空 |
+| 左键 | 手持石头点贝壳、蟹或龙虾。也可以拿着甲壳敲胸前的石头或近水硬物。超过手臂范围时先沿弧线靠近 |
+| G | 吃掉手中的肉。空手时可以直接吃胸前的肉 |
+
+胸口挂点随胸骨移动。离开仰泳时自动把胸口物品收好，三格已满则落回水面。手里握着的物品沿用原有翻身与投掷行为。每局独立，重载场景会重置物品。
+
+### 接入与验证
+
+给 `SurfacePickup` 设置 `spawnKinds`，或运行时用 `Describe` 标记物品和岩石上的附着状态。物品始终使用原来的索引，`Changed` 通知宿主换模型，`Consumed` 通知宿主回收。普通场景使用碰撞体，程序化河岸可提供 `FindHardSurface`。自定义输入源可实现 `IPocketInput`。贴岩贝壳先脱落，下一次有效冲击再开壳。龙虾使用虾肉类型。
+
+在 Unity 2022.3.62f3 中运行下面的 Play Mode 回放，检查装满三格后收纳第四件、手胸互换、敲击、进食和翻身。测试会自行退出。
+
+```powershell
+& "C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe" -batchmode -projectPath $PWD.Path -executeMethod OtterLocomotion.Playground.RiverPlaytest.Run -pickup -case pickPocket -logFile Pocket.log
+```
+
 ## 两个工程的分工
 
 | 职责 | 实现 |
