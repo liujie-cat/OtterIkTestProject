@@ -98,7 +98,11 @@ namespace OtterLocomotion
             float angle = delta - Mathf.Clamp(delta * (scoop ? .12f : .21f), -23f, 23f);
             forward = Quaternion.AngleAxis(angle, Vector3.up) * heading;
             Vector3 right = Vector3.Cross(Vector3.up, forward);
-            lean = (bellyDown ? 132f : -34f) * side * lateral;
+            // Approach the flank catch with the same chest orientation from
+            // either posture. The rising scoop needs less bank at the grip.
+            const float flankFromBelly = 132f;
+            float fromBack = scoop ? -34f : flankFromBelly - 180f;
+            lean = (bellyDown ? flankFromBelly : fromBack) * side * lateral;
             // With the chin tucked in backstroke, meet the ball lower along
             // the chest, keeping the far paw within reach.
             float along = bellyDown ? .205f : .14f;
