@@ -181,12 +181,15 @@ namespace OtterLocomotion
             // Intersect the pointer with the wave at arrival. Refine the height
             // at the clamped splash point, even when the cursor is past the bank.
             float level = water.SurfaceY;
+            // A raised shell's screen centre projects past it on the water.
+            // Correct only the aim point. Range, cover and flight still apply.
+            int aimItem = PairUnderPointer(cam, pointer, true);
             Vector3 velocity = default;
             for (int i = 0; i < 4; i++)
             {
                 float depth = (level - ray.origin.y) / ray.direction.y;
                 if (depth <= 0f) return false;
-                Vector3 delta = Flat(ray.GetPoint(depth) - grip);
+                Vector3 delta = Flat((aimItem >= 0 ? balls[aimItem].Position : ray.GetPoint(depth)) - grip);
                 Vector3 aim = delta.normalized;
                 float drop = Mathf.Max(0f, grip.y - Target.Radius - level);
                 float reach = (horizontal + Vector3.Dot(carry, aim)) * FlightTime(fullUp, drop);
@@ -210,6 +213,7 @@ namespace OtterLocomotion
 
         void Release(ThrowArc arc)
         {
+            struckItem = false;
             projectile = Target;
             launch = arc.origin;
             flight = arc;
@@ -226,11 +230,33 @@ namespace OtterLocomotion
             CancelAim();
         }
 
+        bool struckItem;
+        void CheckImpact(Vector3 next)
+        {
+            if (struckItem) return;
+            int tool = System.Array.IndexOf(balls, projectile);
+            Vector3 from = projectile.Position, path = next - from;
+            int first = -1;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < balls.Length; ++i)
+            {
+                var item = balls[i];
+                if (item.Suspended || !CanPair(tool, i)) continue;
+                float t = Mathf.Clamp01(Vector3.Dot(item.Position - from, path) / Mathf.Max(1e-8f, path.sqrMagnitude));
+                float contact = item.Radius + projectile.Radius;
+                if (t >= nearest || (from + path * t - item.Position).sqrMagnitude > contact * contact) continue;
+                nearest = t;
+                first = i;
+            }
+            if (first >= 0) struckItem = ResolveHit(tool, first, balls[first].Position);
+        }
+
         void Fly()
         {
             float age = flight.Age;
             if (!flight.Trace(water, body, controls.contactLayers, casts, flightTime, age, out var hit))
             {
+                CheckImpact(flight.At(age));
                 projectile.FlyTo(flight.At(age));
                 flightTime = age;
                 markers.Trail(controls.PointerCamera, flight, age);
@@ -238,6 +264,7 @@ namespace OtterLocomotion
             }
 
             Vector3 p = hit.centre;
+            CheckImpact(p);
             Vector3 speed = flight.Speed(hit.time);
             if (!rebounded)
             {

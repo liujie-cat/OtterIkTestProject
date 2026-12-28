@@ -336,6 +336,14 @@ namespace OtterLocomotion
         internal bool Swim(float dt, out Vector3 step)
         {
             step = Vector3.zero;
+            // Keep station through the hit. Otherwise the ordinary steering
+            // handoff can carry the torso past the shelf during the downswing.
+            if (action == PocketMove.Knock && controls.Gears.Gear == Gear.Park)
+            {
+                Heading = body.rotation * Vector3.forward;
+                step = Flat(controls.WaterVelocity) * dt;
+                return true;
+            }
             if (!Busy || Acting) return false;
             if (!AtSurface || rider.Maneuvering) { End(); return false; }
             if (phase == Phase.Recline)

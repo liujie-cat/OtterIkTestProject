@@ -317,20 +317,26 @@ namespace OtterLocomotion
         }
 
         bool InReach(Vector3 p) => (controls.ChestBone.position - p).sqrMagnitude <= Mathf.Pow(.54f * controls.BodyLength, 2);
+        int PairUnderPointer(Camera cam, Vector2 screen, bool aiming)
+        {
+            float best = Mathf.Pow(Mathf.Max(10f, cam.pixelHeight * (aiming ? .026f : .045f)), 2);
+            int hit = -1;
+            for (int i = 0; i < balls.Length; ++i)
+            {
+                if ((balls[i].Suspended && (aiming || i != mounted)) || !CanPair(HandItem, i)) continue;
+                Vector3 pixel = cam.WorldToScreenPoint(balls[i].View.position);
+                float d = ((Vector2)pixel - screen).sqrMagnitude;
+                if (pixel.z > 0 && d < best) { hit = i; best = d; }
+            }
+            return hit;
+        }
+
         bool PickStrike(Vector2 screen)
         {
             if (Busy || InFlight || !AtSurface || HandItem < 0 || !Target.Gathered) return false;
             var cam = controls.PointerCamera;
             if (!cam || !cam.pixelRect.Contains(screen)) return false;
-            float best = Mathf.Pow(Mathf.Max(10f, cam.pixelHeight * .045f), 2);
-            int hit = -1;
-            for (int i = 0; i < balls.Length; ++i)
-            {
-                if ((balls[i].Suspended && i != mounted) || !CanPair(HandItem,i)) continue;
-                Vector3 pixel = cam.WorldToScreenPoint(balls[i].View.position);
-                float d = ((Vector2)pixel - screen).sqrMagnitude;
-                if (pixel.z > 0 && d < best) { hit = i; best = d; }
-            }
+            int hit = PairUnderPointer(cam, screen, false);
             Vector3 p = default;
             if (hit < 0 && Brittle(kinds[HandItem]))
             {
