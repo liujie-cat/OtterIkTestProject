@@ -170,6 +170,7 @@ namespace OtterLocomotion
                 && water.SurfaceY - water.FloorY > controls.BodyLength * .82f;
             int first = !commit ? 0 : StyleOverride >= 0 ? StyleOverride : streak >= 2 ? 1 - previousStyle : choices.Next(2);
             float hand = commit && choices.Next(2) == 0 ? -1f : 1f;
+            bool symmetric = Vector3.Angle(body.rotation * Vector3.forward, Flat(ball.Position - body.position)) < 15f;
             for (int j = 0; j < 2; ++j)
             {
                 int index = first ^ j;
@@ -177,6 +178,7 @@ namespace OtterLocomotion
                 result = Plan(ball, (PickupRoute.Style)index, hand);
                 if (!Open(ball, result, 0f))
                 {
+                    if (!symmetric) continue;
                     result = Plan(ball, (PickupRoute.Style)index, -hand);
                     if (!Open(ball, result, 0f)) continue;
                 }
@@ -322,8 +324,9 @@ namespace OtterLocomotion
             elapsed += dt;
             if (arc.seconds - elapsed < .001f * dt) elapsed = arc.seconds;
             float next = Mathf.Clamp01(elapsed / arc.seconds);
-            Vector3 flow = entering ? Flow(Target.Position) : controls.WaterVelocity;
-            drift += flow * dt;
+            // Float already advanced the target on this same fixed tick.
+            // Integrate flow only after the item leaves the water.
+            if (!entering) drift += controls.WaterVelocity * dt;
             step = arc.At(next) + drift - Flat(body.position);
             Vector3 correction = controls.ContactCorrection(step / dt);
             if (correction.sqrMagnitude > 1e-5f) { End(); return false; }

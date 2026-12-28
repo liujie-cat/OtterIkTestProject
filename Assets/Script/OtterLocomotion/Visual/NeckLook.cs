@@ -100,7 +100,7 @@ namespace OtterLocomotion
         // the track, and the head from where it looks to put the nose on it (deg)
         private Vector3 noseRest;
         private float bob, tilt;
-        private float ribbonPose;
+        private float ribbonPose, previewYaw;
         private float gazeYaw;
         private Quaternion ribbonChest;
         private Quaternion[] ribbonTurns;
@@ -198,8 +198,19 @@ namespace OtterLocomotion
             if (restRotation == null || dt <= 0f) return;
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
+            // Attend to the hovered item without handing the selection cursor
+            // back to the yaw controller. Keep the gaze bounded even astern.
+            var selection = controls ? controls.Pickup : null;
+            float glance = 0f;
+            if (selection && selection.Preview && selection.Hovered >= 0)
+            {
+                var ray = Vector3.ProjectOnPlane(selection.Position(selection.Hovered) - neck, Vector3.up);
+                float sideAngle = Vector3.SignedAngle(transform.forward, ray, Vector3.up);
+                glance = Mathf.Clamp(sideAngle * .54f, -32f, 32f) * Mathf.InverseLerp(180f, 155f, Mathf.Abs(sideAngle));
+            }
+            previewYaw = Mathf.Lerp(previewYaw, glance, 1f - Mathf.Exp(-9f * dt));
             bool ribbon = SampleRibbonNeck(dt);
-            float forecast = ribbon ? track.RibbonNeckWeight : 0f;
+            float forecast = ribbon ? track.RibbonNeckWeight * (1f - Mathf.Abs(previewYaw) / 42f) : 0f;
             // As the flank turns up, let the neck curl toward the ball. Return
             // to the ribbon preview on the same roll as the torso.
             if (controls && controls.SwimmingToBall)
@@ -210,6 +221,8 @@ namespace OtterLocomotion
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
             if (controls && controls.SwimmingToBall)
                 LookPoint = Vector3.Lerp(neck + controls.Pickup.Heading * reach, controls.FloatBallPosition, controls.Pickup.LookWeight);
+            if (Mathf.Abs(previewYaw) > .01f)
+                LookPoint = neck + Quaternion.AngleAxis(previewYaw, Vector3.up) * (LookPoint - neck);
             Vector3 toward = Vector3.ProjectOnPlane(LookPoint - neck, Vector3.up);
             if (toward.sqrMagnitude < 1e-4f) toward = heading;
             float coiling = track != null && track.isActiveAndEnabled
