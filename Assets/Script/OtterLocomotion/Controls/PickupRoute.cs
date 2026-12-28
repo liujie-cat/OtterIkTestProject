@@ -28,8 +28,7 @@ namespace OtterLocomotion
 
             internal Vector3 At(float t)
             {
-                // Ease the last inward sweep to rest while the two palms close.
-                // A late contact can then wait at the endpoint without a hard stop.
+                // Only the lateral reach eases to rest. A scoop exits moving.
                 if (contact)
                 {
                     float u = Mathf.InverseLerp(.84f, 1f, t);
@@ -59,13 +58,27 @@ namespace OtterLocomotion
             return Quaternion.AngleAxis(offset * follow, Vector3.up) * guide;
         }
 
-        internal float Immerse(float t) => -depth * Ease(.16f, .62f, t) * (1f - Ease(.64f, .97f, t));
+        // Station is distance along the route, not elapsed time. Leave more
+        // run for the ascent so the hips can clear the trough before stopping.
+        internal float Immerse(float station, float run)
+        {
+            // One rounded basin, with horizontal tangents at the surface.
+            // A short reach also has a shallower draft and a bounded slope.
+            float s = station + .26f * station * (1f - station);
+            float basin = 4f * s * (1f - s);
+            return -Mathf.Min(depth, .15f * run) * basin * basin;
+        }
 
         internal float Roll(float t)
         {
-            float start = style == Style.Scoop ? .32f : .12f;
+            if (style == Style.Scoop)
+            {
+                float down = Screw.Ease(Mathf.InverseLerp(0f, .43f, t));
+                float up = Screw.Ease(Mathf.InverseLerp(.43f, .95f, t));
+                return Mathf.Lerp(bank * down, lean, up);
+            }
             float dive = Ease(.06f, .46f, t) * (1f - Ease(.46f, .84f, t));
-            return lean * Ease(start, .89f, t) + bank * dive;
+            return lean * Ease(.12f, .89f, t) + bank * dive;
         }
 
         internal PickupRoute(Vector3 start, Vector3 ball, Vector3 heading, Vector3 velocity,
@@ -104,25 +117,38 @@ namespace OtterLocomotion
             Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
             float bulge = Mathf.Lerp(scoop ? .05f : .22f, .54f, turn) * Mathf.Min(1f, distance);
             Vector3 bow = -side * across * (length * bulge);
-            // Move beneath the target early, then surface just off its centre.
-            if (scoop) bow += Vector3.ClampMagnitude(gap * .29f, length * .53f) * (1f - .82f * turn)
-                + side * right * (length * .19f);
+            // A longitudinal bow spends all the travel before the ascent.
+            // Keep this offset normal to the approach and let the chest swim
+            // through the catch with a nonzero exit tangent.
             duration = Mathf.Max(scoop ? 1.32f : .86f, duration + turn * .24f);
             // The final short cross-body reach stays lateral, but there is
             // still a forward component to the last propulsive stroke.
             arrival = (.48f * forward + .74f * side * right) * (length * Mathf.Min(1f, distance * .55f));
-            approach = new Arc(start, end, incoming, arrival, duration, contact: true, bow: bow);
+            if (scoop)
+            {
+                float pace = Mathf.Min(1.12f * length, (end - start).magnitude / duration);
+                arrival = pace * (.98f * forward + .18f * side * right);
+            }
+            approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop, bow: bow);
             resume = moving ? heading * incoming.magnitude : Vector3.zero;
         }
 
-        internal Arc Recover(Vector3 start, Vector3 velocity)
+        internal Arc Recover(Vector3 start, Vector3 velocity, float bodyLength)
         {
             float span = .78f + .42f * Ease(55f, 170f, Vector3.Angle(forward, resume));
             Vector3 exit = .49f * resume + .12f * arrival;
+            if (style == Style.Scoop)
+            {
+                // Continue under the pelvis while the paws draw in. Preserve
+                // this first part of the outgoing chord even from a standstill.
+                float glide = Mathf.Max(.57f * arrival.magnitude, .56f * bodyLength);
+                exit = glide * forward;
+            }
             if (resume.sqrMagnitude > .0001f)
             {
                 Vector3 mid = Quaternion.AngleAxis(Vector3.SignedAngle(forward, entry, Vector3.up) * .5f, Vector3.up) * forward;
-                exit = span * resume.magnitude * (.20f * forward + .32f * mid + .33f * entry);
+                Vector3 turn = span * resume.magnitude * (.20f * forward + .32f * mid + .33f * entry);
+                exit = style == Style.Scoop ? exit + .58f * turn : turn;
             }
             return new Arc(start, start + exit, velocity, resume, span);
         }

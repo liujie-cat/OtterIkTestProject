@@ -1502,7 +1502,8 @@ namespace OtterLocomotion
 
         // Pitch each station about its horizontal right axis, keeping the
         // chest on the path as the waist settles into the water.
-        private float BackstrokePitch(int joint) => backstrokePitch * backstrokePose * backstrokePitchWeight[joint];
+        private float BackstrokePitch(int joint) => backstrokePitch * backstrokePose * backstrokePitchWeight[joint]
+            * (CarriesScoop ? 1f - SwimControls.Pickup.SweepWeight : 1f);
 
         private Quaternion BackstrokeBase(Quaternion pose, Quaternion toRoot, Vector3 ahead, int joint)
         {
@@ -1510,10 +1511,18 @@ namespace OtterLocomotion
             return Quaternion.AngleAxis(-BackstrokePitch(joint), toRoot * Vector3.Cross(Vector3.up, ahead)) * pose;
         }
 
+        internal bool CarriesScoop => SwimControls && SwimControls.BackstrokeSteering
+            && SwimControls.SwimmingToBall && SwimControls.Pickup.Scooping;
+
         internal float BackstrokeBank(float bank, float attenuated, int index, int count)
         {
             float lumbar = Mathf.SmoothStep(1f, 0f, (float)index / Mathf.Max(1, count - 1));
-            return Mathf.Lerp(attenuated, bank * (1f + 0.18f * lumbar), backstrokePose) + lumbar * pelvicRock;
+            float tilt = Mathf.Lerp(attenuated, bank * (1f + 0.18f * lumbar), backstrokePose) + lumbar * pelvicRock;
+            // Read the same roll at successive spine stations. Use the actual
+            // laid segment lengths, including through the post-contact glide.
+            if (CarriesScoop)
+                tilt += SwimControls.Pickup.StationRoll(-laidAt[index]);
+            return tilt;
         }
 
         private float SurfaceKickPitch(int joint)

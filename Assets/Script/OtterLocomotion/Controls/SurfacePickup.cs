@@ -34,6 +34,44 @@ namespace OtterLocomotion
         internal float Draft { get; private set; }
         internal float ScoopSupport => Swimming && Scooping ? Mathf.SmoothStep(0f,1f,-Dip / (.052f * controls.BodyLength)) : 0f;
         internal float Paddle { get; private set; }
+
+        // Only the accepted route is measured. No per-candidate allocation or
+        // resampling during hover. The same station drives depth and bank.
+        const int Divisions = 32;
+        readonly float[] lengths = new float[Divisions + 1];
+        float previousRun, run, previousRelease, release;
+        float Span => lengths[Divisions];
+        void MeasureApproach()
+        {
+            previousRun = run = previousRelease = release = 0f;
+            Vector3 p = arc.At(0f);
+            for (int i = 1; i <= Divisions; ++i)
+            {
+                Vector3 next = arc.At(i / (float)Divisions);
+                lengths[i] = lengths[i - 1] + Vector3.Distance(next, p);
+                p = next;
+            }
+        }
+
+        float DistanceAt(float t)
+        {
+            float u = Mathf.Clamp01(t) * Divisions;
+            int i = Mathf.Min((int)u, Divisions - 1);
+            return Mathf.Lerp(lengths[i], lengths[i + 1], u - i);
+        }
+
+        internal float SweepWeight => Swimming && Scooping
+            ? Screw.Ease(Mathf.InverseLerp(0f, .22f, Mathf.Lerp(previousRun, run, OtterControls.SwimRenderProgress) / Mathf.Max(.001f, Span)))
+                * (1f - Mathf.Lerp(previousRelease, release, OtterControls.SwimRenderProgress)) : 0f;
+
+        internal float StationRoll(float behind)
+        {
+            float f = OtterControls.SwimRenderProgress;
+            float travel = Mathf.Lerp(previousRun, run, f);
+            float fade = Mathf.Lerp(previousRelease, release, f);
+            float s = Mathf.Clamp01((travel - behind) / Mathf.Max(.001f, Span));
+            return route.Roll(s) * (1f - fade);
+        }
         int streak, previousStyle = -1;
         PickupRoute.Arc arc;
         float elapsed, fromRoll, lastRoll, lastFocus;
@@ -266,6 +304,7 @@ namespace OtterLocomotion
             if (!TryRoute(Target, true, out route)) { End(); return; }
             Draft = body.position.y - water.HeightAt(body.position);
             arc = route.approach;
+            if (Scooping) MeasureApproach();
             Heading = fromHeading = route.entry;
             fromRoll = Roll = 0f;
             Speed = Pace.magnitude;
@@ -305,7 +344,7 @@ namespace OtterLocomotion
                 phase = Phase.Gather;
                 fromRoll = Roll;
                 fromHeading = Heading;
-                arc = route.Recover(Flat(body.position), Pace);
+                arc = route.Recover(Flat(body.position), Pace, controls.BodyLength);
                 elapsed = 0f;
                 drift = Vector3.zero;
             }
@@ -322,7 +361,9 @@ namespace OtterLocomotion
             else if (t >= 1f) { End(); return false; }
 
             elapsed += dt;
-            if (arc.seconds - elapsed < .001f * dt) elapsed = arc.seconds;
+            // Clamp only a fractional final tick. A missed contact must still
+            // advance the grace timer, otherwise the swimmer treads forever.
+            if (Mathf.Abs(arc.seconds - elapsed) < .001f * dt) elapsed = arc.seconds;
             float next = Mathf.Clamp01(elapsed / arc.seconds);
             // Float already advanced the target on this same fixed tick.
             // Integrate flow only after the item leaves the water.
@@ -331,19 +372,27 @@ namespace OtterLocomotion
             Vector3 correction = controls.ContactCorrection(step / dt);
             if (correction.sqrMagnitude > 1e-5f) { End(); return false; }
 
-            // At low speed a tiny position error would reverse a derivative-based yaw.
-            // Blend the orientation separately, as in interactionStep in the prototype.
-            float ease = Mathf.SmoothStep(0, 1, entering ? next / .78f : next);
+            // The return stroke unwinds towards the incoming cruise direction.
+            float ease = Mathf.SmoothStep(0, 1, next);
             Vector3 endHeading = route.resume == Vector3.zero ? route.forward : route.entry;
             Vector3 wanted = entering ? route.Aim(next) : Quaternion.AngleAxis(
                 ease * Vector3.SignedAngle(fromHeading, endHeading, Vector3.up), Vector3.up) * fromHeading;
             float turn = Vector3.SignedAngle(Heading, wanted, Vector3.up);
             Heading = Quaternion.AngleAxis(Mathf.Clamp(turn, -235f * dt, 235f * dt), Vector3.up) * Heading;
             Paddle = Mathf.Clamp(-turn / (165f * dt), -1f, 1f) * (entering ? 1f - Mathf.SmoothStep(0, 1, next) : 0f);
-            Dip = entering ? route.Immerse(next) : 0f;
+            float station = next;
+            if (Scooping)
+            {
+                previousRun = run;
+                previousRelease = release;
+                run = entering ? DistanceAt(next) : run + Vector3.Distance(arc.At(t), arc.At(next));
+                station = Mathf.Clamp01(run / Mathf.Max(.001f, Span));
+                release = entering ? 0f : Screw.Ease(next);
+            }
+            Dip = entering && Scooping ? route.Immerse(station, Span) : 0f;
             lastRoll = Roll;
             lastFocus = focus;
-            Roll = entering ? route.Roll(next)
+            Roll = entering ? route.Roll(station)
                 : fromRoll * (1f - Mathf.SmoothStep(0, 1, (next - .08f) / .90f));
             focus = entering ? Mathf.SmoothStep(0f, 1f, next / .6f) : 1f - ease;
             Vector3 stroke = (arc.At(next) - arc.At(t)) / dt;

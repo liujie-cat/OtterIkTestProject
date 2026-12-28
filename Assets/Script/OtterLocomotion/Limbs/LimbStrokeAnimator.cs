@@ -1370,15 +1370,39 @@ namespace OtterLocomotion
             float cup = controls.Cradle;
             radial = Vector3.Slerp(radial, normal, cup);
             fingers = Vector3.ProjectOnPlane(Vector3.Slerp(fingers, curl, cup), radial).normalized;
+            // The rising shoulder changes which points on a floating sphere
+            // the wrist can reach. Pivot the grip about the item to the nearest
+            // feasible tangent before solving the arm. Keep both pad tests.
+            float room = l.scoop * controls.BallRadius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
+            float shell = controls.BallRadius + PadDepth * l.padReach + room;
+            Vector3 offset = radial * shell - fingers * l.padReach;
+            if (controls.SwimmingToBall && controls.Pickup.Scooping && reach > .5f)
+            {
+                Vector3 shoulder = joint - ball;
+                float length = .985f * l.length;
+                if ((offset - shoulder).sqrMagnitude > length * length && shoulder.sqrMagnitude > 1e-8f)
+                {
+                    // Intersect the wrist orbit with the arm's reach sphere.
+                    Vector3 axis = shoulder.normalized;
+                    float cos = Mathf.Clamp((shoulder.sqrMagnitude + offset.sqrMagnitude - length * length)
+                        / (2f * shoulder.magnitude * offset.magnitude), -1f, 1f);
+                    Vector3 tangent = Vector3.ProjectOnPlane(offset, axis).normalized;
+                    Vector3 nearest = cos * axis + Mathf.Sqrt(1f - cos * cos) * tangent;
+                    Quaternion pivot = Quaternion.RotateTowards(Quaternion.identity,
+                        Quaternion.FromToRotation(offset, nearest), 55f);
+                    pivot = Quaternion.Slerp(Quaternion.identity, pivot, Mathf.SmoothStep(0f, 1f, 2f * reach - 1f));
+                    radial = pivot * radial;
+                    fingers = pivot * fingers;
+                    offset = pivot * offset;
+                }
+            }
             Quaternion pose = Quaternion.LookRotation(fingers, -radial)
                 * Quaternion.Inverse(Quaternion.LookRotation(l.fingersLocal, l.palmLocal));
             // Advance along the remaining arc. Restarting from a changing paddle
             // every frame can reverse the chosen arc as the chest turns over.
             float follow = reach >= 1f ? 1f : Mathf.InverseLerp(l.grasp, 1f, reach);
             l.graspRotation = Quaternion.Slerp(l.paw.rotation, pose, follow);
-            // Round the near paw's approach so the palm clears the sphere as it rotates in.
-            float room = l.scoop * controls.BallRadius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
-            Vector3 wrist = ball + radial * (controls.BallRadius + PadDepth * l.padReach + room) - fingers * l.padReach;
+            Vector3 wrist = ball + offset;
             Vector3 from = l.girdle.TransformVector(l.reachFrom);
             // A paw still trailing on the dorsal side during a roll must pass
             // under the ball before turning palm-in. Peak clearance at 2/3 reach.
