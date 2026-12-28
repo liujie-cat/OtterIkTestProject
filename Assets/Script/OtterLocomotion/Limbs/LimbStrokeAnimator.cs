@@ -1376,7 +1376,7 @@ namespace OtterLocomotion
             float room = l.scoop * controls.BallRadius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
             float shell = controls.BallRadius + PadDepth * l.padReach + room;
             Vector3 offset = radial * shell - fingers * l.padReach;
-            if (controls.SwimmingToBall && controls.Pickup.Scooping && reach > .5f)
+            if (controls.SwimmingToBall && reach > .5f)
             {
                 Vector3 shoulder = joint - ball;
                 float length = .985f * l.length;
