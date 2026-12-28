@@ -162,17 +162,18 @@ namespace OtterLocomotion
             if (tip != null) tip.enabled = false;
         }
 
+        readonly PocketBar pocketBar = new PocketBar();
+
         private void OnGUI()
         {
             if (controls == null || !controls.isActiveAndEnabled) return;
             if (controls.TryGetComponent<SurfacePickup>(out var bag) && bag.isActiveAndEnabled)
             {
-                string Item(int id) => id < 0 ? "-" : bag.KindOf(id).ToString();
-                GUI.Label(new Rect(16f, Screen.height - 80f, 900f, 24f),
-                    $"1  {Item(bag.PocketItem(0))}      2  {Item(bag.PocketItem(1))}      3  {Item(bag.PocketItem(2))}      Chest  {Item(bag.ChestItem)}      Paws  {Item(bag.HandItem)}");
-                GUI.Label(new Rect(16f, Screen.height - 56f, 900f, 24f),
-                    "B  Pack      1-3  Take      Shift + 1-3  Mount      M  Chest / paws      G  Eat      Click  Strike");
-                GUI.Label(new Rect(16f, Screen.height - 32f, 700f, 24f), controls.FloatBallStatus);
+                pocketBar.Draw(bag, 10);
+                float y = PocketBar.Bounds(10).y;
+                GUI.Label(new Rect(16f, y - 48f, Screen.width - 32, 24f),
+                    "Q twice  Pack      M  Chest / paws      G  Eat      Click  Strike");
+                GUI.Label(new Rect(16f, y - 24f, Screen.width - 32, 24f), controls.FloatBallStatus);
             }
             else if (controls.HasFloatBall) GUI.Label(new Rect(16f, Screen.height - 32f, 420f, 24f), controls.FloatBallStatus);
             if (!drawsPointer || Event.current.type != EventType.Repaint) return;
@@ -218,6 +219,7 @@ namespace OtterLocomotion
             if (shaft != null) Destroy(shaft.gameObject);
             if (tip != null) Destroy(tip.gameObject);
             if (material != null) Destroy(material);
+            pocketBar.Dispose();
             if (pointerRing != null) Destroy(pointerRing);
         }
     }

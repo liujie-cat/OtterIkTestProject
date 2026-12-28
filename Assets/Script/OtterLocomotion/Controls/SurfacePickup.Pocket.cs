@@ -6,7 +6,8 @@ namespace OtterLocomotion
     public enum PocketMove { None, Stow, Mount, Take, Eat, Knock }
     public struct PocketInput
     {
-        public bool left, right, chord, stow, mount, eat, toChest;
+        public bool left, right, stow, mount, eat, toChest;
+        public bool grabPressed, cancelTap;
         public int slot; // 1..3, zero means no request
     }
     public interface IPocketInput
@@ -28,7 +29,7 @@ namespace OtterLocomotion
         Transform bib;
         int mounted = -1, anvil = -1, actionItem = -1;
         bool walking, resolved;
-        float startedMove, duration, lastChord = -5f, messageUntil;
+        float startedMove, duration, messageUntil;
         Vector3 gripStart, fixedHit;
         PocketMove action;
         string message;
@@ -54,6 +55,7 @@ namespace OtterLocomotion
         public delegate bool HardPick(Ray ray, out Vector3 point);
         public HardPick FindHardSurface;
         bool Valid(int i) => kinds != null && i >= 0 && i < kinds.Length;
+        public bool CanWithdraw => OnBack && !Busy && !InFlight;
         bool OnBack => AtSurface && controls.Gears.Posture == Posture.Supine && !controls.Gears.Upright
             && !rider.OnPostureManeuver && !controls.Gears.HasCruiseFlip;
         float Progress => Mathf.Clamp01((Time.time - startedMove) / Mathf.Max(.001f, duration));
@@ -432,23 +434,71 @@ namespace OtterLocomotion
             BeginMove(PocketMove.Knock, HandItem, docking ? .71f : .52f);
         }
 
-        // Allow either button to lead a two-button chord by a few frames.
+        // A tap is only known on release. The first press must never delay
+        // picking or throwing, even if a second press becomes a long hold.
+        const float TapLimit = .20f, TapGap = .32f;
+        float pressedTime, releasedTime;
+        int tapping = -1, firstTap = -1;
+        bool wasDown;
+
+        void ResetTaps()
+        {
+            tapping = firstTap = -1;
+            wasDown = false;
+        }
+
+        bool DoubleGrab(bool held, bool pressed, bool cancel)
+        {
+            float now = Time.time;
+            int item = HandItem >= 0 ? HandItem : mounted;
+            bool down = pressed || (held && !wasDown);
+            wasDown = held;
+            // A player can start tapping as the paws return from a hit.
+            // Stow still requires the action to be finished on release.
+            bool recovering = action == PocketMove.Knock && resolved;
+            if (cancel || item < 0 || (Busy && !recovering) || InFlight || !AtSurface || AimPose != ThrowPose.None)
+            {
+                tapping = firstTap = -1;
+                return false;
+            }
+            if (down)
+            {
+                if (now - releasedTime > TapGap) firstTap = -1;
+                tapping = item;
+                pressedTime = now;
+            }
+            if (tapping < 0) return false;
+            if (item != tapping || now - pressedTime > TapLimit)
+            {
+                tapping = firstTap = -1;
+                return false;
+            }
+            if (held) return false;
+            tapping = -1;
+            if (firstTap == item)
+            {
+                firstTap = -1;
+                return true;
+            }
+            firstTap = item;
+            releasedTime = now;
+            return false;
+        }
+
+        // Keep the existing short grace period for a strike. Starting a
+        // gather or pressing the wind button during it cancels the strike.
         bool pending;
         Vector2 pendingScreen;
         float pendingUntil;
-        internal bool ReadItems(PocketInput keys, Vector2 pointer, bool selecting)
+        internal bool ReadItems(PocketInput keys, Vector2 pointer, bool selecting, bool click)
         {
             if (balls == null) return false;
-            if (keys.chord)
-            {
+            bool other = keys.cancelTap || click || keys.left || keys.right || keys.stow || keys.mount || keys.eat || keys.slot != 0;
+            if (selecting || keys.right || keys.cancelTap || Busy || InFlight || HandItem < 0 ||
+                keys.stow || keys.mount || keys.eat || keys.slot != 0)
                 pending = false;
-                if (Time.time - lastChord <= .48f) { lastChord = -5f; Stow(); }
-                else lastChord = Time.time;
-                return true;
-            }
+            if (DoubleGrab(selecting, keys.grabPressed, other)) { Stow(); return true; }
             if (keys.right && keys.left) return true;
-            if (selecting || Busy || InFlight || HandItem < 0 || keys.stow || keys.mount || keys.eat || keys.slot != 0)
-                pending = false;
             if (selecting) return false;
             if (pending && Time.time >= pendingUntil)
             {
@@ -472,10 +522,9 @@ namespace OtterLocomotion
 
         internal static PocketInput NativeKeys()
         {
-            bool l = Input.GetMouseButton(0), r = Input.GetMouseButton(1);
             return new PocketInput {
-                left = Input.GetMouseButtonDown(0), right = r, chord = l && r && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)),
-                stow = Input.GetKeyDown(KeyCode.B), mount = Input.GetKeyDown(KeyCode.M), eat = Input.GetKeyDown(KeyCode.G),
+                left = Input.GetMouseButtonDown(0), right = Input.GetMouseButton(1),
+                mount = Input.GetKeyDown(KeyCode.M), eat = Input.GetKeyDown(KeyCode.G),
                 slot = Input.GetKeyDown(KeyCode.Alpha1) ? 1 : Input.GetKeyDown(KeyCode.Alpha2) ? 2 : Input.GetKeyDown(KeyCode.Alpha3) ? 3 : 0,
                 toChest = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)
             };

@@ -462,7 +462,9 @@ namespace OtterLocomotion
             {
                 var cmd = InputOverride is IPocketInput adapter ? adapter.PocketKeys :
                     InputOverride == null && Application.isFocused ? SurfacePickup.NativeKeys() : default;
-                if (pickup.ReadItems(cmd, screen, grabHeld)) click = false;
+                cmd.grabPressed |= grabDown;
+                cmd.cancelTap |= !Application.isBatchMode && !Application.isFocused;
+                if (pickup.ReadItems(cmd, screen, grabHeld, click)) click = false;
             }
             bool interacting = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
             bool pointerClaimed = interacting || pickup && pickup.Busy;

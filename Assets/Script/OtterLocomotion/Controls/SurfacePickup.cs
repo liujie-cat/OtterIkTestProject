@@ -145,7 +145,7 @@ namespace OtterLocomotion
                 markers.HideTrail();
                 draw = 0f;
                 End();
-                lastChord = -5f;
+                ResetTaps();
                 pending = false;
                 Preview = false;
                 markers.Hide();

@@ -47,11 +47,18 @@ namespace OtterLocomotion.Playground
                     var cmd = new PocketInput();
                     if (i < 4)
                     {
-                        if (t == 191)
+                        // One tap, a tap followed by aiming and a click during
+                        // a tap must not pack. Then double-tap each of four items.
+                        if (i == 0 && t == 163) input.GrabHeld = true;
+                        if (i == 1 && (t == 161 || t is >= 167 and < 180)) input.GrabHeld = true;
+                        if (i == 2 && (t == 180 || t == 185))
                         {
-                            Check(!bag.Busy && bag.HandItem == i, "Missed gather " + i);
-                            cmd.stow = true;
+                            input.GrabHeld = true;
+                            input.ClickDown = t == 185;
                         }
+                        if (t == 191) Check(!bag.Busy && bag.HandItem == i, "Missed gather " + i);
+                        input.GrabHeld |= t is 191 or 192 or 198 or 199;
+                        if (t == 199) Check(!bag.Busy && bag.HandItem == i, "Stowed before second release");
                         if (t == 225)
                         {
                             for (int j = 0; j <= Mathf.Min(2, i); j++)
@@ -78,7 +85,7 @@ namespace OtterLocomotion.Playground
                         case 263: input.Go = false; break;
                         case 380:
                             Check(controls.Gears.Posture == Posture.Prone && bag.ChestItem < 0 && bag.Stored(2), "Roll lost chest cargo");
-                            Debug.Log("[Pocket] PASS capacity, hand, chest, impact, meals, roll");
+                            Debug.Log("[Pocket] PASS double Q, tap/aim/click exclusions, capacity, hand, chest, impact, meals, roll");
                             EditorApplication.Exit(0);
                             break;
                     }
