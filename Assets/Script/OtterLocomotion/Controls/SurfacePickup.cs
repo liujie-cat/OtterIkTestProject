@@ -25,6 +25,16 @@ namespace OtterLocomotion
         PickupMarkers markers;
         readonly Collider[] hits = new Collider[16];
         PickupRoute route;
+        // Choose once on confirmation. Hovering or an extra render frame
+        // must never reroll the animation or advance Unity's world RNG.
+        readonly System.Random choices = new System.Random();
+        internal int StyleOverride = -1;
+        internal bool Scooping => route.style == PickupRoute.Style.Scoop;
+        internal float Dip { get; private set; }
+        internal float Draft { get; private set; }
+        internal float ScoopSupport => Swimming && Scooping ? Mathf.SmoothStep(0f,1f,-Dip / (.052f * controls.BodyLength)) : 0f;
+        internal float Paddle { get; private set; }
+        int streak, previousStyle = -1;
         PickupRoute.Arc arc;
         float elapsed, fromRoll, lastRoll, lastFocus;
         Vector3 drift, initialBall, fromHeading;
@@ -116,6 +126,19 @@ namespace OtterLocomotion
             }
         }
 
+        // Optional world response for light flotsam. Never nudge a reserved
+        // catch, wake a hidden object, or tunnel through the solid bank.
+        internal bool Nudge(int index, Vector3 offset)
+        {
+            var ball = balls[index];
+            if (index == TargetIndex || ball.Suspended || ball.Held || ball.Reaching || ball.Flying) return false;
+            var end = ball.Position + Flat(offset);
+            if (!Clear(ball.Position, end, ball.Radius)) return false;
+            end.y = water.HeightAt(end) + .74f * ball.Radius;
+            ball.Drift(end - ball.Position);
+            return true;
+        }
+
         // A swept sphere also detects starting overlaps. Exclude the swimmer's own rig.
         bool Clear(Vector3 a, Vector3 b, float width)
         {
@@ -136,10 +159,37 @@ namespace OtterLocomotion
             return true;
         }
 
-        PickupRoute Plan(OtterFloatBall ball) => new PickupRoute(Flat(body.position), Flat(ball.Position),
+        PickupRoute Plan(OtterFloatBall ball, PickupRoute.Style style = PickupRoute.Style.Flank, float hand = 1f) => new PickupRoute(Flat(body.position), Flat(ball.Position),
             body.rotation * Vector3.forward, Pace, controls.BodyLength,
             controls.Gears.Posture == Posture.Prone && !controls.Gears.Upright, controls.Gears.Gear != Gear.Park,
-            rider.AppliedBend);
+            rider.AppliedBend, style, hand);
+
+        bool TryRoute(OtterFloatBall ball, bool commit, out PickupRoute result)
+        {
+            bool canDip = Flat(ball.Position - body.position).sqrMagnitude > .36f * controls.BodyLength * controls.BodyLength
+                && water.SurfaceY - water.FloorY > controls.BodyLength * .82f;
+            int first = !commit ? 0 : StyleOverride >= 0 ? StyleOverride : streak >= 2 ? 1 - previousStyle : choices.Next(2);
+            float hand = commit && choices.Next(2) == 0 ? -1f : 1f;
+            for (int j = 0; j < 2; ++j)
+            {
+                int index = first ^ j;
+                if (index == 1 && !canDip) continue;
+                result = Plan(ball, (PickupRoute.Style)index, hand);
+                if (!Open(ball, result, 0f))
+                {
+                    result = Plan(ball, (PickupRoute.Style)index, -hand);
+                    if (!Open(ball, result, 0f)) continue;
+                }
+                if (commit)
+                {
+                    streak = index == previousStyle ? streak + 1 : 1;
+                    previousStyle = index;
+                }
+                return true;
+            }
+            result = default;
+            return false;
+        }
 
         // Recheck the direct reach AND the swept body. No navigation around a blocked ball.
         bool Open(OtterFloatBall ball, PickupRoute plan, float progress)
@@ -186,7 +236,7 @@ namespace OtterLocomotion
                 var ball = balls[i];
                 Vector3 p = ball.Position;
                 available[i] = !ball.Suspended && Flat(p - body.position).sqrMagnitude <= radius * radius
-                    && !rider.OnPostureManeuver && Open(ball, Plan(ball), 0f);
+                    && !rider.OnPostureManeuver && TryRoute(ball, false, out _);
                 if (!available[i] || !cam.pixelRect.Contains(pointer)) continue;
                 Vector3 pixel = cam.WorldToScreenPoint(p);
                 float pad = Vector3.Distance(pixel, cam.WorldToScreenPoint(p + cam.transform.right * ball.Radius));
@@ -208,7 +258,9 @@ namespace OtterLocomotion
 
         void Approach()
         {
-            route = Plan(Target);
+            drift = Vector3.zero;
+            if (!TryRoute(Target, true, out route)) { End(); return; }
+            Draft = body.position.y - water.HeightAt(body.position);
             arc = route.approach;
             Heading = fromHeading = route.entry;
             fromRoll = Roll = 0f;
@@ -227,7 +279,7 @@ namespace OtterLocomotion
                 controls.ReleasePickup();
                 TargetIndex = -1;
             }
-            lastFocus = focus = lastRoll = Roll = Speed = 0;
+            lastFocus = focus = lastRoll = Roll = Speed = Dip = Paddle = 0;
             phase = Phase.Free;
         }
 
@@ -277,16 +329,21 @@ namespace OtterLocomotion
             // At low speed a tiny position error would reverse a derivative-based yaw.
             // Blend the orientation separately, as in interactionStep in the prototype.
             float ease = Mathf.SmoothStep(0, 1, entering ? next / .78f : next);
-            Vector3 endHeading = entering || route.resume == Vector3.zero ? route.forward : route.entry;
-            Heading = Quaternion.AngleAxis(ease * Vector3.SignedAngle(fromHeading, endHeading, Vector3.up),
-                Vector3.up) * fromHeading;
+            Vector3 endHeading = route.resume == Vector3.zero ? route.forward : route.entry;
+            Vector3 wanted = entering ? route.Aim(next) : Quaternion.AngleAxis(
+                ease * Vector3.SignedAngle(fromHeading, endHeading, Vector3.up), Vector3.up) * fromHeading;
+            float turn = Vector3.SignedAngle(Heading, wanted, Vector3.up);
+            Heading = Quaternion.AngleAxis(Mathf.Clamp(turn, -235f * dt, 235f * dt), Vector3.up) * Heading;
+            Paddle = Mathf.Clamp(-turn / (165f * dt), -1f, 1f) * (entering ? 1f - Mathf.SmoothStep(0, 1, next) : 0f);
+            Dip = entering ? route.Immerse(next) : 0f;
             lastRoll = Roll;
             lastFocus = focus;
-            Roll = entering ? route.lean * Mathf.SmoothStep(0, 1, next / .72f)
+            Roll = entering ? route.Roll(next)
                 : fromRoll * (1f - Mathf.SmoothStep(0, 1, (next - .08f) / .90f));
             focus = entering ? Mathf.SmoothStep(0f, 1f, next / .6f) : 1f - ease;
-            // A sideways reach should not ask for a full forward kick.
-            Speed = Mathf.Max(0f, Vector3.Dot(Heading, arc.At(next) - arc.At(t)) / dt);
+            Vector3 stroke = (arc.At(next) - arc.At(t)) / dt;
+            float along = Mathf.Max(0f, Vector3.Dot(Heading, stroke));
+            Speed = Mathf.Lerp(along, stroke.magnitude, .68f);
 
             return true;
         }

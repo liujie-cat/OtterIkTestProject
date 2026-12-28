@@ -1639,7 +1639,22 @@ namespace OtterLocomotion
             float ribbonJoin = JoiningRibbonAfterJump ? RecoveryRibbonBlend : 0f;
             if (blendingJumpHeave) held = Mathf.Lerp(RecoveryHeaveWeight(Mathf.Max(w, rolled)), 1f, ribbonJoin);
             if (settlingGait) held = 1f;
-            if (buoyancy == null || !buoyancy.isActiveAndEnabled || held <= 1e-3f) return;
+            // Backstroke usually floats freely. During a scoop, blend in
+            // the same draft curve as the prone guide and release it again
+            // before the pads close, without changing dive/camera state.
+            if (buoyancy == null || !buoyancy.isActiveAndEnabled) return;
+            if (swim && swim.BackstrokeSteering && swim.SwimmingToBall && !settlingGait && !blendingJumpHeave)
+            {
+                float weight = swim.Pickup.ScoopSupport * (1f - held);
+                if (weight > 0f)
+                {
+                    float goal = water.HeightAt(body.position) + swim.Pickup.Draft + SwimDip;
+                    float a = Mathf.Clamp(k*k*(goal-body.position.y) + 2f*holdDamping*k*(swim.SwimCurveDipRate-body.velocity.y), -7f, 7f);
+                    float lift = body.mass * (a - (body.useGravity ? Physics.gravity.y : 0f)) - buoyancy.Push;
+                    body.AddForce(Vector3.up * (weight * lift), ForceMode.Force);
+                }
+            }
+            if (held <= 1e-3f) return;
             float accel;
             if (settlingGait) accel = TrackRibbonHeave(k, GaitHeaveGuide(swim, dt));
             else if (blendingJumpHeave)

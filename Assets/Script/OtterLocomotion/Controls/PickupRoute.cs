@@ -6,15 +6,17 @@ namespace OtterLocomotion
     // so the gather begins on the same tangent as the last approach stroke.
     internal readonly struct PickupRoute
     {
+        internal enum Style { Flank, Scoop }
         internal readonly struct Arc
         {
-            readonly Vector3 a, b, c, d;
+            readonly Vector3 a, b, c, d, bow;
             readonly bool contact;
             internal readonly float seconds;
 
-            internal Arc(Vector3 from, Vector3 to, Vector3 entry, Vector3 exit, float duration, bool contact = false)
+            internal Arc(Vector3 from, Vector3 to, Vector3 entry, Vector3 exit, float duration, bool contact = false, Vector3 bow = default)
             {
                 this.contact = contact;
+                this.bow = bow;
                 // End on a physics tick. A fractional last chord divided by a
                 // full tick would brake the swimmer just as the next curve begins.
                 seconds = Mathf.Ceil(duration / Time.fixedDeltaTime) * Time.fixedDeltaTime;
@@ -34,33 +36,63 @@ namespace OtterLocomotion
                     t += u * u * (1f - t);
                 }
                 float s = 1f - t;
-                return s*s*s*a + 3f*s*t*(s*b + t*c) + t*t*t*d;
+                // The lateral bow and its derivative vanish at both joins.
+                return s*s*s*a + 3f*s*t*(s*b + t*c) + t*t*t*d + (16f*s*s*t*t)*bow;
             }
         }
 
         internal readonly Arc approach;
         internal readonly Vector3 forward, arrival, resume, entry;
-        internal readonly float lean;
+        internal readonly float lean, depth, bank;
+        internal readonly Style style;
+        static float Ease(float a, float b, float t) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t));
+
+        // Use a short, forward-looking chord in the moving water frame. Turn
+        // into the stroke, then free the chest to present both pads at contact.
+        internal Vector3 Aim(float t)
+        {
+            float turn = Vector3.SignedAngle(entry, forward, Vector3.up);
+            Vector3 guide = Quaternion.AngleAxis(turn * Ease(0f, .77f, t), Vector3.up) * entry;
+            Vector3 chord = approach.At(Mathf.Min(1f, t + .14f)) - approach.At(Mathf.Max(0f, t - .03f));
+            float follow = Ease(0f, .23f, t) * (1f - Ease(.59f, .89f, t));
+            float offset = Mathf.Clamp(Vector3.SignedAngle(guide, chord, Vector3.up), -54f, 54f);
+            return Quaternion.AngleAxis(offset * follow, Vector3.up) * guide;
+        }
+
+        internal float Immerse(float t) => -depth * Ease(.16f, .62f, t) * (1f - Ease(.64f, .97f, t));
+
+        internal float Roll(float t)
+        {
+            float start = style == Style.Scoop ? .32f : .12f;
+            float dive = Ease(.06f, .46f, t) * (1f - Ease(.46f, .84f, t));
+            return lean * Ease(start, .89f, t) + bank * dive;
+        }
 
         internal PickupRoute(Vector3 start, Vector3 ball, Vector3 heading, Vector3 velocity,
-            float bodyLength, bool bellyDown, bool moving, RigCurvature bend)
+            float bodyLength, bool bellyDown, bool moving, RigCurvature bend, Style variant = Style.Flank, float hand = 1f)
         {
             float length = bodyLength;
             entry = heading;
             Vector3 gap = ball - start;
             float distance = gap.magnitude / length;
             float delta = Vector3.SignedAngle(heading, gap, Vector3.up);
-            float side = Mathf.Sign(delta);
+            style = variant;
+            bool scoop = style == Style.Scoop;
+            float side = Mathf.Abs(delta) < 15f ? hand : Mathf.Sign(delta);
             // A prone swimmer rolls onto its flank to expose both pads above water.
             // A supine swimmer needs a shorter lean and can catch nearly head-on.
             float lateral = bellyDown ? 1f : Mathf.SmoothStep(.86f, 1f, Mathf.Abs(delta) / 30f);
-            float angle = delta - Mathf.Clamp(delta * Mathf.Lerp(.14f, .39f, lateral), -40f, 40f);
+            float angle = delta - Mathf.Clamp(delta * (scoop ? .12f : .21f), -23f, 23f);
             forward = Quaternion.AngleAxis(angle, Vector3.up) * heading;
             Vector3 right = Vector3.Cross(Vector3.up, forward);
             lean = (bellyDown ? 132f : -34f) * side * lateral;
             // With the chin tucked in backstroke, meet the ball lower along
             // the chest, keeping the far paw within reach.
             float along = bellyDown ? .205f : .14f;
+            depth = scoop ? length * .245f : 0f;
+            // The supine swimmer tips down onto a flank and rolls back up.
+            // Prone entry already rotates over a quarter turn at the catch.
+            bank = scoop ? (bellyDown ? -17f : -101f) * side : -9f * side;
             Vector3 end = ball - length * (along * forward + .272f * side * right);
             float radius = Mathf.Max(.55f * length, 1f / Mathf.Max(.1f, bend.ForTurn(delta)));
             float turnTime = Mathf.Abs(angle) * Mathf.Deg2Rad * radius / (1.6f * length);
@@ -68,15 +100,31 @@ namespace OtterLocomotion
             // Allow a braking arc for a ball beside or behind a fast swimmer.
             Vector3 incoming = Vector3.ClampMagnitude(velocity, 1.9f * length);
             // Give the muzzle clearance before the last inward sweep.
-            arrival = (.16f * forward + 1.22f * side * right) * (length * Mathf.Min(1f, distance * .55f));
-            approach = new Arc(start, end, incoming, arrival, duration, contact: true);
+            float turn = Ease(36f, 148f, Mathf.Abs(delta));
+            Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
+            float bulge = Mathf.Lerp(scoop ? .05f : .22f, .54f, turn) * Mathf.Min(1f, distance);
+            Vector3 bow = -side * across * (length * bulge);
+            // Move beneath the target early, then surface just off its centre.
+            if (scoop) bow += Vector3.ClampMagnitude(gap * .29f, length * .53f)
+                + side * right * (length * .19f);
+            duration = Mathf.Max(scoop ? 1.32f : .86f, duration + turn * .24f);
+            // The final short cross-body reach stays lateral, but there is
+            // still a forward component to the last propulsive stroke.
+            arrival = (.48f * forward + .74f * side * right) * (length * Mathf.Min(1f, distance * .55f));
+            approach = new Arc(start, end, incoming, arrival, duration, contact: true, bow: bow);
             resume = moving ? heading * incoming.magnitude : Vector3.zero;
         }
 
         internal Arc Recover(Vector3 start, Vector3 velocity)
         {
-            const float span = .78f;
-            return new Arc(start, start + .49f * resume + .12f * arrival, velocity, resume, span);
+            float span = .78f + .42f * Ease(55f, 170f, Vector3.Angle(forward, resume));
+            Vector3 exit = .49f * resume + .12f * arrival;
+            if (resume.sqrMagnitude > .0001f)
+            {
+                Vector3 mid = Quaternion.AngleAxis(Vector3.SignedAngle(forward, entry, Vector3.up) * .5f, Vector3.up) * forward;
+                exit = span * resume.magnitude * (.20f * forward + .32f * mid + .33f * entry);
+            }
+            return new Arc(start, start + exit, velocity, resume, span);
         }
     }
 }

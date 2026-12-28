@@ -667,13 +667,14 @@ namespace OtterLocomotion
             beforeEntry = ribbonHandoff.Entry;
             ribbonHandoff.Step(false, dt);
             beforeDip = SwimCurveDip;
-            SwimCurveDip = Mathf.MoveTowards(beforeDip, 0f, BodyLength * dt);
+            SwimCurveDip = Mathf.MoveTowards(beforeDip, pickup.Dip, 1.7f * BodyLength * dt);
             SwimCurveDipRate = (SwimCurveDip - beforeDip) / dt;
             swimStepOrigin = body.position;
             groundChord = chord;
             swimStepChord = chord - WaterVelocity * dt;
             swimStepAim = pickup.Heading;
-            swimPaddle = swimError = swimStepBL = swimStepRoomBL = 0f;
+            swimPaddle = pickup.Paddle;
+            swimError = swimStepBL = swimStepRoomBL = 0f;
             swimPaddling = false;
             projectedLoss = 0f;
             swimDrivePace = pickup.Speed;
@@ -746,6 +747,14 @@ namespace OtterLocomotion
             if (support > 0f) swimCurve.TurnAtContact(swimAim, support, dt);
             swimStepOrigin = body.position;
             beforeSwimStep = swimCurve;
+            // Preserve the selected gear but coast when Q borrows the pointer.
+            // The command resumes through the regular pace controller.
+            if (pickup && pickup.Preview)
+            {
+                float coast = Mathf.Min(wantedPace, .37f * length);
+                swimPace = Mathf.Min(swimPace, Mathf.MoveTowards(speed, coast, 1.75f * length * dt));
+                swimDrivePace = swimPace;
+            }
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
             swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
