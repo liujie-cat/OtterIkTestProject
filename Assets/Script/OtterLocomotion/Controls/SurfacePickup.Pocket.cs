@@ -239,7 +239,8 @@ namespace OtterLocomotion
                 Vector3 raised = normal + length * (.11f * up + .052f * controls.ChestBone.up);
                 if (docking)
                 {
-                    raised = Vector3.Lerp(normal, contact, .38f) + Vector3.up * (.171f * length);
+                    raised = Vector3.Lerp(normal, contact, .38f) + Vector3.up * ((standing ? .12f : .171f) * length);
+                    if (standing) raised += controls.ChestBone.right * (.11f * length);
                     if (u < .32f) return Vector3.Lerp(normal, raised, Screw.Ease(u/.32f));
                     if (u < .54f) return Vector3.Lerp(raised, contact, Mathf.Pow((u-.32f)/.22f, 2));
                     if (u < .64f) return contact;

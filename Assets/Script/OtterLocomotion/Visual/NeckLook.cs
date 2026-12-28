@@ -82,6 +82,7 @@ namespace OtterLocomotion
         public float OnBack { get; private set; }
 
         private Transform chest;
+        float brace;
         private FloatingIdle idle;
         private Transform[] joints;
         // each joint at rest, in the chest's space
@@ -259,6 +260,10 @@ namespace OtterLocomotion
             Quaternion gaze = Quaternion.Slerp(Quaternion.FromToRotation(Vector3.up, front), back, OnBack * (1f - coiling));
             look = Quaternion.Slerp(look, gaze, 1f - Mathf.Exp(-followSpeed * dt));
 
+            // Keep the neck upright under a high reach. The head joint still
+            // looks forward, leaving room for both paws to lift the stone.
+            float support = controls && controls.Pickup ? controls.Pickup.HighReach * controls.LookoutWeight : 0f;
+            brace = Mathf.MoveTowards(brace, support, 5f * dt);
             raise = Quaternion.Inverse(chest.rotation) * level;
             Quaternion full = raise * look;
             if (idle != null && idle.NoticeWeight > 0f)
@@ -403,7 +408,7 @@ namespace OtterLocomotion
         // A neck joint's turn, its share of the neck's turn full; of the bend off the upright chest, only neckRaise of
         // its share
         private Quaternion Neck(Quaternion full, float share) =>
-            Quaternion.Slerp(Quaternion.identity, raise, neckRaise * share) * Quaternion.Slerp(Quaternion.identity, Quaternion.Inverse(raise) * full, share);
+            Quaternion.Slerp(Quaternion.identity, raise, neckRaise * (1f - brace) * share) * Quaternion.Slerp(Quaternion.identity, Quaternion.Inverse(raise) * full, share);
 
         // Where the head joint would be, in the chest's space, with the neck turned by full, each joint its share as
         // LateUpdate sets them

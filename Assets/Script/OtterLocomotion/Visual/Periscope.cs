@@ -179,7 +179,7 @@ namespace OtterLocomotion
                 if (controls.Pickup && controls.Pickup.Treading)
                     run = Mathf.Min(run, size * controls.Pickup.RiseRoom);
                 float dip = Mathf.Min(entryDipBL * scale, Mathf.Max(0f, chest.position.y - water.FloorY - .5f * size));
-                float rise = water.HeightAt(chest.position) + standHeight - chest.position.y;
+                float rise = water.HeightAt(chest.position) + standHeight + (controls.Pickup ? controls.Pickup.StandLift : 0f) - chest.position.y;
                 arc.first = new Vector2(.35f * run, 0f);
                 arc.middle = new Vector2(.68f * run, -2.4f * dip - .15f * rise);
                 arc.last = new Vector2(run, Mathf.Min(-.70f * dip, rise - .04f * size));
@@ -325,7 +325,7 @@ namespace OtterLocomotion
             if (buoyancy == null || !buoyancy.isActiveAndEnabled || water == null || chest == null) return;
             if (follow > 0f) FollowArc(t, follow * available);
             if (w <= 1e-3f) return;
-            float goal = buoyancy.SurfaceHeight + standHeight - (chest.position.y - body.position.y);
+            float goal = buoyancy.SurfaceHeight + standHeight + (controls.Pickup ? controls.Pickup.StandLift : 0f) - (chest.position.y - body.position.y);
             // two pushes a beat, the feet half a beat apart; held to the rise and fall rather than against it
             float rise = 0f, riseSpeed = 0f, riseAccel = 0f;
             if (limbs != null && limbs.isActiveAndEnabled && limbs.tread.enabled)

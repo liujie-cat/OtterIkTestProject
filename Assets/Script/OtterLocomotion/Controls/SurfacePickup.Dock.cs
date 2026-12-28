@@ -14,10 +14,22 @@ namespace OtterLocomotion
         public System.Func<int,Vector3,Vector3> FallDirection;
         internal bool Docking => docking;
         bool docking, standing, collecting;
-        float dockBank, dockAge;
+        float dockBank, dockAge, standLift;
         Vector3 dockFacing, strikePoint, chestOffset;
         float Size => controls.BodyLength;
         internal bool Treading => docking && standing && controls.Gears.Upright;
+        // Let the legs buoy up the shoulders so the stone passes below the chin.
+        // Settle back into ordinary treading once the tool clears the ledge.
+        internal float HighReach
+        {
+            get
+            {
+                if (!Treading || collecting) return 0f;
+                if (phase == Phase.Approach) return Screw.Ease(Mathf.InverseLerp(.55f, 1f, elapsed / arc.seconds));
+                return Acting ? 1f - Screw.Ease(Mathf.InverseLerp(.65f, 1f, Progress)) : 1f;
+            }
+        }
+        internal float StandLift => standLift * HighReach;
         internal float RiseRoom => docking && standing ? Mathf.Clamp(
             Vector3.Dot(Flat(DockPoint - controls.ChestBone.position) + chestOffset, dockFacing) / Size, .02f, .51f) : float.PositiveInfinity;
         Vector3 DockPoint => collecting ? Target.Position : StrikeTarget;
@@ -40,16 +52,23 @@ namespace OtterLocomotion
             var tangent = Vector3.Cross(n, Vector3.up);
             if (Vector3.Dot(tangent, gap) < 0) tangent = -tangent;
             bool low = !forceRise && !up && height <= .21f * Size && controls.Gears.Posture == Posture.Supine;
-            for (int pass = low ? 0 : 2; pass <= 2; pass++)
+            float approachYaw = take || gap.sqrMagnitude < .001f ? 0f
+                : Mathf.Clamp(Vector3.SignedAngle(-n, gap, Vector3.up), -46f, 46f);
+            // If the incoming angle is blocked, try straight out from the rim.
+            int last = Mathf.Abs(approachYaw) > 1f ? 3 : 2;
+            for (int pass = low ? 0 : 2; pass <= last; pass++)
             {
-                bool rise = pass == 2;
+                bool rise = pass >= 2;
                 Vector3 along = pass == 1 ? -tangent : tangent;
-                Vector3 face = rise ? (take ? -n : (.84f * along - .54f * n).normalized)
+                // Approach within the open-water cone. Both the rise and the final
+                // reach lie on this ray, so the chest already faces the target.
+                Vector3 face = rise ? Quaternion.AngleAxis(pass == 2 ? approachYaw : 0f, Vector3.up) * -n
                     : (along - .08f * n).normalized;
-                // Root-to-chest lead is about .15 BL on the back. Stand up
-                // one arc-run earlier so the nose never sweeps across the rock.
-                Vector3 berth = take ? n * .315f : n * .367f + .080f * along;
-                Vector3 end = Flat(p) + Size * (rise ? berth - (up ? .15f : .66f) * face :
+                // Allow the chest lead (.15 BL), the rise (.51 BL), and space
+                // for the muzzle to swing through before the last paddle in.
+                float lead = up ? .15f : take ? .66f : .86f;
+                Vector3 berth = rise ? -face * (take ? .315f : .50f) : n * .367f + .080f * along;
+                Vector3 end = Flat(p) + Size * (rise ? berth - lead * face :
                     (take ? .277f : .407f) * n + (take ? -.145f : .028f) * along);
                 float turn = Vector3.Angle(entry, face);
                 float seconds = Mathf.Max(.48f + (up ? .78f : .45f) * Vector3.Distance(from,end) / Size, turn / 133f);
@@ -70,6 +89,7 @@ namespace OtterLocomotion
                 standing = rise;
                 collecting = take;
                 dockAge = 0f;
+                standLift = Mathf.Clamp(height - .18f * Size, 0f, .23f * Size);
                 dockFacing = face;
                 chestOffset = berth * Size;
                 dockBank = rise ? 0 : -Mathf.Sign(Vector3.Dot(-n, Vector3.Cross(Vector3.up, face))) * (take ? 46f : 41f);
@@ -134,7 +154,19 @@ namespace OtterLocomotion
                 Vector3 offset = desired - Flat(controls.ChestBone.position);
                 step = Vector3.ClampMagnitude(offset * 7f, Size * .66f) * dt;
                 if (!Clear(body.position, body.position + step, .52f * controls.RibbonLength)) step = Vector3.zero;
-                if (offset.sqrMagnitude > .0012f && dockAge < 1.6f) return true;
+                // Keep the remaining reach for the vertical part of the blow.
+                float tolerance = (collecting ? .08f : .019f) * Size;
+                if (offset.sqrMagnitude > tolerance * tolerance && dockAge < 1.6f) return true;
+                if (!collecting)
+                {
+                    Vector3 toward = Flat(DockPoint - controls.ChestBone.position).normalized;
+                    Heading = toward;
+                    if (Vector3.Dot(Flat(controls.ChestBone.forward).normalized, toward) < .992f)
+                    {
+                        if (dockAge > 2.35f) { End(); Hint("Cannot face target"); }
+                        return true;
+                    }
+                }
             }
             if (collecting && Target.Held)
             {
