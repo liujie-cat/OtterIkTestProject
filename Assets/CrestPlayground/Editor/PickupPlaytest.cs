@@ -40,26 +40,26 @@ namespace OtterLocomotion.Playground
                 if (Time.frameCount < 8) return;
                 try
                 {
-                    int i = frame / 180, t = frame % 180;
+                    int i = frame / 230, t = frame % 230;
                     input.GrabHeld = i < 4 && t >= 26 && t <= 41;
                     input.ClickDown = input.GrabHeld && t == 41;
                     input.ScreenPosition = camera.WorldToScreenPoint(input.GrabHeld ? bag.Position(i) : bag.ChestMount.position);
                     var cmd = new PocketInput();
                     if (i < 4)
                     {
-                        if (t == 145)
+                        if (t == 191)
                         {
                             Check(!bag.Busy && bag.HandItem == i, "Missed gather " + i);
                             cmd.stow = true;
                         }
-                        if (t == 175)
+                        if (t == 225)
                         {
                             for (int j = 0; j <= Mathf.Min(2, i); j++)
                                 Check(bag.PocketItem(j) == j, "Slot overwritten");
                             Check(bag.HandItem == (i == 3 ? 3 : -1), "Full pocket lost the held item");
                         }
                     }
-                    else switch (frame - 720)
+                    else switch (frame - 920)
                     {
                         case 1: cmd.eat = true; break;
                         case 47: Check(ate == 1, "Fish meat not consumed"); cmd.slot = 2; cmd.toChest = true; break;
