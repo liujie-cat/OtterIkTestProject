@@ -91,8 +91,9 @@ namespace OtterLocomotion
         internal float ShownRoll => Mathf.Lerp(lastRoll, Roll, OtterControls.SwimRenderProgress);
         internal float Speed { get; private set; }
         internal Vector3 Heading { get; private set; }
-        internal string Status => Busy ? "Picking up" : controls.HoldingBall ? ThrowStatus
-            : InFlight ? "Ball in flight" : "Hold Q and click a ball";
+        internal string Status => Notice ?? (Acting ? Action.ToString() : walking ? "Swimming to strike" :
+            Busy ? "Picking up" : controls.HoldingBall ? ThrowStatus
+            : InFlight ? "In flight" : "Hold Q and click a floating item");
         float focus;
         internal float Focus => Mathf.Lerp(lastFocus, focus, OtterControls.SwimRenderProgress);
         internal float LookWeight => .55f * Focus;

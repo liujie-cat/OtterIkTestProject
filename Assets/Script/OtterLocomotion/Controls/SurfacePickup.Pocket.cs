@@ -410,15 +410,15 @@ namespace OtterLocomotion
             if (keys.chord)
             {
                 pending = false;
-                if (Time.unscaledTime - lastChord <= .48f) { lastChord = -5f; Stow(); }
-                else lastChord = Time.unscaledTime;
+                if (Time.time - lastChord <= .48f) { lastChord = -5f; Stow(); }
+                else lastChord = Time.time;
                 return true;
             }
             if (keys.right && keys.left) return true;
             if (selecting || Busy || InFlight || HandItem < 0 || keys.stow || keys.mount || keys.eat || keys.slot != 0)
                 pending = false;
             if (selecting) return false;
-            if (pending && Time.unscaledTime >= pendingUntil)
+            if (pending && Time.time >= pendingUntil)
             {
                 pending = false;
                 PickStrike(pendingScreen);
@@ -432,7 +432,7 @@ namespace OtterLocomotion
             {
                 pending = true;
                 pendingScreen = pointer;
-                pendingUntil = Time.unscaledTime + .072f;
+                pendingUntil = Time.time + .072f;
                 return true;
             }
             return false;
