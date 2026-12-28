@@ -111,6 +111,7 @@ namespace OtterLocomotion.Playground
                 ThrowPlaytest.Start(name, controls, river, camera, keys, image, output, video);
                 return;
             }
+            if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
             if (name == "pickNear") pickup.spawns[0] = new Vector2(.13f, .15f);
             if (name == "pickFront") pickup.spawns[0] = new Vector2(.02f, .92f);
             if (name == "pickPort") pickup.spawns[4] = new Vector2(-.73f, 3.55f);
@@ -322,6 +323,8 @@ namespace OtterLocomotion.Playground
                         if (name == "pick") Check(Vector3.Distance(start, controls.transform.position) > .65f, "No approach travel");
                         caught = true;
                     }
+                    if (lookout && f > click && (!controls.Gears.Upright || Vector3.Distance(start, controls.transform.position) > 2f))
+                        throw new InvalidOperationException("Standing approach left its posture or reach envelope");
                     if (f % 20 == 0) Debug.Log($"[Pickup] f={f} {controls.FloatBallStatus} target={pickup.TargetIndex} root={controls.transform.position:F2} ball={pickup.Position(choice):F2} yaw={controls.transform.eulerAngles.y:F1}");
                     if (video ? f%2 == 0 : f%25 == 0)
                     {

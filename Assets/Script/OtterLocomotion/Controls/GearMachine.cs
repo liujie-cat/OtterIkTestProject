@@ -477,6 +477,16 @@ namespace OtterLocomotion
             DolphinTurnover = wave;
         }
 
+        internal void Dock(bool rise, float time, List<ControlEvent> events)
+        {
+            goGear = null;
+            goHeld = backTapped = dolphinBackTap = false;
+            Select(time, events);
+            Shift(Gear.Park, rise ? "lookout" : "dock", time, events);
+            Upright = rise;
+            holdHeading = true;
+        }
+
         internal void BeginPickup(float time, List<ControlEvent> events)
         {
             Select(time, events);

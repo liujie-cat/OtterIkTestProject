@@ -176,6 +176,8 @@ namespace OtterLocomotion
                 arc.duration = Mathf.Max(.1f, standTime + Mathf.Lerp(.12f, rollInTime, back));
                 arc.carry = Mathf.Clamp(Vector3.Dot(body.velocity, arc.forward) * arc.duration, 0f, .85f * scale);
                 float run = entryRunBL * scale + .16f * arc.carry;
+                if (controls.Pickup && controls.Pickup.Treading)
+                    run = Mathf.Min(run, size * controls.Pickup.RiseRoom);
                 float dip = Mathf.Min(entryDipBL * scale, Mathf.Max(0f, chest.position.y - water.FloorY - .5f * size));
                 float rise = water.HeightAt(chest.position) + standHeight - chest.position.y;
                 arc.first = new Vector2(.35f * run, 0f);
@@ -311,7 +313,10 @@ namespace OtterLocomotion
             }
             if (Weight <= 1e-3f || releaseTime > 0f) return;
             Vector3 drift = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
-            body.AddForce(-Weight * uprightDrag * drift.magnitude * drift, ForceMode.Force);
+            // The dock controller already prescribes the horizontal velocity.
+            // Applying the parking drag again feeds its error into the next chord.
+            if (!controls.Pickup || !controls.Pickup.Treading || FollowingArc)
+                body.AddForce(-Weight * uprightDrag * drift.magnitude * drift, ForceMode.Force);
             // Several physics steps can share a rendered frame.
             float t = FollowingArc ? Mathf.Clamp01((Time.fixedTime - arcStart) / arc.duration) : 0f;
             float tail = arc.swim ? .34f : .15f;

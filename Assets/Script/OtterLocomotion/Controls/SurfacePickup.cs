@@ -13,7 +13,7 @@ namespace OtterLocomotion
         public Vector2[] spawns = System.Array.Empty<Vector2>();
         public Shader markerShader;
 
-        enum Phase { Free, Recline, Approach, Gather }
+        enum Phase { Free, Approach, Gather, Dock }
         Phase phase;
         OtterControls controls;
         Water water;
@@ -29,6 +29,9 @@ namespace OtterLocomotion
         // must never reroll the animation or advance Unity's world RNG.
         readonly System.Random choices = new System.Random();
         internal int StyleOverride = -1;
+#if UNITY_EDITOR
+        public void SetReplayStyle(bool scoop) => StyleOverride = scoop ? 1 : 0;
+#endif
         internal bool Scooping => route.style == PickupRoute.Style.Scoop;
         internal float Dip { get; private set; }
         internal float Draft { get; private set; }
@@ -185,7 +188,8 @@ namespace OtterLocomotion
         // A swept sphere also detects starting overlaps. Exclude the swimmer's own rig.
         bool Clear(Vector3 a, Vector3 b, float width)
         {
-            return ClearWorld(Surface(a), Surface(b), width);
+            return (width < .45f * controls.RibbonLength || HullClear == null || HullClear(a,b))
+                && ClearWorld(Surface(a), Surface(b), width);
         }
 
         bool ClearWorld(Vector3 a, Vector3 b, float width)
@@ -284,7 +288,7 @@ namespace OtterLocomotion
                 var ball = balls[i];
                 Vector3 p = ball.Position;
                 available[i] = !ball.Suspended && !attached[i] && Flat(p - body.position).sqrMagnitude <= radius * radius
-                    && !rider.OnPostureManeuver && TryRoute(ball, false, out _);
+                    && !rider.OnPostureManeuver && CanGather(i, p);
                 if (!available[i] || !cam.pixelRect.Contains(pointer)) continue;
                 Vector3 pixel = cam.WorldToScreenPoint(p);
                 float pad = Vector3.Distance(pixel, cam.WorldToScreenPoint(p + cam.transform.right * ball.Radius));
@@ -298,10 +302,22 @@ namespace OtterLocomotion
             waitForRelease = true;
             TargetIndex = Hovered;
             Preview = false;
-            phase = controls.Gears.Upright ? Phase.Recline : Phase.Approach;
+            if (LedgeAt(TargetIndex, Target.Position, out var normal) || controls.Gears.Upright)
+            {
+                if (!DockPlan(Target.Position, normal, true, true)) TargetIndex = -1;
+                return;
+            }
+            phase = Phase.Approach;
             controls.SelectPickup(Target);
             elapsed = 0;
-            if (phase == Phase.Approach) Approach();
+            Approach();
+        }
+
+        bool CanGather(int i, Vector3 point)
+        {
+            if (LedgeAt(i, point, out var normal) || controls.Gears.Upright)
+                return DockPlan(point, normal, true, false);
+            return TryRoute(balls[i], false, out _);
         }
 
         void Approach()
@@ -322,6 +338,7 @@ namespace OtterLocomotion
 
         void End()
         {
+            ClearDock();
             walking = false;
             action = PocketMove.None;
             anvil = -1;
@@ -338,24 +355,18 @@ namespace OtterLocomotion
         internal bool Swim(float dt, out Vector3 step)
         {
             step = Vector3.zero;
+            if (docking && !Acting) return DockStep(dt, out step);
             // Keep station through the hit. Otherwise the ordinary steering
             // handoff can carry the torso past the shelf during the downswing.
             if (action == PocketMove.Knock && controls.Gears.Gear == Gear.Park)
             {
                 Heading = body.rotation * Vector3.forward;
-                step = Flat(controls.WaterVelocity) * dt;
+                step = docking ? Recoil(dt) : Flat(controls.WaterVelocity) * dt;
+                if (docking && !Clear(body.position, body.position + step, .52f * controls.RibbonLength)) step = Vector3.zero;
                 return true;
             }
             if (!Busy || Acting) return false;
             if (!AtSurface || rider.Maneuvering) { End(); return false; }
-            if (phase == Phase.Recline)
-            {
-                // The lookout's own recline curve has priority over horizontal pickup travel.
-                elapsed += dt;
-                if (elapsed > 2f || !Clear(body.position, Target.Position, Target.Radius)) { End(); return false; }
-                if (controls.LookoutWeight > .001f || rider.OnPostureManeuver) return false;
-                Approach();
-            }
             if (walking && elapsed >= arc.seconds)
             {
                 if (InReach(StrikeTarget)) StartStrike();

@@ -234,9 +234,17 @@ namespace OtterLocomotion
             if (action == PocketMove.Take) return Vector3.Lerp(gripStart, normal, Screw.Ease(u)) + arc * up;
             if (action == PocketMove.Knock)
             {
-                Vector3 p = StrikeTarget;
-                Vector3 contact = p + (normal - p).normalized * balls[actionItem].Radius * (anvil < 0 ? .7f : 1.68f);
+                Vector3 p = resolved && anvil != mounted ? strikePoint : StrikeTarget;
+                Vector3 contact = p + (normal - p).normalized * balls[actionItem].Radius * (anvil < 0 ? .93f : docking ? 1.96f : 1.68f);
                 Vector3 raised = normal + length * (.11f * up + .052f * controls.ChestBone.up);
+                if (docking)
+                {
+                    raised = Vector3.Lerp(normal, contact, .38f) + Vector3.up * (.171f * length);
+                    if (u < .32f) return Vector3.Lerp(normal, raised, Screw.Ease(u/.32f));
+                    if (u < .54f) return Vector3.Lerp(raised, contact, Mathf.Pow((u-.32f)/.22f, 2));
+                    if (u < .64f) return contact;
+                    return Vector3.Lerp(contact, normal, Screw.Ease((u-.64f)/.36f)) + Vector3.up * arc;
+                }
                 if (u < .36f) return Vector3.Lerp(normal, raised, Screw.Ease(u / .36f));
                 if (u < .59f) return Vector3.Lerp(raised, contact, Mathf.Pow((u - .36f) / .23f, 2f));
                 return Vector3.Lerp(contact, normal, Screw.Ease((u - .59f) / .41f));
@@ -262,7 +270,7 @@ namespace OtterLocomotion
                 {
                     int slot = FreeSlot();
                     if (slot >= 0) Pack(mounted, slot); else DropMount();
-                    if (action == PocketMove.Knock || walking) End();
+                    if (action == PocketMove.Knock || walking && !docking) End();
                 }
                 else balls[mounted].FlyTo(bib.position);
             }
@@ -271,6 +279,7 @@ namespace OtterLocomotion
             if (action == PocketMove.Knock && !resolved && u >= .59f)
             {
                 resolved = true;
+                strikePoint = StrikeTarget;
                 if (anvil == mounted && anvil >= 0 || InReach(StrikeTarget))
                     ResolveHit(actionItem, anvil, StrikeTarget);
                 else Hint("Target moved away");
@@ -285,6 +294,7 @@ namespace OtterLocomotion
                 HideConsumed(id, Mouth);
                 Hint("Ate " + kinds[id]);
             }
+            ClearDock();
             action = PocketMove.None;
             anvil = -1;
         }
@@ -305,8 +315,8 @@ namespace OtterLocomotion
             if (attached[id])
             {
                 attached[id] = false;
-                Vector3 toward = Flat(body.position - p).normalized;
-                balls[id].Land(Surface(p + toward * (.26f * controls.BodyLength)) + Vector3.up * balls[id].Radius);
+                Vector3 outward = FallDirection != null ? FallDirection(id,p) : Vector3.Cross(Vector3.up, Flat(body.position - p).normalized);
+                balls[id].Land(Surface(p + outward * (.46f * Size)) + Vector3.up * balls[id].Radius);
                 Hint("Loose - gather or strike again");
             }
             else
@@ -366,6 +376,16 @@ namespace OtterLocomotion
             if (Flat(p - body.position).sqrMagnitude > radius * radius) return Hint("Swim closer");
             anvil = index;
             fixedHit = p;
+            if (index != mounted || index < 0)
+            {
+                if (LedgeAt(index, p, out var normal) || controls.Gears.Upright || index < 0 || Attached(index)
+                    || p.y - water.HeightAt(p) > .21f * Size)
+                {
+                    if (DockPlan(p, normal, false, true)) return true;
+                    anvil = -1;
+                    return Hint("No safe approach");
+                }
+            }
             if (index >= 0 && index == mounted || InReach(p)) { StartStrike(); return true; }
             // Use the regular stroke solver while retaining the held tool.
             var entry = body.rotation * Vector3.forward;
@@ -407,7 +427,8 @@ namespace OtterLocomotion
             walking = false;
             phase = Phase.Free;
             lastRoll = Roll = Speed = Dip = Paddle = focus = lastFocus = 0f;
-            BeginMove(PocketMove.Knock, HandItem, .52f);
+            strikePoint = StrikeTarget;
+            BeginMove(PocketMove.Knock, HandItem, docking ? .71f : .52f);
         }
 
         // Allow either button to lead a two-button chord by a few frames.

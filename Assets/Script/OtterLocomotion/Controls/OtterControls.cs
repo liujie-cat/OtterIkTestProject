@@ -172,7 +172,7 @@ namespace OtterLocomotion
         public bool HoldingBall => ball?.Held == true;
         internal bool PawsBusy => HoldingBall || ball?.Reaching == true;
         internal bool SwimmingToBall => pickup && pickup.Swimming;
-        internal float PickupRoll => SwimmingToBall ? pickup.ShownRoll : ball?.Roll ?? 0f;
+        internal float PickupRoll => pickup && pickup.Docking ? pickup.DockRoll : SwimmingToBall ? pickup.ShownRoll : ball?.Roll ?? 0f;
         internal SurfacePickup Pickup => pickup;
         // Only the standalone single-ball demo needs a higher Dolphin crest
         // for its throw. A catch never changes the swimmer's surface draft.
@@ -501,7 +501,7 @@ namespace OtterLocomotion
             input.Step(gestures, Time.time, GoHeld, BackHeld, DiveHeld, gestureList, goDown, backDown, diveDown);
             // On the surface ribbon a drag across the selection ring still gives a direction.
             bool pointerIdle = CanSteerDolphinSwim || CanSteerProneSwim || CanSteerBackstroke ? swimAim == Vector3.zero : PointerOverOtter;
-            if (SwimmingToBall)
+            if (SwimmingToBall || pickup && pickup.Treading)
             {
                 PointerPoint = SurfaceAimOrigin + pickup.Heading * (2.5f * BodyLength);
                 pointerIdle = false;
@@ -560,7 +560,15 @@ namespace OtterLocomotion
             bool onBack = CanSteerBackstroke;
             if (pickup && pickup.isActiveAndEnabled && pickup.Swim(dt, out Vector3 chord))
             {
-                SteerPickup(dt, chord);
+                if (pickup.Treading)
+                {
+                    SwimCurveActive = false;
+                    groundChord = chord;
+                    float turn = Vector3.SignedAngle(body.rotation * Vector3.forward, pickup.Heading, Vector3.up);
+                    float rateDeg = Mathf.Clamp(turn * 10f, -130f, 130f);
+                    ApplySwimStep(dt, Vector3.up * (rateDeg * Mathf.Deg2Rad), ContactCorrection(chord / dt));
+                }
+                else SteerPickup(dt, chord);
                 return;
             }
             if (pickupNeedsHandoff)
@@ -627,6 +635,8 @@ namespace OtterLocomotion
                 if (gap >= edge || Flat(away).sqrMagnitude < .25f * gap * gap || gap < 1e-5f) continue;
                 walls[contactCount++] = (Flat(away).normalized, gap - stop);
             }
+            if (pickup && pickup.NearestLedge != null && pickup.NearestLedge(body.position, out var outward, out float clearance))
+                walls[contactCount++] = (outward, clearance);
         }
 
         private float WallSupport(Vector3 heading)
@@ -866,6 +876,12 @@ namespace OtterLocomotion
             }
         }
 
+        internal void BeginDock(OtterFloatBall target)
+        {
+            ball = target;
+            machine.Dock(machine.Upright, Time.time, events);
+        }
+        internal void RaiseForDock() => machine.Dock(true, Time.time, events);
         internal void SelectPickup(OtterFloatBall target)
         {
             ball = target;

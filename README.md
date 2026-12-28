@@ -17,6 +17,14 @@
 ![双按 S 后直立](docs/playground/lookout.png)
 ![水下视野](docs/playground/dive.png)
 
+## 靠岸与站立抓取
+
+空手直立时按住 Q 点选漂浮物，海獭会踩水靠近，等两只前爪都接住再抱回胸前。点选岸边的敲击目标时，低处优先仰泳侧停，让躯干带着前爪挥动。高处或侧停伸手够不到时，海獭会提前留出起身距离，沿原有的直立曲线升起，敲完保留站姿。按 W 继续游泳。
+
+[停靠逻辑](Assets/Script/OtterLocomotion/Controls/SurfacePickup.Dock.cs) 接受场景提供的临水法线 `FindLedge`、沿途空间检查 `HullClear`、最近岩面 `NearestLedge` 和脱落方向 `FallDirection`。方向均使用世界空间，距离使用世界单位。目标太高或没有安全通路时取消动作。独立测试水道使用简单几何，岩台生成和落水弧线在 BankLab 中。
+
+下方测试命令的 `-case` 可改为 `pickLookout` 检查站姿和双爪接触，或改为 `pickScoop`、`pickFlank` 分开检查两种拾取路径与头部的最小距离。
+
 ## 口袋与敲击
 
 水道里的彩球代表同一套可携带物品。灰蓝色是石头，粉色是贝壳，红色是甲壳类，奶油色是肉，褐色是树枝。用它们可以在简单几何场景中复查动作。打开场景后需要重置样品时重新进入 Play。
