@@ -82,7 +82,7 @@ namespace OtterLocomotion
         }
 
         internal PickupRoute(Vector3 start, Vector3 ball, Vector3 heading, Vector3 velocity,
-            float bodyLength, bool bellyDown, bool moving, RigCurvature bend, Style variant = Style.Flank, float hand = 1f)
+            float bodyLength, bool bellyDown, bool moving, RigCurvature bend, Style variant = Style.Flank, float hand = 1f, bool striking = false)
         {
             float length = bodyLength;
             entry = heading;
@@ -111,6 +111,11 @@ namespace OtterLocomotion
             // Prone entry already rotates over a quarter turn at the catch.
             bank = scoop ? (bellyDown ? -17f : -101f) * side : -9f * side;
             Vector3 end = ball - length * (along * forward + .272f * side * right);
+            if (striking)
+            {
+                end = ball - length * (.28f * forward + .08f * side * right);
+                lean = bank = 0f;
+            }
             float radius = Mathf.Max(.55f * length, 1f / Mathf.Max(.1f, bend.ForTurn(delta)));
             float turnTime = Mathf.Abs(angle) * Mathf.Deg2Rad * radius / (1.6f * length);
             float duration = Mathf.Max(bellyDown ? .98f : .56f, Mathf.Max(.49f + .47f * distance, turnTime));

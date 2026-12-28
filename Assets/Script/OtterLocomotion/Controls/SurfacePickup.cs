@@ -82,7 +82,7 @@ namespace OtterLocomotion
         public int TargetIndex { get; private set; } = -1;
         public int Hovered { get; private set; } = -1;
         public bool Preview { get; private set; }
-        public bool Busy => phase != Phase.Free;
+        public bool Busy => phase != Phase.Free || Acting;
         public bool Available(int index) => Preview && available[index];
         public Vector3 Position(int index) => balls[index].View.position;
         internal bool Swimming => phase == Phase.Approach || phase == Phase.Gather;
@@ -117,6 +117,7 @@ namespace OtterLocomotion
                 Vector3 spawn = transform.position + new Vector3(offset.x, 0, offset.y);
                 balls[i] = new OtterFloatBall(spawn, water.HeightAt(spawn), controls.BodyLength, controls.floatBallMaterial);
             }
+            InitPocket();
             markers = new PickupMarkers(markerShader, balls);
             SetVisible(isActiveAndEnabled);
         }
@@ -141,7 +142,7 @@ namespace OtterLocomotion
                 Preview = false;
                 markers.Hide();
             }
-            foreach (var ball in balls) ball.SetVisible(shown);
+            for (int i = 0; i < balls.Length; ++i) balls[i].SetVisible(shown && (!balls[i].Suspended || mounted == i));
         }
 
         static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
@@ -152,9 +153,10 @@ namespace OtterLocomotion
         internal void Float(float dt)
         {
             if (balls == null) return;
-            foreach (var ball in balls)
+            for (int i = 0; i < balls.Length; ++i)
             {
-                if (ball.Suspended || ball.Held || ball.Flying) continue;
+                var ball = balls[i];
+                if (attached[i] || ball.Suspended || ball.Held || ball.Flying) continue;
                 Vector3 move = Flow(ball.Position) * dt;
                 if (move != Vector3.zero && !Clear(ball.Position, ball.Position + move, ball.Radius))
                     move = Vector3.zero;
@@ -169,7 +171,7 @@ namespace OtterLocomotion
         internal bool Nudge(int index, Vector3 offset)
         {
             var ball = balls[index];
-            if (index == TargetIndex || ball.Suspended || ball.Held || ball.Reaching || ball.Flying) return false;
+            if (Reserved(index) || attached[index] || ball.Suspended || ball.Held || ball.Reaching || ball.Flying) return false;
             var end = ball.Position + Flat(offset);
             if (!Clear(ball.Position, end, ball.Radius)) return false;
             end.y = water.HeightAt(end) + .74f * ball.Radius;
@@ -268,6 +270,7 @@ namespace OtterLocomotion
             if (balls == null) return;
             var cam = controls.PointerCamera;
             if (Busy && (!AtSurface || interrupt)) End();
+            StepPocket();
             ReadThrow(held, click, pointer, interrupt);
             Preview = held && !waitForRelease && !interrupt && !Busy && AtSurface && !controls.HoldingBall && cam;
             Hovered = -1;
@@ -277,7 +280,7 @@ namespace OtterLocomotion
             {
                 var ball = balls[i];
                 Vector3 p = ball.Position;
-                available[i] = !ball.Suspended && Flat(p - body.position).sqrMagnitude <= radius * radius
+                available[i] = !ball.Suspended && !attached[i] && Flat(p - body.position).sqrMagnitude <= radius * radius
                     && !rider.OnPostureManeuver && TryRoute(ball, false, out _);
                 if (!available[i] || !cam.pixelRect.Contains(pointer)) continue;
                 Vector3 pixel = cam.WorldToScreenPoint(p);
@@ -316,7 +319,10 @@ namespace OtterLocomotion
 
         void End()
         {
-            if (Busy && !controls.HoldingBall)
+            walking = false;
+            action = PocketMove.None;
+            anvil = -1;
+            if (phase != Phase.Free && !controls.HoldingBall)
             {
                 Target.CancelReach();
                 controls.ReleasePickup();
@@ -329,7 +335,7 @@ namespace OtterLocomotion
         internal bool Swim(float dt, out Vector3 step)
         {
             step = Vector3.zero;
-            if (!Busy) return false;
+            if (!Busy || Acting) return false;
             if (!AtSurface || rider.Maneuvering) { End(); return false; }
             if (phase == Phase.Recline)
             {
@@ -339,7 +345,13 @@ namespace OtterLocomotion
                 if (controls.LookoutWeight > .001f || rider.OnPostureManeuver) return false;
                 Approach();
             }
-            if (phase == Phase.Approach && Target.Held)
+            if (walking && elapsed >= arc.seconds)
+            {
+                if (InReach(StrikeTarget)) StartStrike();
+                else { End(); Hint("Out of reach"); }
+                return false;
+            }
+            if (!walking && phase == Phase.Approach && Target.Held)
             {
                 phase = Phase.Gather;
                 fromRoll = Roll;
@@ -351,7 +363,12 @@ namespace OtterLocomotion
 
             bool entering = phase == Phase.Approach;
             float t = Mathf.Clamp01(elapsed / arc.seconds);
-            if (entering)
+            if (walking)
+            {
+                drift = Flat(StrikeTarget) - initialBall;
+                if (drift.sqrMagnitude > .16f) { End(); return false; }
+            }
+            else if (entering)
             {
                 drift = Flat(Target.Position) - initialBall;
                 if (!Open(Target, route, t) || elapsed > arc.seconds + .27f) { End(); return false; }
@@ -370,7 +387,11 @@ namespace OtterLocomotion
             if (!entering) drift += controls.WaterVelocity * dt;
             step = arc.At(next) + drift - Flat(body.position);
             Vector3 correction = controls.ContactCorrection(step / dt);
-            if (correction.sqrMagnitude > 1e-5f) { End(); return false; }
+            if (correction.sqrMagnitude > 1e-5f || walking && !Clear(body.position, body.position + step, .52f * controls.RibbonLength))
+            {
+                if (walking && InReach(StrikeTarget)) StartStrike(); else End();
+                return false;
+            }
 
             // The return stroke unwinds towards the incoming cruise direction.
             float ease = Mathf.SmoothStep(0, 1, next);

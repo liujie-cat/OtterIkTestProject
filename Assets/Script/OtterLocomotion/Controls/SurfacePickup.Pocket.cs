@@ -1,0 +1,400 @@
+using UnityEngine;
+
+namespace OtterLocomotion
+{
+    public enum CatchKind { Generic, Acorn, Cone, Stick, Stone, Shell, Crab, Lobster, ClamMeat, CrabMeat, ShrimpMeat, FishMeat }
+    public enum PocketMove { None, Stow, Mount, Take, Eat, Knock }
+    public struct PocketInput
+    {
+        public bool left, right, chord, stow, mount, eat, toChest;
+        public int slot; // 1..3, zero means no request
+    }
+    public interface IPocketInput
+    {
+        PocketInput PocketKeys { get; }
+    }
+
+    public sealed partial class SurfacePickup
+    {
+        // The pocket owns the original float identities, never duplicate views.
+        public const int Capacity = 3;
+        readonly int[] slots = { -1, -1, -1 };
+        CatchKind[] kinds;
+        bool[] attached;
+        public CatchKind[] spawnKinds;
+        Transform bib;
+        int mounted = -1, anvil = -1, actionItem = -1;
+        bool walking, resolved;
+        float startedMove, duration, lastChord = -5f, messageUntil;
+        Vector3 gripStart, fixedHit;
+        PocketMove action;
+        string message;
+        public PocketMove Action => action;
+        public bool ApproachingStrike => walking;
+        public bool Acting => action != PocketMove.None;
+        public int ChestItem => mounted;
+        public Transform ChestMount => bib;
+        public int HandItem => controls && controls.HoldingBall ? TargetIndex : -1;
+        public int PocketItem(int slot) => slot >= 0 && slot < Capacity ? slots[slot] : -1;
+        public string Notice => Time.time <= messageUntil ? message : null;
+        public CatchKind KindOf(int i) => Valid(i) ? kinds[i] : CatchKind.Generic;
+        public bool Attached(int i) => Valid(i) && attached[i];
+        public bool Stored(int i) => i >= 0 && (slots[0] == i || slots[1] == i || slots[2] == i);
+        public bool Packed(int i) => Stored(i) || i >= 0 && i == mounted;
+        public bool Reserved(int i) => Packed(i) || i >= 0 && (TargetIndex == i || anvil == i && (walking || action == PocketMove.Knock));
+        public static bool Meat(CatchKind k) => k >= CatchKind.ClamMeat && k <= CatchKind.FishMeat;
+        public static bool Brittle(CatchKind k) => k == CatchKind.Shell || k == CatchKind.Crab || k == CatchKind.Lobster;
+        public event System.Action<int, Vector3> Changed, Consumed, Struck;
+        public event System.Action<int, Vector3, Vector3> ThrownContact;
+        public event System.Action<int, Vector3> ThrownSplash;
+        // Optional world adapter. The default supports ordinary solid colliders.
+        public delegate bool HardPick(Ray ray, out Vector3 point);
+        public HardPick FindHardSurface;
+        bool Valid(int i) => kinds != null && i >= 0 && i < kinds.Length;
+        bool OnBack => AtSurface && controls.Gears.Posture == Posture.Supine && !controls.Gears.Upright
+            && !rider.OnPostureManeuver && !controls.Gears.HasCruiseFlip;
+        float Progress => Mathf.Clamp01((Time.time - startedMove) / Mathf.Max(.001f, duration));
+        void InitPocket()
+        {
+            kinds = new CatchKind[balls.Length];
+            attached = new bool[balls.Length];
+            if (spawnKinds != null) System.Array.Copy(spawnKinds, kinds, Mathf.Min(kinds.Length, spawnKinds.Length));
+            bib = new GameObject("Chest cargo").transform;
+            bib.SetParent(controls.ChestBone, false);
+            bib.localPosition = controls.ChestBone.InverseTransformVector(controls.BodyLength *
+                (-.19f * controls.ChestBone.up + .205f * controls.ChestBone.forward));
+        }
+
+        public void Describe(int index, CatchKind kind, bool fixedToRock = false)
+        {
+            if (!Valid(index) || Packed(index)) return;
+            kinds[index] = kind;
+            attached[index] = fixedToRock;
+        }
+
+        public bool ConsumeFloating(int index)
+        {
+            if (!Valid(index) || Reserved(index) || balls[index].Suspended || balls[index].Flying || !Meat(kinds[index])) return false;
+            HideConsumed(index, balls[index].Position);
+            return true;
+        }
+
+        void HideConsumed(int index, Vector3 at)
+        {
+            balls[index].PutAway();
+            Consumed?.Invoke(index, at);
+        }
+
+        bool Hint(string text)
+        {
+            message = text;
+            messageUntil = Time.time + 1.5f;
+            return false;
+        }
+
+        int FreeSlot()
+        {
+            for (int i = 0; i < slots.Length; i++) if (slots[i] < 0) return i;
+            return -1;
+        }
+
+        void ReleaseHand()
+        {
+            controls.ReleasePickup();
+            TargetIndex = -1;
+            CancelAim();
+            draw = 0f;
+        }
+
+        void Pack(int id, int slot)
+        {
+            if (mounted == id) mounted = -1;
+            if (HandItem == id) ReleaseHand();
+            slots[slot] = id;
+            balls[id].PutAway();
+        }
+
+        void Mount(int id)
+        {
+            if (HandItem == id) ReleaseHand();
+            mounted = id;
+            balls[id].PutAway();
+            balls[id].FlyTo(bib.position);
+            balls[id].SetVisible(true);
+        }
+
+        void Equip(int id, Vector3 source)
+        {
+            if (id == mounted) mounted = -1;
+            TargetIndex = id;
+            controls.SelectPickup(balls[id]);
+            balls[id].Equip(source);
+            gripStart = source;
+            BeginMove(PocketMove.Take, id, .32f);
+        }
+
+        void BeginMove(PocketMove move, int id, float seconds)
+        {
+            CancelAim();
+            actionItem = id;
+            action = move;
+            startedMove = Time.time;
+            duration = seconds;
+            resolved = false;
+            message = null;
+        }
+
+        public bool Stow()
+        {
+            if (Busy || InFlight || !AtSurface) return false;
+            int id = HandItem >= 0 ? HandItem : mounted;
+            if (id < 0) return Hint("Nothing to store");
+            int slot = FreeSlot();
+            if (slot < 0) return Hint("Pocket full");
+            if (id == mounted) Pack(id, slot);
+            else BeginMove(PocketMove.Stow, id, .32f);
+            return true;
+        }
+
+        public bool Withdraw(int slot, bool chest)
+        {
+            int id = PocketItem(slot);
+            if (id < 0 || Busy || InFlight) return false;
+            if (!OnBack) return Hint("Float on your back first");
+            if (chest ? mounted >= 0 : HandItem >= 0) return Hint(chest ? "Chest occupied" : "Paws occupied");
+            slots[slot] = -1;
+            if (chest) Mount(id);
+            else Equip(id, PocketPoint);
+            return true;
+        }
+
+        public bool MoveChest()
+        {
+            if (Busy || InFlight) return false;
+            if (!OnBack) return Hint("Float on your back first");
+            if (HandItem < 0 && mounted >= 0) { Equip(mounted, bib.position); return true; }
+            if (HandItem < 0 || mounted >= 0) return Hint("Free your paws or chest first");
+            BeginMove(PocketMove.Mount, HandItem, .34f);
+            return true;
+        }
+
+        public bool Eat()
+        {
+            if (Busy || InFlight || !AtSurface) return false;
+            int food = Meat(KindOf(HandItem)) ? HandItem : mounted;
+            if (!Meat(KindOf(food))) return Hint("Open the shell first");
+            if (food == mounted)
+            {
+                if (HandItem >= 0) return Hint("Free your paws first");
+                Equip(food, bib.position);
+            }
+            BeginMove(PocketMove.Eat, food, .72f);
+            return true;
+        }
+
+        Vector3 PocketPoint => bib.position + controls.BodyLength * (.14f * controls.ChestBone.right - .07f * controls.ChestBone.forward);
+        Vector3 StrikeTarget => anvil == mounted && anvil >= 0 ? bib.position : anvil >= 0 ? balls[anvil].Position : fixedHit;
+
+        internal Vector3 MoveGrip(Vector3 normal)
+        {
+            if (!Acting) return normal;
+            float u = Progress, length = controls.BodyLength;
+            Vector3 up = controls.ChestBone.forward;
+            float arc = length * .092f * Mathf.Sin(u * Mathf.PI);
+            if (action == PocketMove.Eat)
+            {
+                Vector3 mouth = controls.MouthPoint;
+                float bite = Screw.Ease(Mathf.Clamp01(u * 1.7f));
+                return Vector3.Lerp(normal, mouth, bite) + up * (.016f * length * Mathf.Sin(6f * Mathf.PI * u));
+            }
+            if (action == PocketMove.Take) return Vector3.Lerp(gripStart, normal, Screw.Ease(u)) + arc * up;
+            if (action == PocketMove.Knock)
+            {
+                Vector3 p = StrikeTarget;
+                Vector3 contact = p + (normal - p).normalized * balls[actionItem].Radius * (anvil < 0 ? .7f : 1.68f);
+                Vector3 raised = normal + length * (.11f * up + .052f * controls.ChestBone.up);
+                if (u < .36f) return Vector3.Lerp(normal, raised, Screw.Ease(u / .36f));
+                if (u < .59f) return Vector3.Lerp(raised, contact, Mathf.Pow((u - .36f) / .23f, 2f));
+                return Vector3.Lerp(contact, normal, Screw.Ease((u - .59f) / .41f));
+            }
+            return Vector3.Lerp(normal, action == PocketMove.Mount ? bib.position : PocketPoint, Screw.Ease(u)) + up * arc;
+        }
+
+        void DropMount()
+        {
+            int id = mounted;
+            mounted = -1;
+            Vector3 p = body.position - transform.forward * (.55f * controls.BodyLength);
+            balls[id].Suspended = false;
+            balls[id].Land(Surface(p) + Vector3.up * balls[id].Radius);
+            Hint("Pocket full - chest item floated free");
+        }
+
+        void StepPocket()
+        {
+            if (mounted >= 0)
+            {
+                if (!OnBack)
+                {
+                    int slot = FreeSlot();
+                    if (slot >= 0) Pack(mounted, slot); else DropMount();
+                    if (action == PocketMove.Knock || walking) End();
+                }
+                else balls[mounted].FlyTo(bib.position);
+            }
+            if (!Acting) return;
+            float u = Progress;
+            if (action == PocketMove.Knock && !resolved && u >= .59f)
+            {
+                resolved = true;
+                if (anvil == mounted && anvil >= 0 || InReach(StrikeTarget))
+                    ResolveHit(actionItem, anvil, StrikeTarget);
+                else Hint("Target moved away");
+            }
+            if (u < 1f) return;
+            int id = actionItem;
+            if (action == PocketMove.Mount && OnBack) Mount(id);
+            if (action == PocketMove.Stow && FreeSlot() >= 0) Pack(id, FreeSlot());
+            if (action == PocketMove.Eat)
+            {
+                ReleaseHand();
+                HideConsumed(id, controls.MouthPoint);
+                Hint("Ate " + kinds[id]);
+            }
+            action = PocketMove.None;
+            anvil = -1;
+        }
+
+        bool CanPair(int a, int b)
+        {
+            if (a < 0) return false;
+            if (b < 0) return Brittle(kinds[a]);
+            if (a == b) return false;
+            return Brittle(kinds[a]) && kinds[b] == CatchKind.Stone ||
+                   Brittle(kinds[b]) && (kinds[a] == CatchKind.Stone || attached[b] && kinds[a] == CatchKind.Stick);
+        }
+
+        public bool ResolveHit(int tool, int other, Vector3 p)
+        {
+            if (!Valid(tool) || other >= 0 && !Valid(other) || !CanPair(tool, other)) return false;
+            int id = Brittle(kinds[tool]) ? tool : other;
+            if (attached[id])
+            {
+                attached[id] = false;
+                Vector3 toward = Flat(body.position - p).normalized;
+                balls[id].Land(Surface(p + toward * (.26f * controls.BodyLength)) + Vector3.up * balls[id].Radius);
+                Hint("Loose - gather or strike again");
+            }
+            else
+            {
+                kinds[id] = kinds[id] == CatchKind.Shell ? CatchKind.ClamMeat :
+                    kinds[id] == CatchKind.Crab ? CatchKind.CrabMeat : CatchKind.ShrimpMeat;
+                Hint("Opened - G to eat");
+            }
+            Changed?.Invoke(id, p);
+            Struck?.Invoke(id, p);
+            return true;
+        }
+
+        bool InReach(Vector3 p) => (controls.ChestBone.position - p).sqrMagnitude <= Mathf.Pow(.54f * controls.BodyLength, 2);
+        bool PickStrike(Vector2 screen)
+        {
+            if (Busy || InFlight || !AtSurface || HandItem < 0 || !Target.Gathered) return false;
+            var cam = controls.PointerCamera;
+            if (!cam || !cam.pixelRect.Contains(screen)) return false;
+            float best = Mathf.Pow(Mathf.Max(10f, cam.pixelHeight * .045f), 2);
+            int hit = -1;
+            for (int i = 0; i < balls.Length; ++i)
+            {
+                if ((balls[i].Suspended && i != mounted) || !CanPair(HandItem,i)) continue;
+                Vector3 pixel = cam.WorldToScreenPoint(balls[i].View.position);
+                float d = ((Vector2)pixel - screen).sqrMagnitude;
+                if (pixel.z > 0 && d < best) { hit = i; best = d; }
+            }
+            Vector3 p = default;
+            if (hit < 0 && Brittle(kinds[HandItem]))
+            {
+                Ray ray = cam.ScreenPointToRay(screen);
+                if (FindHardSurface == null || !FindHardSurface(ray, out p))
+                {
+                    if (!Physics.Raycast(ray, out RaycastHit surface, cam.farClipPlane, controls.contactLayers, QueryTriggerInteraction.Ignore)
+                        || surface.rigidbody == body || Mathf.Abs(surface.point.y - water.SurfaceY) > .55f * controls.BodyLength)
+                        return Hint("Aim at a rock or a stone");
+                    p = surface.point;
+                }
+            }
+            else if (hit < 0) return Hint("Aim at a shell or crustacean");
+            else p = balls[hit].View.position;
+            return Knock(hit,p);
+        }
+
+        public bool Knock(int index, Vector3 p)
+        {
+            if (Busy || InFlight || !AtSurface || HandItem < 0 || !Target.Gathered || rider.OnPostureManeuver ||
+                index >= 0 && (!Valid(index) || balls[index].Suspended && index != mounted) || !CanPair(HandItem,index)) return false;
+            if (index >= 0) p = balls[index].View.position;
+            if (Flat(p - body.position).sqrMagnitude > radius * radius) return Hint("Swim closer");
+            anvil = index;
+            fixedHit = p;
+            if (index >= 0 && index == mounted || InReach(p)) { StartStrike(); return true; }
+            // Use the regular stroke solver while retaining the held tool.
+            var entry = body.rotation * Vector3.forward;
+            route = new PickupRoute(Flat(body.position), Flat(p), entry, Pace, controls.BodyLength,
+                controls.Gears.Posture == Posture.Prone, true, rider.AppliedBend, striking: true);
+            arc = route.approach;
+            Vector3 prev = Flat(body.position);
+            for (int j = 1; j <= 12; j++)
+            {
+                var next = arc.At(j / 12f);
+                if (!Clear(prev, next, .52f * controls.RibbonLength)) { anvil = -1; return Hint("Path blocked"); }
+                prev = next;
+            }
+            CancelAim();
+            controls.SelectPickup(Target);
+            initialBall = Flat(p);
+            Heading = fromHeading = entry;
+            elapsed = lastRoll = Roll = 0f;
+            walking = true;
+            phase = Phase.Approach;
+            return true;
+        }
+
+        void StartStrike()
+        {
+            walking = false;
+            phase = Phase.Free;
+            lastRoll = Roll = Speed = Dip = Paddle = focus = lastFocus = 0f;
+            BeginMove(PocketMove.Knock, HandItem, .52f);
+        }
+
+        internal bool ReadItems(PocketInput keys, Vector2 pointer, bool selecting)
+        {
+            if (balls == null) return false;
+            if (keys.chord)
+            {
+                if (Time.unscaledTime - lastChord <= .48f) { lastChord = -5f; Stow(); }
+                else lastChord = Time.unscaledTime;
+                return true;
+            }
+            if (keys.right && keys.left) return true;
+            if (selecting) return false;
+            if (keys.stow) { Stow(); return true; }
+            if (keys.mount) { MoveChest(); return true; }
+            if (keys.eat) { Eat(); return true; }
+            if (keys.slot > 0) { Withdraw(keys.slot - 1, keys.toChest); return true; }
+            if (keys.left && HandItem >= 0) { PickStrike(pointer); return true; }
+            return false;
+        }
+
+        internal static PocketInput NativeKeys()
+        {
+            bool l = Input.GetMouseButton(0), r = Input.GetMouseButton(1);
+            return new PocketInput {
+                left = Input.GetMouseButtonDown(0), right = r, chord = l && r && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)),
+                stow = Input.GetKeyDown(KeyCode.B), mount = Input.GetKeyDown(KeyCode.M), eat = Input.GetKeyDown(KeyCode.G),
+                slot = Input.GetKeyDown(KeyCode.Alpha1) ? 1 : Input.GetKeyDown(KeyCode.Alpha2) ? 2 : Input.GetKeyDown(KeyCode.Alpha3) ? 3 : 0,
+                toChest = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)
+            };
+        }
+    }
+}

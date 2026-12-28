@@ -246,6 +246,9 @@ namespace OtterLocomotion
             }
             if (hit.solid && !rebounded)
             {
+                int index = System.Array.IndexOf(balls, projectile);
+                if (Brittle(kinds[index])) ResolveHit(index, -1, p);
+                ThrownContact?.Invoke(index, p, speed);
                 // Lose most of the impulse at the bank and fall back into the river.
                 rebounded = true;
                 flight = new ThrowArc(p + hit.normal * .004f, Vector3.Reflect(speed, hit.normal) * .22f, projectile.Radius);
@@ -259,6 +262,7 @@ namespace OtterLocomotion
             // the actual wave under the ball on this frame.
             p.y = water.HeightAt(p);
             projectile.Land(p + .74f * projectile.Radius * Vector3.up);
+            ThrownSplash?.Invoke(System.Array.IndexOf(balls, projectile), p);
             projectile = null;
             markers.HideTrail();
             BallSplash?.Invoke(p, speed);

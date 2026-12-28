@@ -125,6 +125,23 @@ namespace OtterLocomotion
             Status = "Ball in flight";
         }
 
+        internal void PutAway()
+        {
+            phase = Phase.Floating;
+            Suspended = true;
+            SetVisible(false);
+        }
+
+        internal void Equip(Vector3 source)
+        {
+            Suspended = false;
+            started = Time.time - GatherTime;
+            phase = Phase.Held;
+            SupportSide = lean = 0;
+            FlyTo(source);
+            SetVisible(true);
+        }
+
         internal void FlyTo(Vector3 point) => view.position = position = point;
 
         internal void Step(float dt, float surface)

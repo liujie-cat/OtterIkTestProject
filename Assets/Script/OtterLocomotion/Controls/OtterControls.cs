@@ -403,7 +403,7 @@ namespace OtterLocomotion
         }
         private void LateUpdate()
         {
-            gripSlide = HoldingBall && head && neck && neck.isActiveAndEnabled
+            gripSlide = HoldingBall && !(pickup && pickup.Acting) && head && neck && neck.isActiveAndEnabled
                 ? FitGrip(neck.HeadSurface) : 0f;
             DrawFloatBall();
         }
@@ -458,6 +458,12 @@ namespace OtterLocomotion
             OtterCamera ribbon = InputOverride == null ? RibbonPointerCamera : null;
             // Q only owns the pointer during an accepted interaction. Underwater,
             // during flight and while waiting for a key release, keep steering.
+            if (pickup && pickup.isActiveAndEnabled)
+            {
+                var cmd = InputOverride is IPocketInput adapter ? adapter.PocketKeys :
+                    InputOverride == null && Application.isFocused ? SurfacePickup.NativeKeys() : default;
+                if (pickup.ReadItems(cmd, screen, grabHeld)) click = false;
+            }
             bool interacting = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
             bool pointerClaimed = interacting || pickup && pickup.Busy;
             bool ribbonIdle = false;
@@ -849,7 +855,16 @@ namespace OtterLocomotion
 
         // Move both palm targets and the ball down the sternum together.
         // Keep the last displayed grip for throws that begin in Update.
-        private Vector3 GripCentre => HoldingBall ? RestGrip - chest.up * gripSlide : RestGrip;
+        internal Transform ChestBone => chest;
+        internal Vector3 MouthPoint => head ? head.position + .035f * BodyLength * chest.forward : chest.position;
+        private Vector3 GripCentre
+        {
+            get
+            {
+                Vector3 normal = HoldingBall ? RestGrip - chest.up * gripSlide : RestGrip;
+                return pickup && HoldingBall ? pickup.MoveGrip(normal) : normal;
+            }
+        }
 
         internal void SelectPickup(OtterFloatBall target)
         {
