@@ -58,11 +58,31 @@ namespace OtterLocomotion
         {
             kinds = new CatchKind[balls.Length];
             attached = new bool[balls.Length];
-            if (spawnKinds != null) System.Array.Copy(spawnKinds, kinds, Mathf.Min(kinds.Length, spawnKinds.Length));
+            if (spawnKinds != null && spawnKinds.Length > 0)
+            {
+                System.Array.Copy(spawnKinds, kinds, Mathf.Min(kinds.Length, spawnKinds.Length));
+                for (int i = 0; i < kinds.Length; i++) TintSample(i, default);
+                Changed += TintSample;
+            }
             bib = new GameObject("Chest cargo").transform;
             bib.SetParent(controls.ChestBone, false);
             bib.localPosition = controls.ChestBone.InverseTransformVector(controls.BodyLength *
                 (-.19f * controls.ChestBone.up + .205f * controls.ChestBone.forward));
+        }
+
+        // The standalone playground uses inexpensive, colour-coded proxies.
+        // Integrators that call Describe supply their own mesh and material.
+        void TintSample(int i, Vector3 at)
+        {
+            var k = kinds[i];
+            if (k == CatchKind.Generic) return;
+            Color c = k == CatchKind.Stone ? new Color(.43f,.52f,.62f) :
+                Meat(k) ? new Color(1f,.8f,.57f) : k == CatchKind.Shell ? new Color(1f,.46f,.65f) :
+                Brittle(k) ? new Color(.9f,.22f,.12f) : new Color(.72f,.4f,.12f);
+            var prop = new MaterialPropertyBlock();
+            prop.SetColor("_BaseColor", c);
+            prop.SetColor("_Color", c);
+            balls[i].View.GetComponent<Renderer>().SetPropertyBlock(prop);
         }
 
         public void Describe(int index, CatchKind kind, bool fixedToRock = false)
@@ -339,16 +359,14 @@ namespace OtterLocomotion
             if (index >= 0 && index == mounted || InReach(p)) { StartStrike(); return true; }
             // Use the regular stroke solver while retaining the held tool.
             var entry = body.rotation * Vector3.forward;
-            route = new PickupRoute(Flat(body.position), Flat(p), entry, Pace, controls.BodyLength,
-                controls.Gears.Posture == Posture.Prone, true, rider.AppliedBend, striking: true);
-            arc = route.approach;
-            Vector3 prev = Flat(body.position);
-            for (int j = 1; j <= 12; j++)
+            float side = Mathf.Sign(Vector3.SignedAngle(entry, Flat(p - body.position), Vector3.up));
+            if (!StrikeLane(p, entry, side) && !StrikeLane(p, entry, -side) && !StrikeLane(p, entry, 0f))
             {
-                var next = arc.At(j / 12f);
-                if (!Clear(prev, next, .52f * controls.RibbonLength)) { anvil = -1; return Hint("Path blocked"); }
-                prev = next;
+                anvil = -1;
+                return Hint("Path blocked");
             }
+            drift = Vector3.zero;
+            Draft = body.position.y - water.HeightAt(body.position);
             CancelAim();
             controls.SelectPickup(Target);
             initialBall = Flat(p);
@@ -359,6 +377,21 @@ namespace OtterLocomotion
             return true;
         }
 
+        bool StrikeLane(Vector3 p, Vector3 entry, float side)
+        {
+            route = new PickupRoute(Flat(body.position), Flat(p), entry, Pace, controls.BodyLength,
+                controls.Gears.Posture == Posture.Prone, true, rider.AppliedBend, hand: side, striking: true);
+            arc = route.approach;
+            Vector3 prev = Flat(body.position);
+            for (int j = 1; j <= 12; j++)
+            {
+                var next = arc.At(j / 12f);
+                if (!Clear(prev, next, .52f * controls.RibbonLength)) return false;
+                prev = next;
+            }
+            return Clear(prev, p, Target.Radius);
+        }
+
         void StartStrike()
         {
             walking = false;
@@ -367,22 +400,41 @@ namespace OtterLocomotion
             BeginMove(PocketMove.Knock, HandItem, .52f);
         }
 
+        // Allow either button to lead a two-button chord by a few frames.
+        bool pending;
+        Vector2 pendingScreen;
+        float pendingUntil;
         internal bool ReadItems(PocketInput keys, Vector2 pointer, bool selecting)
         {
             if (balls == null) return false;
             if (keys.chord)
             {
+                pending = false;
                 if (Time.unscaledTime - lastChord <= .48f) { lastChord = -5f; Stow(); }
                 else lastChord = Time.unscaledTime;
                 return true;
             }
             if (keys.right && keys.left) return true;
+            if (selecting || Busy || InFlight || HandItem < 0 || keys.stow || keys.mount || keys.eat || keys.slot != 0)
+                pending = false;
             if (selecting) return false;
+            if (pending && Time.unscaledTime >= pendingUntil)
+            {
+                pending = false;
+                PickStrike(pendingScreen);
+                return true;
+            }
             if (keys.stow) { Stow(); return true; }
             if (keys.mount) { MoveChest(); return true; }
             if (keys.eat) { Eat(); return true; }
             if (keys.slot > 0) { Withdraw(keys.slot - 1, keys.toChest); return true; }
-            if (keys.left && HandItem >= 0) { PickStrike(pointer); return true; }
+            if (keys.left && HandItem >= 0)
+            {
+                pending = true;
+                pendingScreen = pointer;
+                pendingUntil = Time.unscaledTime + .072f;
+                return true;
+            }
             return false;
         }
 

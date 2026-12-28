@@ -91,11 +91,12 @@ namespace OtterLocomotion
             float delta = Vector3.SignedAngle(heading, gap, Vector3.up);
             style = variant;
             bool scoop = style == Style.Scoop;
-            float side = Mathf.Abs(delta) < 15f ? hand : Mathf.Sign(delta);
+            float side = striking || Mathf.Abs(delta) < 15f ? hand : Mathf.Sign(delta);
             // A prone swimmer rolls onto its flank to expose both pads above water.
             // A supine swimmer needs a shorter lean and can catch nearly head-on.
             float lateral = bellyDown ? 1f : Mathf.SmoothStep(.86f, 1f, Mathf.Abs(delta) / 30f);
             float angle = delta - Mathf.Clamp(delta * (scoop ? .12f : .21f), -23f, 23f);
+            if (striking) angle = delta - side * 12f;
             forward = Quaternion.AngleAxis(angle, Vector3.up) * heading;
             Vector3 right = Vector3.Cross(Vector3.up, forward);
             // Approach the flank catch with the same chest orientation from
@@ -125,7 +126,7 @@ namespace OtterLocomotion
             float turn = Ease(36f, 148f, Mathf.Abs(delta));
             Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
             float bulge = Mathf.Lerp(scoop ? .05f : .22f, .54f, turn) * Mathf.Min(1f, distance);
-            Vector3 bow = -side * across * (length * bulge);
+            Vector3 bow = -side * across * (length * bulge * (striking ? .68f : 1f));
             // A longitudinal bow spends all the travel before the ascent.
             // Keep this offset normal to the approach and let the chest swim
             // through the catch with a nonzero exit tangent.
@@ -138,7 +139,8 @@ namespace OtterLocomotion
                 float pace = Mathf.Min(1.12f * length, (end - start).magnitude / duration);
                 arrival = pace * (.98f * forward + .18f * side * right);
             }
-            approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop, bow: bow);
+            if (striking) arrival = Vector3.zero;
+            approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop && !striking, bow: bow);
             resume = moving ? heading * incoming.magnitude : Vector3.zero;
         }
 
