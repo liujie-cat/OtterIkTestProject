@@ -9,8 +9,9 @@ namespace OtterLocomotion.Playground
     // Drive the actual keys, pointer, current and rig. Never set the swimmer's pose.
     static class PickupPlaytest
     {
-        internal sealed class Keys : OtterControls.IInput, OtterControls.IPickupInput, OtterControls.IFlipInput, OtterControls.IJumpInput
+        internal sealed class Keys : OtterControls.IInput, OtterControls.IPickupInput, OtterControls.IFlipInput, OtterControls.IJumpInput, IPocketInput
         {
+            public PocketInput PocketKeys { get; set; }
             public bool Go { get; set; }
             public bool Back { get; set; }
             public bool Dive { get; set; }
@@ -19,6 +20,77 @@ namespace OtterLocomotion.Playground
             public bool ClickDown { get; set; }
             public bool FlipDown { get; set; }
             public bool JumpDown { get; set; }
+        }
+
+        static void Pocket(OtterControls controls, Camera camera, Keys input, SurfacePickup bag)
+        {
+            // Keep the items within the next stroke's range without teleporting
+            // the swimmer. Use the actual screen picker, grip and contact solver.
+            for (int i = 0; i < 4; i++) bag.spawns[i] = new Vector2(.14f, .52f + .46f * i);
+            bag.spawnKinds = new[] { CatchKind.Stone, CatchKind.Shell, CatchKind.Stick, CatchKind.FishMeat };
+            controls.InputOverride = input;
+            int frame = 0, ate = 0;
+            bag.Consumed += (id, at) => ate++;
+            void Check(bool ok, string reason)
+            {
+                if (!ok) throw new InvalidOperationException(reason);
+            }
+            new GameObject("Pocket test").AddComponent<MotionLabTick>().tick = () =>
+            {
+                if (Time.frameCount < 8) return;
+                try
+                {
+                    int i = frame / 180, t = frame % 180;
+                    input.GrabHeld = i < 4 && t >= 26 && t <= 41;
+                    input.ClickDown = input.GrabHeld && t == 41;
+                    input.ScreenPosition = camera.WorldToScreenPoint(input.GrabHeld ? bag.Position(i) : bag.ChestMount.position);
+                    var cmd = new PocketInput();
+                    if (i < 4)
+                    {
+                        if (t == 145)
+                        {
+                            Check(!bag.Busy && bag.HandItem == i, "Missed gather " + i);
+                            cmd.stow = true;
+                        }
+                        if (t == 175)
+                        {
+                            for (int j = 0; j <= Mathf.Min(2, i); j++)
+                                Check(bag.PocketItem(j) == j, "Slot overwritten");
+                            Check(bag.HandItem == (i == 3 ? 3 : -1), "Full pocket lost the held item");
+                        }
+                    }
+                    else switch (frame - 720)
+                    {
+                        case 1: cmd.eat = true; break;
+                        case 47: Check(ate == 1, "Fish meat not consumed"); cmd.slot = 2; cmd.toChest = true; break;
+                        case 56: cmd.slot = 1; break;
+                        case 90:
+                            Check(bag.ChestItem == 1 && bag.HandItem == 0, "Hand/chest mismatch");
+                            cmd.left = true; break;
+                        case 131:
+                            Check(bag.KindOf(1) == CatchKind.ClamMeat && bag.HandItem == 0, "Missed chest strike");
+                            cmd.stow = true; break;
+                        case 159: cmd.eat = true; break;
+                        case 207: Check(ate == 2 && bag.ChestItem < 0, "Chest meal failed"); cmd.slot = 3; cmd.toChest = true; break;
+                        case 219: Check(bag.ChestItem == 2, "Mount failed"); input.Go = true; break;
+                        case 224: input.Go = false; break;
+                        case 258: input.Go = true; break;
+                        case 263: input.Go = false; break;
+                        case 380:
+                            Check(controls.Gears.Posture == Posture.Prone && bag.ChestItem < 0 && bag.Stored(2), "Roll lost chest cargo");
+                            Debug.Log("[Pocket] PASS capacity, hand, chest, impact, meals, roll");
+                            EditorApplication.Exit(0);
+                            break;
+                    }
+                    input.PocketKeys = cmd;
+                    frame++;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[Pocket] FAIL at {frame} hand={bag.HandItem} slot={bag.Hovered} {bag.Notice} {e}");
+                    EditorApplication.Exit(1);
+                }
+            };
         }
 
         public static void Start(OtterControls controls, CrestRiver river, Camera camera, string[] args)
@@ -33,6 +105,7 @@ namespace OtterLocomotion.Playground
             camera.targetTexture = target;
             var keys = new Keys();
             var pickup = controls.GetComponent<SurfacePickup>();
+            if (name == "pickPocket") { river.current = 0; Pocket(controls, camera, keys, pickup); return; }
             if (name.StartsWith("pickThrow", StringComparison.Ordinal))
             {
                 ThrowPlaytest.Start(name, controls, river, camera, keys, image, output, video);
