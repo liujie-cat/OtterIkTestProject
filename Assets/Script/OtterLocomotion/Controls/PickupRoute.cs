@@ -53,9 +53,9 @@ namespace OtterLocomotion
         {
             float turn = Vector3.SignedAngle(entry, forward, Vector3.up);
             Vector3 guide = Quaternion.AngleAxis(turn * Ease(0f, .77f, t), Vector3.up) * entry;
-            Vector3 chord = approach.At(Mathf.Min(1f, t + .14f)) - approach.At(Mathf.Max(0f, t - .03f));
-            float follow = Ease(0f, .23f, t) * (1f - Ease(.59f, .89f, t));
-            float offset = Mathf.Clamp(Vector3.SignedAngle(guide, chord, Vector3.up), -54f, 54f);
+            Vector3 chord = approach.At(Mathf.Min(1f, t + .09f)) - approach.At(Mathf.Max(0f, t - .03f));
+            float follow = Ease(0f, .16f, t) * (1f - Ease(.68f, .925f, t));
+            float offset = Mathf.Clamp(Vector3.SignedAngle(guide, chord, Vector3.up), -78f, 78f);
             return Quaternion.AngleAxis(offset * follow, Vector3.up) * guide;
         }
 
@@ -105,7 +105,7 @@ namespace OtterLocomotion
             float bulge = Mathf.Lerp(scoop ? .05f : .22f, .54f, turn) * Mathf.Min(1f, distance);
             Vector3 bow = -side * across * (length * bulge);
             // Move beneath the target early, then surface just off its centre.
-            if (scoop) bow += Vector3.ClampMagnitude(gap * .29f, length * .53f)
+            if (scoop) bow += Vector3.ClampMagnitude(gap * .29f, length * .53f) * (1f - .82f * turn)
                 + side * right * (length * .19f);
             duration = Mathf.Max(scoop ? 1.32f : .86f, duration + turn * .24f);
             // The final short cross-body reach stays lateral, but there is

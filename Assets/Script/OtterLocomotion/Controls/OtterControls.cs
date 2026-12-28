@@ -752,7 +752,7 @@ namespace OtterLocomotion
             if (pickup && pickup.Preview)
             {
                 float coast = Mathf.Min(wantedPace, .37f * length);
-                swimPace = Mathf.Min(swimPace, Mathf.MoveTowards(speed, coast, 1.75f * length * dt));
+                swimPace = Mathf.Min(swimPace, Mathf.MoveTowards(speed, coast, 2.8f * length * dt));
                 swimDrivePace = swimPace;
             }
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);

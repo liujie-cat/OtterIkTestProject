@@ -216,7 +216,9 @@ namespace OtterLocomotion
         internal bool WantsPointer(bool held)
         {
             if (!held) waitForRelease = false;
-            else if (Busy || InFlight || !(AtSurface || controls.HoldingBall && (AirWindow || PreparingJump)))
+            // A fresh Q held during the return stroke can start aiming at the
+            // handoff. The original selection press still requires a release.
+            else if ((Busy && !controls.HoldingBall) || InFlight || !(AtSurface || controls.HoldingBall && (AirWindow || PreparingJump)))
                 waitForRelease = true;
             return held && !waitForRelease;
         }

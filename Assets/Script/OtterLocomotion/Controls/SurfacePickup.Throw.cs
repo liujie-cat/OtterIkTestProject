@@ -55,7 +55,7 @@ namespace OtterLocomotion
             if (!held || interrupt || Busy || Target?.Gathered != true || !(AtSurface || AirWindow || PreparingJump)
                 || (AimPose == ThrowPose.Air && !AirWindow))
             {
-                if (held && controls.HoldingBall) waitForRelease = true;
+                if (held && controls.HoldingBall && !Busy) waitForRelease = true;
                 CancelAim();
                 return;
             }
