@@ -13,8 +13,9 @@ namespace OtterLocomotion
         public Vector2[] spawns = System.Array.Empty<Vector2>();
         public Shader markerShader;
 
-        enum Phase { Free, Approach, Gather, Dock }
+        enum Phase { Free, StandReach, Recline, Approach, Gather, Dock }
         Phase phase;
+        bool attemptedReach;
         OtterControls controls;
         Water water;
         Rigidbody body;
@@ -88,6 +89,7 @@ namespace OtterLocomotion
         public bool Busy => phase != Phase.Free || Acting;
         public bool Available(int index) => Preview && available[index];
         public Vector3 Position(int index) => balls[index].View.position;
+        internal bool StandingReach => phase == Phase.StandReach;
         internal bool Swimming => phase == Phase.Approach || phase == Phase.Gather;
         internal bool Recovered => phase == Phase.Gather && elapsed >= arc.seconds;
         internal float Roll { get; private set; }
@@ -208,7 +210,7 @@ namespace OtterLocomotion
 
         PickupRoute Plan(OtterFloatBall ball, PickupRoute.Style style = PickupRoute.Style.Flank, float hand = 1f) => new PickupRoute(Flat(body.position), Flat(ball.Position),
             body.rotation * Vector3.forward, Pace, controls.BodyLength,
-            controls.Gears.Posture == Posture.Prone && !controls.Gears.Upright, controls.Gears.Gear != Gear.Park,
+            controls.Gears.GatherPosture == Posture.Prone, controls.Gears.Gear != Gear.Park,
             rider.AppliedBend, style, hand);
 
         bool TryRoute(OtterFloatBall ball, bool commit, out PickupRoute result)
@@ -302,22 +304,95 @@ namespace OtterLocomotion
             waitForRelease = true;
             TargetIndex = Hovered;
             Preview = false;
-            if (LedgeAt(TargetIndex, Target.Position, out var normal) || controls.Gears.Upright)
+            if (controls.Gears.Upright)
             {
-                if (!DockPlan(Target.Position, normal, true, true)) TargetIndex = -1;
+                if (WithinPaws(Target, out var face))
+                {
+                    // Reserve the item, never a horizontal route. The body may
+                    // turn in place, but only the pads can complete this catch.
+                    controls.BeginDock(Target);
+                    Heading = face;
+                    elapsed = 0f;
+                    attemptedReach = false;
+                    phase = Phase.StandReach;
+                }
+                else LeaveLookout();
                 return;
             }
-            phase = Phase.Approach;
-            controls.SelectPickup(Target);
-            elapsed = 0;
-            Approach();
+            GatherFromWater();
         }
 
         bool CanGather(int i, Vector3 point)
         {
-            if (LedgeAt(i, point, out var normal) || controls.Gears.Upright)
+            if (controls.Gears.Upright && WithinPaws(balls[i], out _)) return true;
+            if (LedgeAt(i, point, out var normal))
                 return DockPlan(point, normal, true, false);
             return TryRoute(balls[i], false, out _);
+        }
+
+        bool WithinPaws(OtterFloatBall item, out Vector3 face)
+        {
+            Vector3 delta = item.Position - body.position;
+            face = Flat(delta).normalized;
+            if (face == Vector3.zero || controls.LookoutWeight < .98f) return false;
+            // Rotate the target back into the current shoulder frame. This
+            // tests the two arm chains without sliding the root to make it fit.
+            var unturn = Quaternion.FromToRotation(face, Flat(body.rotation * Vector3.forward).normalized);
+            Vector3 at = body.position + unturn * delta;
+            return InReach(at) && controls.PawsCanReach(at, item.Radius)
+                && Clear(body.position, item.Position, item.Radius);
+        }
+
+        void LeaveLookout()
+        {
+            Target.CancelReach();
+            controls.SelectPickup(Target);
+            phase = Phase.Recline;
+            elapsed = 0f;
+        }
+
+        void GatherFromWater()
+        {
+            phase = Phase.Approach;
+            elapsed = 0f;
+            if (LedgeAt(TargetIndex, Target.Position, out var normal))
+            {
+                if (!DockPlan(Target.Position, normal, true, true)) End();
+                return;
+            }
+            controls.SelectPickup(Target);
+            Approach();
+        }
+
+        bool ReachStanding(float dt)
+        {
+            if (Target.Held)
+            {
+                if (!Target.Gathered) return true;
+                End();
+                return false;
+            }
+            elapsed += dt;
+            if (!controls.Gears.Upright || !AtSurface || Target.Suspended
+                || !Clear(body.position, Target.Position, Target.Radius))
+            {
+                End();
+                return false;
+            }
+            if (!Target.Reaching)
+            {
+                // If the pads missed a drifting object, switch to a stroke
+                // instead of repeating the same reach at arm's length.
+                if (attemptedReach || !WithinPaws(Target, out var face) || elapsed > 1.65f)
+                {
+                    LeaveLookout();
+                    return false;
+                }
+                Heading = face;
+                if (Vector3.Dot(Flat(body.rotation * Vector3.forward).normalized, face) > .99f)
+                    attemptedReach = controls.ReachPickup(.25f);
+            }
+            return true;
         }
 
         void Approach()
@@ -355,6 +430,21 @@ namespace OtterLocomotion
         internal bool Swim(float dt, out Vector3 step)
         {
             step = Vector3.zero;
+            if (phase == Phase.StandReach) return ReachStanding(dt);
+            if (phase == Phase.Recline)
+            {
+                // Periscope owns the return stroke. Re-plan from the real
+                // water pose after the roll, with the item's current position.
+                elapsed += dt;
+                if (!AtSurface || elapsed > 2.5f || Target.Suspended
+                    || !Clear(body.position, Target.Position, Target.Radius))
+                {
+                    End();
+                    return false;
+                }
+                if (controls.LookoutWeight > .001f || rider.OnPostureManeuver) return false;
+                GatherFromWater();
+            }
             if (docking && !Acting) return DockStep(dt, out step);
             // Keep station through the hit. Otherwise the ordinary steering
             // handoff can carry the torso past the shelf during the downswing.

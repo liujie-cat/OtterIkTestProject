@@ -17,14 +17,14 @@ namespace OtterLocomotion
         float dockBank, dockAge, standLift;
         Vector3 dockFacing, strikePoint, chestOffset;
         float Size => controls.BodyLength;
-        internal bool Treading => docking && standing && controls.Gears.Upright;
+        internal bool Treading => (phase == Phase.StandReach || docking && standing) && controls.Gears.Upright;
         // Let the legs buoy up the shoulders so the stone passes below the chin.
         // Settle back into ordinary treading once the tool clears the ledge.
         internal float HighReach
         {
             get
             {
-                if (!Treading || collecting) return 0f;
+                if (!docking || !Treading || collecting) return 0f;
                 if (phase == Phase.Approach) return Screw.Ease(Mathf.InverseLerp(.55f, 1f, elapsed / arc.seconds));
                 return Acting ? 1f - Screw.Ease(Mathf.InverseLerp(.65f, 1f, Progress)) : 1f;
             }
@@ -47,15 +47,18 @@ namespace OtterLocomotion
             float height = p.y - water.HeightAt(p);
             // Reserve enough room for the front paws and the raised head.
             if (height > .47f * Size || !Clear(from, p, .075f * Size)) return false;
-            bool up = controls.Gears.Upright;
+            bool up = !take && controls.Gears.Upright;
+            bool prone = take && controls.Gears.GatherPosture == Posture.Prone;
             if (n == Vector3.zero) n = gap.sqrMagnitude > .001f ? -gap.normalized : -entry;
             var tangent = Vector3.Cross(n, Vector3.up);
             if (Vector3.Dot(tangent, gap) < 0) tangent = -tangent;
-            bool low = !forceRise && !up && height <= .21f * Size && controls.Gears.Posture == Posture.Supine;
+            // Reaching from a stand is handled in place. A travelling pickup
+            // must always approach on a swimming flank, never in lookout.
+            bool low = take || (!forceRise && !up && height <= .21f * Size && controls.Gears.Posture == Posture.Supine);
             float approachYaw = take || gap.sqrMagnitude < .001f ? 0f
                 : Mathf.Clamp(Vector3.SignedAngle(-n, gap, Vector3.up), -46f, 46f);
             // If the incoming angle is blocked, try straight out from the rim.
-            int last = Mathf.Abs(approachYaw) > 1f ? 3 : 2;
+            int last = take ? 1 : Mathf.Abs(approachYaw) > 1f ? 3 : 2;
             for (int pass = low ? 0 : 2; pass <= last; pass++)
             {
                 bool rise = pass >= 2;
@@ -66,10 +69,10 @@ namespace OtterLocomotion
                     : (along - .08f * n).normalized;
                 // Allow the chest lead (.15 BL), the rise (.51 BL), and space
                 // for the muzzle to swing through before the last paddle in.
-                float lead = up ? .15f : take ? .66f : .86f;
-                Vector3 berth = rise ? -face * (take ? .315f : .50f) : n * .367f + .080f * along;
-                Vector3 end = Flat(p) + Size * (rise ? berth - lead * face :
-                    (take ? .277f : .407f) * n + (take ? -.145f : .028f) * along);
+                float lead = up ? .15f : .86f;
+                Vector3 berth = rise ? -face * .50f : n * .367f + .080f * along;
+                Vector3 flank = take ? .277f * n - (prone ? .205f : .145f) * along : .407f * n + .028f * along;
+                Vector3 end = Flat(p) + Size * (rise ? berth - lead * face : flank);
                 float turn = Vector3.Angle(entry, face);
                 float seconds = Mathf.Max(.48f + (up ? .78f : .45f) * Vector3.Distance(from,end) / Size, turn / 133f);
                 Vector3 bow = n * Mathf.Min(.38f * Size, gap.magnitude * .205f);
@@ -92,7 +95,8 @@ namespace OtterLocomotion
                 standLift = Mathf.Clamp(height - .18f * Size, 0f, .23f * Size);
                 dockFacing = face;
                 chestOffset = berth * Size;
-                dockBank = rise ? 0 : -Mathf.Sign(Vector3.Dot(-n, Vector3.Cross(Vector3.up, face))) * (take ? 46f : 41f);
+                float roll = prone ? -132f : take ? 46f : 41f;
+                dockBank = rise ? 0 : -Mathf.Sign(Vector3.Dot(-n, Vector3.Cross(Vector3.up, face))) * roll;
                 route = default;
                 arc = plan;
                 Heading = fromHeading = entry;
@@ -155,17 +159,13 @@ namespace OtterLocomotion
                 step = Vector3.ClampMagnitude(offset * 7f, Size * .66f) * dt;
                 if (!Clear(body.position, body.position + step, .52f * controls.RibbonLength)) step = Vector3.zero;
                 // Keep the remaining reach for the vertical part of the blow.
-                float tolerance = (collecting ? .08f : .019f) * Size;
+                float tolerance = .019f * Size;
                 if (offset.sqrMagnitude > tolerance * tolerance && dockAge < 1.6f) return true;
-                if (!collecting)
+                Heading = Flat(DockPoint - controls.ChestBone.position).normalized;
+                if (Vector3.Dot(Flat(controls.ChestBone.forward).normalized, Heading) < .992f)
                 {
-                    Vector3 toward = Flat(DockPoint - controls.ChestBone.position).normalized;
-                    Heading = toward;
-                    if (Vector3.Dot(Flat(controls.ChestBone.forward).normalized, toward) < .992f)
-                    {
-                        if (dockAge > 2.35f) { End(); Hint("Cannot face target"); }
-                        return true;
-                    }
+                    if (dockAge > 2.35f) { End(); Hint("Cannot face target"); }
+                    return true;
                 }
             }
             if (collecting && Target.Held)
@@ -178,7 +178,7 @@ namespace OtterLocomotion
             {
                 // A trough can lower the shoulder after the side approach.
                 // Re-plan from this live pose once. Never extend the arm to compensate.
-                if (!standing && dockAge > .26f && LedgeAt(collecting ? TargetIndex : anvil, DockPoint, out var normal))
+                if (!collecting && !standing && dockAge > .26f && LedgeAt(anvil, DockPoint, out var normal))
                 {
                     if (!DockPlan(DockPoint, normal, collecting, true, forceRise: true))
                     {

@@ -112,6 +112,8 @@ namespace OtterLocomotion.Playground
                 return;
             }
             if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
+            else if (Array.IndexOf(args, "-scoop") >= 0) pickup.SetReplayStyle(true);
+            else if (Array.IndexOf(args, "-flank") >= 0) pickup.SetReplayStyle(false);
             if (name == "pickNear") pickup.spawns[0] = new Vector2(.13f, .15f);
             if (name == "pickFront") pickup.spawns[0] = new Vector2(.02f, .92f);
             if (name == "pickPort") pickup.spawns[4] = new Vector2(-.73f, 3.55f);
@@ -127,8 +129,12 @@ namespace OtterLocomotion.Playground
                 river.water.transform.position += Vector3.up * .35f;
                 river.windSpeed = 4.2f;
             }
-            bool lookout = name == "pickLookout", slow = name == "pickSlow" || roundTrip;
-            int click = sprint ? 470 : cruise ? 388 : lookout ? 150 : slow ? 152 : 84;
+            bool nearby = name == "pickLookoutNear", prone = name is "pickLookoutProne" or "pickLookoutProneScoop";
+            if (prone) pickup.SetReplayStyle(name == "pickLookoutProneScoop");
+            if (nearby) pickup.spawns[0] = new Vector2(.045f, .59f);
+            if (prone) pickup.spawns[0] = new Vector2(.47f, 2.35f);
+            bool lookout = name == "pickLookout" || nearby || prone, slow = name == "pickSlow" || roundTrip;
+            int click = sprint ? 470 : prone ? 385 : cruise ? 388 : lookout ? 150 : slow ? 152 : 84;
             int choice = name == "pickLeft" ? 1 : name == "pickBack" ? 2 : sprint ? 5 : cruise ? 4 : 0;
             bool approached = false, caught = false;
             Transform head = null;
@@ -216,8 +222,16 @@ namespace OtterLocomotion.Playground
                     Check(pickup && pickup.Count >= 5, "No pickup balls in the river.");
                     keys.Go = (cruise || slow) && (f is >= 61 and < 66 || cruise && f is >= 164 and < 169)
                         || sprint && f >= 275;
-                    keys.Back = lookout && f is >= 15 and < 19 or >= 25 and < 29;
-                    keys.GrabHeld = f >= click - 50 && f <= click;
+                    if (prone)
+                    {
+                        keys.Go = f is >= 61 and < 66 or >= 164 and < 169;
+                        if (f == 243) Check(controls.Gears.Posture == Posture.Prone && !controls.Gears.Upright, "No prone entry");
+                    }
+                    int backTick = prone ? f - 235 : f;
+                    keys.Back = lookout && backTick is >= 15 and < 19 or >= 25 and < 29;
+                    // Holding Q slows the dolphin stroke. Swim inside the
+                    // selection radius before aiming at the farthest ball.
+                    keys.GrabHeld = f >= click - (sprint ? 14 : 50) && f <= click;
                     keys.ClickDown = f == click;
                     keys.ScreenPosition = camera.WorldToScreenPoint(keys.GrabHeld ? pickup.Position(choice)
                         : controls.SurfaceAimOrigin + Vector3.forward);
@@ -321,10 +335,19 @@ namespace OtterLocomotion.Playground
                     {
                         Check(f > click + 8 && pickup.TargetIndex == choice, "Instant or wrong catch");
                         if (name == "pick") Check(Vector3.Distance(start, controls.transform.position) > .65f, "No approach travel");
+                        if (nearby) Check(f < click + 40, "Took more than one reach for the nearby ball");
                         caught = true;
                     }
-                    if (lookout && f > click && (!controls.Gears.Upright || Vector3.Distance(start, controls.transform.position) > 2f))
-                        throw new InvalidOperationException("Standing approach left its posture or reach envelope");
+                    if (lookout && f > click + 1)
+                    {
+                        if (nearby)
+                        {
+                            Check(controls.Gears.Upright, "Reachable ball caused a swim");
+                            if (!caught) Check(Vector3.ProjectOnPlane(start-controls.transform.position,Vector3.up).magnitude < .025f, "Walked to reachable ball");
+                        }
+                        else Check(!controls.Gears.Upright && controls.Gears.Posture == (prone ? Posture.Prone : Posture.Supine),
+                            "Distant ball must restore the previous swim posture");
+                    }
                     if (f % 20 == 0) Debug.Log($"[Pickup] f={f} {controls.FloatBallStatus} target={pickup.TargetIndex} root={controls.transform.position:F2} ball={pickup.Position(choice):F2} yaw={controls.transform.eulerAngles.y:F1}");
                     if (video ? f%2 == 0 : f%25 == 0)
                     {
@@ -335,7 +358,7 @@ namespace OtterLocomotion.Playground
                         RenderTexture.active = old;
                         File.WriteAllBytes($"{output}/f{f:D4}.png",image.EncodeToPNG());
                     }
-                    if (++f < click + 220) return;
+                    if (++f < click + (lookout ? 290 : 220)) return;
                     string turn = $"max degrees/frame chest={chestStep:F2} hip={hipStep:F2} head={headStep:F2} nose delta={noseDelta:F2} px/frame²";
                     Debug.Log($"[Pickup] {name} {turn}");
                     // At 50 Hz and 1152x648 a steady roll can turn quickly, but

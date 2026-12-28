@@ -43,7 +43,7 @@ namespace OtterLocomotion
         internal readonly Arc approach;
         internal readonly Vector3 forward, arrival, resume, entry;
         internal readonly float lean, depth, bank;
-        readonly bool tucked;
+        readonly bool wideApproach;
         internal readonly Style style;
         static float Ease(float a, float b, float t) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t));
 
@@ -55,7 +55,7 @@ namespace OtterLocomotion
             Vector3 guide = Quaternion.AngleAxis(turn * Ease(0f, .77f, t), Vector3.up) * entry;
             Vector3 chord = approach.At(Mathf.Min(1f, t + .09f)) - approach.At(Mathf.Max(0f, t - .03f));
             // Release the inward tangent before it points the nose at the catch.
-            float release = tucked ? Ease(.48f, .76f, t) : Ease(.68f, .925f, t);
+            float release = wideApproach ? Ease(.48f, .76f, t) : Ease(.68f, .925f, t);
             float follow = Ease(0f, .16f, t) * (1f - release);
             float offset = Mathf.Clamp(Vector3.SignedAngle(guide, chord, Vector3.up), -78f, 78f);
             return Quaternion.AngleAxis(offset * follow, Vector3.up) * guide;
@@ -114,12 +114,14 @@ namespace OtterLocomotion
             // The supine swimmer tips down onto a flank and rolls back up.
             // Prone entry already rotates over a quarter turn at the catch.
             bank = scoop ? (bellyDown ? -17f : -101f) * side : -9f * side;
-            // From rest, a tucked muzzle crosses the rising object before the
+            // A tucked muzzle can cross a rising object before the
             // palms meet. Reserve a wider lane and close it with the last
             // cross-body stroke. Scale the bow, but keep the palm clearance
             // even if the item starts right beside the shoulder.
-            tucked = !moving && !bellyDown && !striking;
-            float reach = tucked ? (scoop ? .29f : .32f) : .272f;
+            wideApproach = !striking && (!moving || bellyDown);
+            // Only the backstroke scoop clears the object chin-up. On
+            // the belly, keep the flank clearance through the ascent.
+            float reach = wideApproach ? (scoop && !bellyDown ? .29f : .32f) : .272f;
             Vector3 end = ball - length * (along * forward + reach * side * right);
             if (striking)
             {
@@ -134,7 +136,7 @@ namespace OtterLocomotion
             // Give the muzzle clearance before the last inward sweep.
             float turn = Ease(36f, 148f, Mathf.Abs(delta));
             Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
-            float width = tucked ? (scoop ? .24f : .26f) : (scoop ? .05f : .22f);
+            float width = wideApproach ? (scoop ? .24f : .26f) : (scoop ? .05f : .22f);
             float bulge = Mathf.Lerp(width, .54f, turn) * Mathf.Min(1f, distance);
             Vector3 bow = -side * across * (length * bulge * (striking ? .68f : 1f));
             // A longitudinal bow spends all the travel before the ascent.
@@ -147,7 +149,7 @@ namespace OtterLocomotion
             if (scoop)
             {
                 float pace = Mathf.Min(1.12f * length, (end - start).magnitude / duration);
-                arrival = pace * (tucked ? .88f * forward + .77f * side * right
+                arrival = pace * (wideApproach ? .88f * forward + .77f * side * right
                     : .98f * forward + .18f * side * right);
             }
             if (striking) arrival = Vector3.zero;

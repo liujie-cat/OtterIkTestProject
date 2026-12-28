@@ -144,7 +144,13 @@ namespace OtterLocomotion
         /// <summary>Diving, or still under water on its way back up.</summary>
         public bool Underwater => Diving || under;
 
-        /// <summary>Explicit surface lookout. Park by itself stays supine.</summary>
+        // Entering lookout changes Gear to Park and the visible pose to Prone.
+        // Preserve the actual stroke, including a manual cruise flip, across that change.
+        private Posture beforeLookout;
+        private bool proneRest;
+        internal Posture GatherPosture => Upright ? beforeLookout : Posture;
+
+        /// <summary>Explicit surface lookout.</summary>
         public bool Upright { get; private set; }
 
         /// <summary>W is still held in the surface Dolphin wave, so an E press can jump now.</summary>
@@ -158,7 +164,7 @@ namespace OtterLocomotion
         internal bool DolphinBrake { get; private set; }
         // The wave coasts during the tap window, but a previously queued leap must be consumed now.
         internal bool LeavingWave => dolphinBackTap;
-        public Posture Posture => Underwater || Upright ? Posture.Prone : cruisePosture ?? PostureOf(Gear);
+        public Posture Posture => Underwater || Upright || proneRest ? Posture.Prone : cruisePosture ?? PostureOf(Gear);
         public static Posture PostureOf(Gear gear) => gear <= Gear.Slow ? Posture.Supine : Posture.Prone;
         public Gait Gait => Gear switch
         {
@@ -192,6 +198,8 @@ namespace OtterLocomotion
             Diving = Descending = under = diveTap = backSpent = Upright = false;
             dolphinBackTap = backTapped = holdHeading = false;
             jumpDivePressed = jumpDiveHeld = jumpDiveTapped = false;
+            proneRest = false;
+            beforeLookout = PostureOf(initial);
             Selected = initial > Gear.Park;
             Guided = false;
             Heading = BodyHeading = Flat(body.forward, Vector3.forward);
@@ -277,6 +285,7 @@ namespace OtterLocomotion
                             else
                             {
                                 Select(time, events);
+                                beforeLookout = Posture;
                                 Shift(Gear.Park, "lookout", time, events);
                                 Upright = holdHeading = true;
                             }
@@ -482,7 +491,9 @@ namespace OtterLocomotion
             goGear = null;
             goHeld = backTapped = dolphinBackTap = false;
             Select(time, events);
+            if (!Upright) beforeLookout = Posture;
             Shift(Gear.Park, rise ? "lookout" : "dock", time, events);
+            proneRest = beforeLookout == Posture.Prone;
             Upright = rise;
             holdHeading = true;
         }
@@ -490,6 +501,7 @@ namespace OtterLocomotion
         internal void BeginPickup(float time, List<ControlEvent> events)
         {
             Select(time, events);
+            if (Upright) proneRest = beforeLookout == Posture.Prone;
             Upright = false;
             backTapped = dolphinBackTap = false;
         }
@@ -505,6 +517,7 @@ namespace OtterLocomotion
         {
             if (!Selected) return;
             Selected = false;
+            proneRest = false;
             aimUntil = time;
             events.Add(new ControlEvent { kind = ControlEventKind.Deselect, time = time });
         }
@@ -514,6 +527,7 @@ namespace OtterLocomotion
             if (to == Gear) return;
             var from = Gear;
             Gear = to;
+            proneRest = false;
             cruisePosture = null;
             DolphinTurnover = false;
             dolphinBackTap = false;

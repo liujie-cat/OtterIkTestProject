@@ -888,6 +888,8 @@ namespace OtterLocomotion
             machine.BeginPickup(Time.time, events);
         }
 
+        internal bool PawsCanReach(Vector3 point, float radius) =>
+            limbs && limbs.isActiveAndEnabled && limbs.CanReachFromStand(point, radius);
         internal bool ReachPickup(float duration) =>
             ball.BeginReach(GripCentre, chest.right, transform.right, false, .50f * BodyLength, duration);
         internal void ReleasePickup() => ball = null;

@@ -1344,6 +1344,22 @@ namespace OtterLocomotion
         const float MinGripReach = .40f, MaxGripReach = .98f, MaxWristBend = 65f;
         // Medial surface of the distal pad, measured on this rig relative to its reach.
         const float PadDepth = .32f;
+        const float ShoulderGlide = .16f;
+
+        // Test both upper arm chains in the prospective yaw frame. A reachable
+        // wrist still has to pass the real two-pad contact test after IK.
+        internal bool CanReachFromStand(Vector3 centre, float radius)
+        {
+            bool Fits(in Limb l)
+            {
+                if (!l.valid) return false;
+                var joint = l.girdle.TransformPoint(l.jointLocal);
+                float shell = radius + PadDepth * l.padReach;
+                float reach = (MaxGripReach + ShoulderGlide) * l.length + Mathf.Sqrt(shell * shell + l.padReach * l.padReach);
+                return (joint - centre).sqrMagnitude <= reach * reach;
+            }
+            return Fits(limbs[(int)LimbId.FL]) && Fits(limbs[(int)LimbId.FR]);
+        }
 
         // Place the front of each pad on the sphere. The wrist is one pad length
         // back along the tangent, outside the ball, with the fingers turning in.
@@ -1376,7 +1392,7 @@ namespace OtterLocomotion
             float room = l.scoop * controls.BallRadius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
             float shell = controls.BallRadius + PadDepth * l.padReach + room;
             Vector3 offset = radial * shell - fingers * l.padReach;
-            if (controls.SwimmingToBall && reach > .5f)
+            if (reach > .5f && (controls.SwimmingToBall || controls.Pickup && controls.Pickup.StandingReach))
             {
                 Vector3 shoulder = joint - ball;
                 float length = .985f * l.length;
@@ -2295,7 +2311,7 @@ namespace OtterLocomotion
                     Vector3 glide = l.length * (l.grasp * (.08f + .042f * cradle) * belly + .05f * cradle * outward);
                     Vector3 gap = l.target.position - shoulder - glide;
                     glide += l.grasp * (gap - Vector3.ClampMagnitude(gap, MaxGripReach * l.length));
-                    glide = Vector3.ClampMagnitude(glide, .16f * l.length);
+                    glide = Vector3.ClampMagnitude(glide, ShoulderGlide * l.length);
                     l.blade.position += glide;
                     shoulder += glide;
                 }
