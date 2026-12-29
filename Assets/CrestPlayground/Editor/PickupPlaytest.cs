@@ -22,6 +22,97 @@ namespace OtterLocomotion.Playground
             public bool JumpDown { get; set; }
         }
 
+        // Use the playground camera and the actual bank colliders. The near
+        // bank lies between the camera and the rock, outside the swimmer's lane.
+        static void Rock(OtterControls controls, CrestRiver river, Camera camera, Keys input, SurfacePickup bag, bool remove)
+        {
+            river.current = 0f;
+            bag.spawns[0] = new Vector2(.14f, .52f);
+            bag.spawnKinds[0] = CatchKind.Shell;
+            bag.SetReplayStyle(false);
+            controls.InputOverride = input;
+            int frame = 0, strikes = 0;
+            Vector3 hit = default;
+            bool docked = false, swung = false;
+            var body = controls.GetComponent<Rigidbody>();
+            BoxCollider rock = null, barrier = null;
+            bag.Struck += (id, point) => { strikes++; hit = point; };
+            void Check(bool ok, string why)
+            {
+                if (!ok) throw new InvalidOperationException(why);
+            }
+            BoxCollider Block(Vector3 centre, Vector3 size)
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.transform.position = centre;
+                cube.transform.localScale = size;
+                return cube.GetComponent<BoxCollider>();
+            }
+            new GameObject("Shore strike test").AddComponent<MotionLabTick>().tick = () =>
+            {
+                if (Time.frameCount < 8) return;
+                try
+                {
+                    int t = frame++;
+                    input.GrabHeld = t >= 26 && t <= 41;
+                    input.ClickDown = t == 41;
+                    input.PocketKeys = default;
+                    if (t == 215)
+                    {
+                        Check(!bag.Busy && bag.HandItem == 0 && bag.KindOf(0) == CatchKind.Shell, "Missing shell");
+                        Vector3 centre = controls.transform.position + Vector3.forward * .74f;
+                        centre.y = river.Height(centre);
+                        rock = Block(centre, new Vector3(.41f, .12f, .23f));
+                        barrier = Block(centre - .37f * Vector3.forward, new Vector3(.32f, .36f, .06f));
+                    }
+                    input.ScreenPosition = camera.WorldToScreenPoint(rock
+                        ? rock.bounds.center + Vector3.up * rock.bounds.extents.y : bag.Position(0));
+                    if (t == 235 || t == 275) input.PocketKeys = new PocketInput { left = true };
+                    if (t == 255)
+                    {
+                        Check(!bag.Busy && strikes == 0 && bag.KindOf(0) == CatchKind.Shell, "Struck through obstacle");
+                        barrier.enabled = false;
+                    }
+                    if (t < 276) return;
+                    docked |= bag.ApproachingStrike;
+                    if (rock.enabled)
+                    {
+                        Vector3 root = body.position;
+                        root.y = rock.bounds.center.y;
+                        float clearance = controls.Gears.Upright ? .5f * controls.BodyLength : .52f * controls.RibbonLength;
+                        Check(Vector3.Distance(root, rock.ClosestPoint(root)) >= clearance, "Hull crossed rock clearance");
+                    }
+                    if (bag.Action == PocketMove.Knock && !swung)
+                    {
+                        swung = true;
+                        if (remove) rock.enabled = false;
+                    }
+                    if (t == 295) Check(docked, "No approach after clearing the lane");
+                    if (t == 425) Check(swung, "Stalled at the dock before the strike");
+                    if (t >= 550)
+                    {
+                        Check(swung && !bag.Busy && bag.HandItem == 0, "Strike did not finish with item in hand");
+                        if (remove)
+                        {
+                            Check(strikes == 0 && bag.KindOf(0) == CatchKind.Shell, "Struck missing rock");
+                            Debug.Log("[Pickup] pickRockGone PASS no impact on removed rock");
+                            EditorApplication.Exit(0);
+                            return;
+                        }
+                        Check(strikes == 1 && bag.KindOf(0) == CatchKind.ClamMeat, "Shell must open exactly once");
+                        Check(Mathf.Abs(rock.bounds.min.z - hit.z) < .002f, "Hit missed the near face");
+                        Debug.Log($"[Pickup] pickRock PASS blocked lane, clear approach and one impact at {hit:F3}");
+                        EditorApplication.Exit(0);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[Pickup] rock FAIL at {frame} {bag.Notice} {e}");
+                    EditorApplication.Exit(1);
+                }
+            };
+        }
+
         static void Pocket(OtterControls controls, Camera camera, Keys input, SurfacePickup bag)
         {
             // Keep the items within the next stroke's range without teleporting
@@ -112,6 +203,11 @@ namespace OtterLocomotion.Playground
             camera.targetTexture = target;
             var keys = new Keys();
             var pickup = controls.GetComponent<SurfacePickup>();
+            if (name is "pickRock" or "pickRockGone")
+            {
+                Rock(controls, river, camera, keys, pickup, name == "pickRockGone");
+                return;
+            }
             if (name == "pickPocket") { river.current = 0; Pocket(controls, camera, keys, pickup); return; }
             if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
             else if (Array.IndexOf(args, "-scoop") >= 0) pickup.SetReplayStyle(true);

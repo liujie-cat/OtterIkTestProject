@@ -40,13 +40,36 @@ namespace OtterLocomotion
             return FindLedge != null && FindLedge(i, point, out normal) && normal.sqrMagnitude > .9f;
         }
 
-        bool DockPlan(Vector3 p, Vector3 n, bool take, bool commit, bool forceRise = false)
+        // The long tail hangs below the standing otter. Reserve the full
+        // swimming span for every other obstacle, even on the final reach.
+        Collider dockRock;
+        float StandRadius => .50f * Size;
+        internal float ContactRadius(Collider obstacle, float usual) =>
+            obstacle == dockRock && Treading && controls.LookoutWeight >= .99f ? StandRadius : usual;
+
+        Vector3 RockGrip(Vector3 point) => point + chestOffset.normalized * Target.Radius;
+
+        bool CanStrike(Vector3 point)
+        {
+            if (!InReach(point)) return false;
+            if (collecting || ReferenceEquals(dockRock, null)) return true;
+            // Recheck the face on the downswing. A moved or disabled prop
+            // cannot open the shell where the player originally clicked.
+            if (!dockRock || !dockRock.enabled || !dockRock.gameObject.activeInHierarchy) return false;
+            Vector3 grip = RockGrip(point);
+            return dockRock.Raycast(new Ray(grip, point - grip), out var hit, Target.Radius + .005f)
+                && Vector3.Distance(hit.point, point) < .005f && controls.PawsCanReach(grip, Target.Radius);
+        }
+
+        bool DockPlan(Vector3 p, Vector3 n, bool take, bool commit, bool forceRise = false, Collider rock = null)
         {
             Vector3 from = Flat(body.position), entry = Flat(body.rotation * Vector3.forward).normalized;
             Vector3 gap = Flat(p) - from;
             float height = p.y - water.HeightAt(p);
-            // Reserve enough room for the front paws and the raised head.
-            if (height > .47f * Size || !Clear(from, p, .075f * Size)) return false;
+            // Stop the rounded hand sweep at the near face. Check the
+            // swimming and standing footprints separately below.
+            Vector3 reachEnd = rock ? p + n * (Target.Radius + .005f * Size) : p;
+            if (height > .47f * Size || !Clear(from, reachEnd, .075f * Size)) return false;
             bool up = !take && controls.Gears.Upright;
             bool prone = take && controls.Gears.GatherPosture == Posture.Prone;
             if (n == Vector3.zero) n = gap.sqrMagnitude > .001f ? -gap.normalized : -entry;
@@ -54,8 +77,8 @@ namespace OtterLocomotion
             if (Vector3.Dot(tangent, gap) < 0) tangent = -tangent;
             // Reaching from a stand is handled in place. A travelling pickup
             // must always approach on a swimming flank, never in lookout.
-            bool low = take || (!forceRise && !up && height <= .21f * Size && controls.Gears.Posture == Posture.Supine);
-            float approachYaw = take || gap.sqrMagnitude < .001f ? 0f
+            bool low = take || (!rock && !forceRise && !up && height <= .21f * Size && controls.Gears.Posture == Posture.Supine);
+            float approachYaw = take || rock || gap.sqrMagnitude < .001f ? 0f
                 : Mathf.Clamp(Vector3.SignedAngle(-n, gap, Vector3.up), -46f, 46f);
             // If the incoming angle is blocked, try straight out from the rim.
             int last = take ? 1 : Mathf.Abs(approachYaw) > 1f ? 3 : 2;
@@ -72,22 +95,24 @@ namespace OtterLocomotion
                 float lead = up ? .15f : .86f;
                 Vector3 berth = rise ? -face * .50f : n * .367f + .080f * along;
                 Vector3 flank = take ? .277f * n - (prone ? .205f : .145f) * along : .407f * n + .028f * along;
+                if (rock) berth = -face * .40f;
                 Vector3 end = Flat(p) + Size * (rise ? berth - lead * face : flank);
                 float turn = Vector3.Angle(entry, face);
                 float seconds = Mathf.Max(.48f + (up ? .78f : .45f) * Vector3.Distance(from,end) / Size, turn / 133f);
-                Vector3 bow = n * Mathf.Min(.38f * Size, gap.magnitude * .205f);
+                Vector3 bow = rock ? Vector3.zero : n * Mathf.Min(.38f * Size, gap.magnitude * .205f);
                 var plan = new PickupRoute.Arc(from, end, Vector3.ClampMagnitude(Pace, Size), Vector3.zero, seconds, bow: bow);
                 Vector3 prev = from;
                 bool clear = true;
                 for (int j = 1; j <= 14; ++j)
                 {
                     Vector3 next = plan.At(j / 14f);
-                    if (!Clear(prev, next, .52f * controls.RibbonLength)) { clear = false; break; }
+                    if (!Clear(prev, next, .52f * controls.RibbonLength, up ? rock : null)) { clear = false; break; }
                     prev = next;
                 }
-                if (!clear || !Clear(end, p, .08f * Size)) continue;
-                if (rise && !up && !Clear(end, Flat(p) + (berth - .15f * face) * Size, .52f * controls.RibbonLength)) continue;
+                if (!clear || !Clear(end, reachEnd, .08f * Size)) continue;
+                if (rise && !up && !Clear(end, Flat(p) + (berth - .15f * face) * Size, .52f * controls.RibbonLength, rock)) continue;
                 if (!commit) return true;
+                dockRock = rock;
                 docking = true;
                 standing = rise;
                 collecting = take;
@@ -129,7 +154,7 @@ namespace OtterLocomotion
                 Vector3 advance = arc.At(t) + offset * Screw.Ease(t) - prev;
                 step = advance + (prev - Flat(body.position)) * (Treading ? 1f - Mathf.Exp(-8f * dt) : 1f);
                 if (Treading) step = Vector3.ClampMagnitude(step, 1.7f * Size * dt);
-                if (offset.sqrMagnitude > .16f || !Clear(body.position, body.position + step, .52f * controls.RibbonLength)
+                if (offset.sqrMagnitude > .16f || !Clear(body.position, body.position + step, .52f * controls.RibbonLength, Treading ? dockRock : null)
                     || controls.ContactCorrection(step / dt).sqrMagnitude > .00001f)
                 {
                     End(); Hint("Path blocked"); return false;
@@ -157,9 +182,10 @@ namespace OtterLocomotion
                 Vector3 desired = Flat(DockPoint) + chestOffset;
                 Vector3 offset = desired - Flat(controls.ChestBone.position);
                 step = Vector3.ClampMagnitude(offset * 7f, Size * .66f) * dt;
-                if (!Clear(body.position, body.position + step, .52f * controls.RibbonLength)) step = Vector3.zero;
-                // Keep the remaining reach for the vertical part of the blow.
-                float tolerance = .019f * Size;
+                if (!Clear(body.position, body.position + step, .52f * controls.RibbonLength, Treading ? dockRock : null)) step = Vector3.zero;
+                // At a solid face the hull can settle just short of the
+                // nominal berth. The actual two-paw reach still gates the swing.
+                float tolerance = dockRock ? .45f * Target.Radius : .019f * Size;
                 if (offset.sqrMagnitude > tolerance * tolerance && dockAge < 1.6f) return true;
                 Heading = Flat(DockPoint - controls.ChestBone.position).normalized;
                 if (Vector3.Dot(Flat(controls.ChestBone.forward).normalized, Heading) < .992f)
@@ -174,7 +200,7 @@ namespace OtterLocomotion
                 return true;
             }
             if (dockAge > 2.35f) { End(); Hint("Out of reach"); return false; }
-            if (!InReach(DockPoint))
+            if (!CanStrike(DockPoint))
             {
                 // A trough can lower the shoulder after the side approach.
                 // Re-plan from this live pose once. Never extend the arm to compensate.
@@ -222,6 +248,7 @@ namespace OtterLocomotion
 
         void ClearDock()
         {
+            dockRock = null;
             docking = collecting = standing = false;
             dockBank = 0;
         }

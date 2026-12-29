@@ -188,13 +188,15 @@ namespace OtterLocomotion
         }
 
         // A swept sphere also detects starting overlaps. Exclude the swimmer's own rig.
-        bool Clear(Vector3 a, Vector3 b, float width)
+        bool Clear(Vector3 a, Vector3 b, float width, Collider standingRock = null)
         {
-            return (width < .45f * controls.RibbonLength || HullClear == null || HullClear(a,b))
-                && ClearWorld(Surface(a), Surface(b), width);
+            if (width >= .45f * controls.RibbonLength && HullClear != null && !HullClear(a,b)) return false;
+            Vector3 start = Surface(a), end = Surface(b);
+            return ClearWorld(start, end, width, standingRock)
+                && (!standingRock || ClearWorld(start, end, StandRadius));
         }
 
-        bool ClearWorld(Vector3 a, Vector3 b, float width)
+        bool ClearWorld(Vector3 a, Vector3 b, float width, Collider standingRock = null)
         {
             int count = gameObject.scene.GetPhysicsScene().OverlapCapsule(a, b, width,
                 hits, controls.contactLayers, QueryTriggerInteraction.Ignore);
@@ -202,7 +204,7 @@ namespace OtterLocomotion
             for (int i = 0; i < count; i++)
             {
                 var hit = hits[i];
-                if (hit.attachedRigidbody != body && !hit.transform.IsChildOf(transform)
+                if (hit != standingRock && hit.attachedRigidbody != body && !hit.transform.IsChildOf(transform)
                     && !Physics.GetIgnoreLayerCollision(gameObject.layer, hit.gameObject.layer)) return false;
             }
             return true;
@@ -452,7 +454,7 @@ namespace OtterLocomotion
             {
                 Heading = body.rotation * Vector3.forward;
                 step = docking ? Recoil(dt) : Flat(controls.WaterVelocity) * dt;
-                if (docking && !Clear(body.position, body.position + step, .52f * controls.RibbonLength)) step = Vector3.zero;
+                if (docking && !Clear(body.position, body.position + step, .52f * controls.RibbonLength, dockRock)) step = Vector3.zero;
                 return true;
             }
             if (!Busy || Acting) return false;

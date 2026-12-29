@@ -635,7 +635,8 @@ namespace OtterLocomotion
                 Vector3 away = body.position - c.ClosestPoint(body.position);
                 float gap = away.magnitude;
                 if (gap >= edge || Flat(away).sqrMagnitude < .25f * gap * gap || gap < 1e-5f) continue;
-                walls[contactCount++] = (Flat(away).normalized, gap - stop);
+                float radius = pickup ? pickup.ContactRadius(c, stop) : stop;
+                walls[contactCount++] = (Flat(away).normalized, gap - radius);
             }
             if (pickup && pickup.NearestLedge != null && pickup.NearestLedge(body.position, out var outward, out float clearance))
                 walls[contactCount++] = (outward, clearance);

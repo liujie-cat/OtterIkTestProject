@@ -237,7 +237,8 @@ namespace OtterLocomotion
             if (action == PocketMove.Knock)
             {
                 Vector3 p = resolved && anvil != mounted ? strikePoint : StrikeTarget;
-                Vector3 contact = p + (normal - p).normalized * balls[actionItem].Radius * (anvil < 0 ? .93f : docking ? 1.96f : 1.68f);
+                Vector3 contact = dockRock ? RockGrip(p)
+                    : p + (normal - p).normalized * balls[actionItem].Radius * (anvil < 0 ? .93f : docking ? 1.96f : 1.68f);
                 Vector3 raised = normal + length * (.11f * up + .052f * controls.ChestBone.up);
                 if (docking)
                 {
@@ -283,7 +284,7 @@ namespace OtterLocomotion
             {
                 resolved = true;
                 strikePoint = StrikeTarget;
-                if (anvil == mounted && anvil >= 0 || InReach(StrikeTarget))
+                if (anvil == mounted && anvil >= 0 || CanStrike(StrikeTarget))
                     ResolveHit(actionItem, anvil, StrikeTarget);
                 else Hint("Target moved away");
             }
@@ -348,6 +349,38 @@ namespace OtterLocomotion
             return hit;
         }
 
+        // The oblique camera also sees the channel boundary high above
+        // the water. Select the nearest usable surface, regardless of hit order.
+        bool PickRock(Ray ray, float range, out Vector3 point, out RaycastHit rim)
+        {
+            point = default;
+            rim = default;
+            int count = gameObject.scene.GetPhysicsScene().Raycast(ray.origin, ray.direction, casts,
+                range, controls.contactLayers, QueryTriggerInteraction.Ignore);
+            if (count == casts.Length) return false;
+            RaycastHit surface = default;
+            for (int i = 0; i < count; ++i)
+            {
+                var hit = casts[i];
+                if (hit.rigidbody == body || hit.collider.transform.IsChildOf(transform)
+                    || Physics.GetIgnoreLayerCollision(gameObject.layer, hit.collider.gameObject.layer)
+                    || Mathf.Abs(hit.point.y - water.HeightAt(hit.point)) > .55f * Size
+                    || surface.collider && hit.distance >= surface.distance) continue;
+                surface = hit;
+            }
+            if (!surface.collider) return false;
+            // A click on the top of a rock projects inside its footprint.
+            // Cast halfway up the exposed face, avoiding the top edge
+            // and keeping room for the chest to rise with the next wave.
+            point = surface.point;
+            float level = water.HeightAt(point);
+            Vector3 from = Flat(body.position) + Vector3.up * Mathf.Lerp(level, Mathf.Max(level, point.y), .5f);
+            Vector3 run = Flat(point - from);
+            if (!surface.collider.Raycast(new Ray(from, run), out rim, run.magnitude + .01f * Size)) return false;
+            point = rim.point;
+            return true;
+        }
+
         bool PickStrike(Vector2 screen)
         {
             if (Busy || InFlight || !AtSurface || HandItem < 0 || !Target.Gathered) return false;
@@ -355,23 +388,22 @@ namespace OtterLocomotion
             if (!cam || !cam.pixelRect.Contains(screen)) return false;
             int hit = PairUnderPointer(cam, screen, false);
             Vector3 p = default;
+            RaycastHit rim = default;
             if (hit < 0 && Brittle(kinds[HandItem]))
             {
                 Ray ray = cam.ScreenPointToRay(screen);
-                if (FindHardSurface == null || !FindHardSurface(ray, out p))
-                {
-                    if (!Physics.Raycast(ray, out RaycastHit surface, cam.farClipPlane, controls.contactLayers, QueryTriggerInteraction.Ignore)
-                        || surface.rigidbody == body || Mathf.Abs(surface.point.y - water.SurfaceY) > .55f * controls.BodyLength)
-                        return Hint("Aim at a rock or a stone");
-                    p = surface.point;
-                }
+                if ((FindHardSurface == null || !FindHardSurface(ray, out p))
+                    && !PickRock(ray, cam.farClipPlane, out p, out rim))
+                    return Hint("Aim at a rock or a stone");
             }
             else if (hit < 0) return Hint("Aim at a shell or crustacean");
             else p = balls[hit].View.position;
-            return Knock(hit,p);
+            return Knock(hit, p, rim);
         }
 
-        public bool Knock(int index, Vector3 p)
+        public bool Knock(int index, Vector3 p) => Knock(index, p, default);
+
+        bool Knock(int index, Vector3 p, RaycastHit rim)
         {
             if (Busy || InFlight || !AtSurface || HandItem < 0 || !Target.Gathered || rider.OnPostureManeuver ||
                 index >= 0 && (!Valid(index) || balls[index].Suspended && index != mounted) || !CanPair(HandItem,index)) return false;
@@ -384,7 +416,8 @@ namespace OtterLocomotion
                 if (LedgeAt(index, p, out var normal) || controls.Gears.Upright || index < 0 || Attached(index)
                     || p.y - water.HeightAt(p) > .21f * Size)
                 {
-                    if (DockPlan(p, normal, false, true)) return true;
+                    if (rim.collider) normal = Flat(rim.normal).normalized;
+                    if (DockPlan(p, normal, false, true, rock: rim.collider)) return true;
                     anvil = -1;
                     return Hint("No safe approach");
                 }
