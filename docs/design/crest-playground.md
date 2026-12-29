@@ -114,7 +114,7 @@
 | `pickThrowSweep`、`pickThrowFlick` | 从近处移到射程外，检查落点跟随和封顶。另测移动鼠标和点击出现在同一帧 |
 | `pickThrowReverse`、`pickThrowCruise`、`pickThrowSprint`、`pickThrowStand` | 反向远投、两种俯泳自动翻身、瞭望远投 |
 | `pickThrowAirUp`、`pickThrowAir`、`pickThrowAirDown`、`pickThrowAirLate` | 海豚跳上升、顶点、下降时的远投，以及瞄准窗口最后一帧的点击 |
-| `pickThrowWall`、`pickThrowAgain`、`pickThrowGuard` | 障碍首碰、游近后回捡、松键取消和潜水禁投 |
+| `pickThrowWall`、`pickThrowAgain`、`pickThrowGuard` | 障碍首碰、游近后回捡、松键取消和潜水禁投。近墙投掷分别加 `-flank` 和 `-scoop`，检查首碰预览和回弹时的口鼻间距，要求全程无交叠 |
 
 日志 `[Throw]` 中，`range` 从握点计，`reach` 从出手时的拾取圈中心计。只有无遮挡远投要求达到拾取半径。保持指针位置点击时，预览和弹道首碰球心相差应小于 3 毫米。无遮挡时另查水花与弹道落点的水平偏差小于 3 毫米，水花与实时波面高度偏差小于 1 毫米。截图在 `Library/RiverPlaytest/<组名>/`，可加 `-riverFrames`。
 
