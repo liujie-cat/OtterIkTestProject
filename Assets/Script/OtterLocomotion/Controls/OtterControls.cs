@@ -642,16 +642,51 @@ namespace OtterLocomotion
                 walls[contactCount++] = (outward, clearance);
         }
 
-        private float WallSupport(Vector3 heading)
+        private float diveBrace;
+        private float WallSupport(Vector3 heading, float dt)
         {
-            float support = 0f;
+            float support = 0f, proximity = 0f;
             for (int i = 0; i < contactCount; i++)
             {
                 var (normal, clearance) = walls[i];
+                float near = Mathf.InverseLerp(ContactBand, 0f, clearance);
                 float into = Mathf.Max(0f, -Vector3.Dot(heading, normal));
-                support = Mathf.Max(support, into * into * Mathf.InverseLerp(ContactBand, 0f, clearance));
+                support = Mathf.Max(support, into * near);
+                proximity = Mathf.Max(proximity, near);
+            }
+
+            // A diver can still pivot as the nose goes parallel. Ease out over
+            // at most one body length (one second at rest) as the tail clears.
+            // This affects steering only. Collision uses the current gaps.
+            if (!divePath.Under || swimAim == Vector3.zero) diveBrace = 0f;
+            else if (proximity > 0f || diveBrace > 0f)
+            {
+                float travel = Flat(body.position - swimStepOrigin).magnitude / Mathf.Max(.1f, RibbonLength);
+                diveBrace = Mathf.Max(proximity, diveBrace - Mathf.Max(dt, travel));
+                float pivot = Mathf.SmoothStep(0f, 1f, diveBrace * 2f);
+                support = Mathf.Max(support, pivot * divePath.Weight);
             }
             return support;
+        }
+
+        private const float ClosingRate = 10f;
+
+        // Web thrust runs after the ribbon. A late kick may spend whatever
+        // closing speed is left, but cannot push the nose back into the rock.
+        // Keep tangential thrust and the vertical impulse unchanged.
+        internal Vector3 LimitDiveKick(Vector3 impulse)
+        {
+            if (contactCount == 0 || !divePath.Under) return impulse;
+            Vector3 velocity = body.GetPointVelocity(body.position);
+            float mass = body.mass;
+            for (int i = 0; i < contactCount; i++)
+            {
+                var (normal, clearance) = walls[i];
+                float room = ClosingRate * Mathf.Max(0f, clearance) + Vector3.Dot(velocity, normal);
+                float excess = -Vector3.Dot(impulse, normal) - mass * Mathf.Max(0f, room);
+                if (excess > 0f) impulse += normal * excess;
+            }
+            return impulse;
         }
 
         internal Vector3 ContactCorrection(Vector3 velocity)
@@ -662,7 +697,7 @@ namespace OtterLocomotion
                 var (normal, clearance) = walls[i];
                 // Limit closing speed by the remaining gap. Late kicks can push the
                 // muzzle past the stop, so gently recover only that shortfall.
-                float minimum = Mathf.Min(-10f * clearance, .4f * BodyLength);
+                float minimum = Mathf.Min(-ClosingRate * clearance, .4f * BodyLength);
                 float speed = Vector3.Dot(velocity + correction, normal);
                 if (speed <= 0f && speed < minimum) correction += normal * (minimum - speed);
             }
@@ -695,7 +730,7 @@ namespace OtterLocomotion
             swimPaddle = pickup.Paddle;
             swimError = swimStepBL = swimStepRoomBL = 0f;
             swimPaddling = false;
-            projectedLoss = 0f;
+            diveBrace = projectedLoss = 0f;
             swimDrivePace = pickup.Speed;
             swimStepSteering = default;
             // The next free stroke leaves along the recovery tangent. Preview
@@ -724,7 +759,7 @@ namespace OtterLocomotion
                 float along = Mathf.Max(0f, Vector3.Dot(horizontal, facing));
                 entrySlip = horizontal - facing * along;
                 speed = along;
-                projectedLoss = 0f;
+                diveBrace = projectedLoss = 0f;
                 entryDip = SwimCurveDip;
                 entryDipRate = SwimCurveDipRate;
                 entryYaw = body.angularVelocity.y;
@@ -762,7 +797,7 @@ namespace OtterLocomotion
             // by real motion so a swimmer pushing head-on can't store a launch.
             float swimPace = Mathf.Lerp(speed + Mathf.Min(projectedLoss, speed), swimDrivePace, paceDrive);
             // Allow a blocked swimmer to pivot without spending forward travel.
-            float support = WallSupport(swimCurve.Heading);
+            float support = WallSupport(swimCurve.Heading, dt);
             if (support > 0f) swimCurve.TurnAtContact(swimAim, support, dt);
             swimStepOrigin = body.position;
             beforeSwimStep = swimCurve;
@@ -826,8 +861,15 @@ namespace OtterLocomotion
             // Swim, pitch and turn in the water frame. Only the world chord gets drift.
             groundChord = swimStepChord + (current + slip) * dt;
             Vector3 correction = ContactCorrection(groundChord / dt);
-            projectedLoss = correction == Vector3.zero ? 0f
-                : Mathf.Max(0f, Mathf.Min(swimPace, wantedPace) - (swimStepChord / dt + correction).magnitude);
+            projectedLoss = 0f;
+            if (correction != Vector3.zero)
+            {
+                // Match next tick's forward speed measurement. Comparing it
+                // with the slide magnitude would apply the cosine twice.
+                Vector3 slide = swimStepChord / dt + correction;
+                float retained = Mathf.Max(0f, Vector3.Dot(slide, swimCurve.Heading));
+                projectedLoss = Mathf.Max(0f, Mathf.Min(swimPace, wantedPace) - retained);
+            }
             Blocked = correction.sqrMagnitude > 1e-8f || support > .01f;
             ApplySwimStep(dt, w, correction);
         }
