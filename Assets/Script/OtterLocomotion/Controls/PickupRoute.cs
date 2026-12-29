@@ -53,7 +53,9 @@ namespace OtterLocomotion
             float turn = Vector3.SignedAngle(entry, forward, Vector3.up);
             Vector3 guide = Quaternion.AngleAxis(turn * Ease(0f, .77f, t), Vector3.up) * entry;
             Vector3 chord = approach.At(Mathf.Min(1f, t + .09f)) - approach.At(Mathf.Max(0f, t - .03f));
-            float follow = Ease(0f, .16f, t) * (1f - Ease(.68f, .925f, t));
+            // Stop chasing the inward tangent before it leads the muzzle
+            // through the ball. Let the paws finish the cross-body reach.
+            float follow = Ease(0f, .16f, t) * (1f - Ease(.48f, .76f, t));
             float offset = Mathf.Clamp(Vector3.SignedAngle(guide, chord, Vector3.up), -78f, 78f);
             return Quaternion.AngleAxis(offset * follow, Vector3.up) * guide;
         }
@@ -110,7 +112,10 @@ namespace OtterLocomotion
             // The supine swimmer tips down onto a flank and rolls back up.
             // Prone entry already rotates over a quarter turn at the catch.
             bank = scoop ? (bellyDown ? -17f : -101f) * side : -9f * side;
-            Vector3 end = ball - length * (along * forward + .272f * side * right);
+            // Preserve flank clearance even on a moving backstroke. Only
+            // a supine scoop can pass a little closer with the chin up.
+            float reach = scoop && !bellyDown ? .29f : .32f;
+            Vector3 end = ball - length * (along * forward + reach * side * right);
             float radius = Mathf.Max(.55f * length, 1f / Mathf.Max(.1f, bend.ForTurn(delta)));
             float turnTime = Mathf.Abs(angle) * Mathf.Deg2Rad * radius / (1.6f * length);
             float duration = Mathf.Max(bellyDown ? .98f : .56f, Mathf.Max(.49f + .47f * distance, turnTime));
@@ -119,7 +124,7 @@ namespace OtterLocomotion
             // Give the muzzle clearance before the last inward sweep.
             float turn = Ease(36f, 148f, Mathf.Abs(delta));
             Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
-            float bulge = Mathf.Lerp(scoop ? .05f : .22f, .54f, turn) * Mathf.Min(1f, distance);
+            float bulge = Mathf.Lerp(scoop ? .24f : .26f, .54f, turn) * Mathf.Min(1f, distance);
             Vector3 bow = -side * across * (length * bulge);
             // A longitudinal bow spends all the travel before the ascent.
             // Keep this offset normal to the approach and let the chest swim
@@ -131,7 +136,7 @@ namespace OtterLocomotion
             if (scoop)
             {
                 float pace = Mathf.Min(1.12f * length, (end - start).magnitude / duration);
-                arrival = pace * (.98f * forward + .18f * side * right);
+                arrival = pace * (.88f * forward + .77f * side * right);
             }
             approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop, bow: bow);
             resume = moving ? heading * incoming.magnitude : Vector3.zero;

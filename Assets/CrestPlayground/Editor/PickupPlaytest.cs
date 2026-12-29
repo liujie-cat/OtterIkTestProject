@@ -33,6 +33,9 @@ namespace OtterLocomotion.Playground
             camera.targetTexture = target;
             var keys = new Keys();
             var pickup = controls.GetComponent<SurfacePickup>();
+            if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
+            else if (Array.IndexOf(args, "-scoop") >= 0) pickup.SetReplayStyle(true);
+            else if (Array.IndexOf(args, "-flank") >= 0) pickup.SetReplayStyle(false);
             if (name.StartsWith("pickThrow", StringComparison.Ordinal))
             {
                 ThrowPlaytest.Start(name, controls, river, camera, keys, image, output, video);
@@ -89,7 +92,11 @@ namespace OtterLocomotion.Playground
                 keys.FlipDown = false;
                 if (f < shift) return;
                 Check(f < 1300 && controls.HoldingBall && !pickup.Busy, "Missing catch or roll completion");
-                if (f == shift) Check(controls.BackstrokeSteering, "Expected to start on the back");
+                if (f == shift)
+                {
+                    Check(controls.BackstrokeSteering, "Expected to start on the back");
+                    Check(approached && minClearance >= -.012f, $"Pre-roll head gap {minClearance:F3} BL at {closestFrame}");
+                }
                 keys.Go = f < shift + 5;
                 if (rolling && !rider.Maneuvering)
                 {
@@ -143,16 +150,12 @@ namespace OtterLocomotion.Playground
                     keys.Go = (cruise || slow) && (f is >= 61 and < 66 || cruise && f is >= 164 and < 169)
                         || sprint && f >= 275;
                     keys.Back = lookout && f is >= 15 and < 19 or >= 25 and < 29;
-                    keys.GrabHeld = f >= click - 50 && f <= click;
+                    // Holding Q slows the dolphin stroke. Swim inside the
+                    // selection radius before aiming at the farthest ball.
+                    keys.GrabHeld = f >= click - (sprint ? 14 : 50) && f <= click;
                     keys.ClickDown = f == click;
                     keys.ScreenPosition = camera.WorldToScreenPoint(keys.GrabHeld ? pickup.Position(choice)
                         : controls.SurfaceAimOrigin + Vector3.forward);
-                    if (roundTrip)
-                    {
-                        CheckRolls();
-                        f++;
-                        return;
-                    }
                     if (guard)
                     {
                         if (f == 20)
@@ -237,6 +240,12 @@ namespace OtterLocomotion.Playground
                             nearest = Mathf.Min(nearest, (head.TransformPoint(vertex) - centre).sqrMagnitude);
                         float gap = Mathf.Sqrt(nearest) / controls.BodyLength - .082f;
                         if (gap < minClearance) { minClearance = gap; closestFrame = f; }
+                    }
+                    if (roundTrip)
+                    {
+                        CheckRolls();
+                        f++;
+                        return;
                     }
                     if (!guard && f == click + 185)
                     {

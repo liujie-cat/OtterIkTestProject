@@ -1181,6 +1181,15 @@ namespace OtterLocomotion
             Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
             Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
                 + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - (body.velocity - Current));
+            // The screw can finish level while still several millimetres
+            // above the next draft. Settle the last part of a surface roll
+            // on the moving waterline before free backstroke buoyancy takes over.
+            if (atSurface && !dolphinTurnover && brain.Posture.Current == Posture.Supine && coiled)
+            {
+                float settle = Screw.Ease(Mathf.InverseLerp(.78f, 1f, CoilRolled));
+                var guide = new Vector3(Waterline + middle, WaveSpeed, 0f);
+                accel.y = Mathf.Lerp(accel.y, TrackRibbonHeave(k, guide), settle);
+            }
             if (dolphinTurnover)
             {
                 // The previous point is the rendered chest, slightly behind the physics root.

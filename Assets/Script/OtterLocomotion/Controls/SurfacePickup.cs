@@ -29,6 +29,9 @@ namespace OtterLocomotion
         // must never reroll the animation or advance Unity's world RNG.
         readonly System.Random choices = new System.Random();
         internal int StyleOverride = -1;
+#if UNITY_EDITOR
+        public void SetReplayStyle(bool scoop) => StyleOverride = scoop ? 1 : 0;
+#endif
         internal bool Scooping => route.style == PickupRoute.Style.Scoop;
         internal float Dip { get; private set; }
         internal float Draft { get; private set; }
