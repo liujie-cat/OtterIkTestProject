@@ -25,7 +25,8 @@ namespace OtterLocomotion
         public CatchKind[] spawnKinds;
         public Transform mouthAnchor;
         Vector3 Mouth => mouthAnchor ? mouthAnchor.position : controls.MouthPoint;
-        bool fromChest;
+        bool fromChest, stowAfterLift;
+        bool LiftingChestItem => action == PocketMove.Take && fromChest;
         Transform bib;
         int mounted = -1, anvil = -1, actionItem = -1;
         bool walking, resolved;
@@ -150,7 +151,8 @@ namespace OtterLocomotion
 
         void Equip(int id, Vector3 source)
         {
-            if (id == mounted) mounted = -1;
+            fromChest = id == mounted;
+            if (fromChest) mounted = -1;
             TargetIndex = id;
             controls.SelectPickup(balls[id]);
             balls[id].Equip(source);
@@ -162,6 +164,7 @@ namespace OtterLocomotion
         {
             CancelAim();
             actionItem = id;
+            stowAfterLift = false;
             action = move;
             startedMove = Time.time;
             duration = seconds;
@@ -172,12 +175,10 @@ namespace OtterLocomotion
         public bool Stow()
         {
             if (Busy || InFlight || !AtSurface) return false;
-            int id = HandItem >= 0 ? HandItem : mounted;
-            if (id < 0) return Hint("Nothing to store");
-            int slot = FreeSlot();
-            if (slot < 0) return Hint("Pocket full");
-            if (id == mounted) Pack(id, slot);
-            else BeginMove(PocketMove.Stow, id, .32f);
+            int id = HandItem;
+            if (id < 0) return Hint(mounted >= 0 ? "Press M to pick it up first" : "Nothing to store");
+            if (FreeSlot() < 0) return Hint("Pocket full");
+            BeginMove(PocketMove.Stow, id, .32f);
             return true;
         }
 
@@ -298,9 +299,11 @@ namespace OtterLocomotion
                 HideConsumed(id, Mouth);
                 Hint("Ate " + kinds[id]);
             }
+            bool store = LiftingChestItem && stowAfterLift && HandItem == id;
             ClearDock();
             action = PocketMove.None;
             anvil = -1;
+            if (store) Stow();
         }
 
         bool CanPair(int a, int b)
@@ -483,12 +486,12 @@ namespace OtterLocomotion
         bool DoubleGrab(bool held, bool pressed, bool cancel)
         {
             float now = Time.time;
-            int item = HandItem >= 0 ? HandItem : mounted;
+            int item = HandItem;
             bool down = pressed || (held && !wasDown);
             wasDown = held;
             // A player can start tapping as the paws return from a hit.
-            // Stow still requires the action to be finished on release.
-            bool recovering = action == PocketMove.Knock && resolved;
+            // A chest lift can also accept both taps before the paws settle.
+            bool recovering = (action == PocketMove.Knock && resolved) || LiftingChestItem;
             if (cancel || item < 0 || (Busy && !recovering) || InFlight || !AtSurface || AimPose != ThrowPose.None)
             {
                 tapping = firstTap = -1;
@@ -530,7 +533,14 @@ namespace OtterLocomotion
             if (selecting || keys.right || keys.cancelTap || Busy || InFlight || HandItem < 0 ||
                 keys.stow || keys.mount || keys.eat || keys.slot != 0)
                 pending = false;
-            if (DoubleGrab(selecting, keys.grabPressed, other)) { Stow(); return true; }
+            if (DoubleGrab(selecting, keys.grabPressed, other))
+            {
+                // M can be followed immediately by two taps. Finish the lift
+                // before starting a separate hand-to-pocket motion.
+                if (LiftingChestItem) stowAfterLift = true;
+                else Stow();
+                return true;
+            }
             if (keys.right && keys.left) return true;
             if (selecting) return false;
             if (pending && Time.time >= pendingUntil)
