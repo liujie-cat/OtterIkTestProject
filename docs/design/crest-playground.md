@@ -102,6 +102,8 @@
 
 `pickCruise` 和 `pickPort` 在第 388 帧点击，从左右两个方向复测俯泳侧掠。`pickBack` 和 `pickLeft` 覆盖仰漂时向身后和侧面转身拾取。四组回放都从点选开始连续检查 165 帧。在 50 Hz、1152 × 648 的回放里，胸部和髋部每帧转角应小于 8°，头部小于 10°，鼻尖相邻两帧的屏幕位移向量之差应小于 3 像素。这样即使成功抓球，姿态交接时的突跳也会让测试失败。
 
+拾取回放可以附加 `-flank` 或 `-scoop` 来分别复测侧取和浅潜。用 `pickSlow` 验证游动中的仰泳，`pickFlank` 和 `pickScoop` 复测静止起步。翻身组同样检查抓取前的口鼻间距，头部网格进入球内不能超过 0.012 个体长。`pickThrowAgain` 按球与海獭的水平距离判断何时按 Q，入圈后再点选，限时验证第二次抓取和恢复。
+
 用 `-pickup -case pickRoll` 复测仰泳拾球后按 W 翻到俯泳、按 S 翻回仰泳。`pickFlip` 覆盖巡航档内的双向翻身。`pickRaised` 将水体抬高 0.35 米、风速调到 4.2，检查躯干水位能否跟随风浪。三组均在翻身结束时及之后 0.10、0.24、0.50、1.00 秒检查刚体和胸口相对当地水位的高度。两者与各自交接点的高度差、胸口与目标泳姿吃水的偏差都应小于 0.035 个体长。翻身中段可以正常潜入水中。
 
 用 `-pickup -case pickThrow` 复测仰漂远投。其他组名如下。
@@ -112,7 +114,7 @@
 | `pickThrowSweep`、`pickThrowFlick` | 从近处移到射程外，检查落点跟随和封顶。另测移动鼠标和点击出现在同一帧 |
 | `pickThrowReverse`、`pickThrowCruise`、`pickThrowSprint`、`pickThrowStand` | 反向远投、两种俯泳自动翻身、瞭望远投 |
 | `pickThrowAirUp`、`pickThrowAir`、`pickThrowAirDown`、`pickThrowAirLate` | 海豚跳上升、顶点、下降时的远投，以及瞄准窗口最后一帧的点击 |
-| `pickThrowWall`、`pickThrowAgain`、`pickThrowGuard` | 障碍首碰、游近后回捡、松键取消和潜水禁投 |
+| `pickThrowWall`、`pickThrowAgain`、`pickThrowGuard` | 障碍首碰、游近后回捡、松键取消和潜水禁投。近墙投掷分别加 `-flank` 和 `-scoop`，检查首碰预览和回弹时的口鼻间距，要求全程无交叠 |
 
 日志 `[Throw]` 中，`range` 从握点计，`reach` 从出手时的拾取圈中心计。只有无遮挡远投要求达到拾取半径。保持指针位置点击时，预览和弹道首碰球心相差应小于 3 毫米。无遮挡时另查水花与弹道落点的水平偏差小于 3 毫米，水花与实时波面高度偏差小于 1 毫米。截图在 `Library/RiverPlaytest/<组名>/`，可加 `-riverFrames`。
 

@@ -118,10 +118,10 @@ namespace OtterLocomotion
             // palms meet. Reserve a wider lane and close it with the last
             // cross-body stroke. Scale the bow, but keep the palm clearance
             // even if the item starts right beside the shoulder.
-            wideApproach = !striking && (!moving || bellyDown);
+            wideApproach = !striking;
             // Only the backstroke scoop clears the object chin-up. On
             // the belly, keep the flank clearance through the ascent.
-            float reach = wideApproach ? (scoop && !bellyDown ? .29f : .32f) : .272f;
+            float reach = scoop && !bellyDown ? .29f : .32f;
             Vector3 end = ball - length * (along * forward + reach * side * right);
             if (striking)
             {
@@ -136,7 +136,7 @@ namespace OtterLocomotion
             // Give the muzzle clearance before the last inward sweep.
             float turn = Ease(36f, 148f, Mathf.Abs(delta));
             Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
-            float width = wideApproach ? (scoop ? .24f : .26f) : (scoop ? .05f : .22f);
+            float width = striking ? .22f : scoop ? .24f : .26f;
             float bulge = Mathf.Lerp(width, .54f, turn) * Mathf.Min(1f, distance);
             Vector3 bow = -side * across * (length * bulge * (striking ? .68f : 1f));
             // A longitudinal bow spends all the travel before the ascent.
@@ -149,8 +149,7 @@ namespace OtterLocomotion
             if (scoop)
             {
                 float pace = Mathf.Min(1.12f * length, (end - start).magnitude / duration);
-                arrival = pace * (wideApproach ? .88f * forward + .77f * side * right
-                    : .98f * forward + .18f * side * right);
+                arrival = pace * (.88f * forward + .77f * side * right);
             }
             if (striking) arrival = Vector3.zero;
             approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop && !striking, bow: bow);

@@ -246,7 +246,7 @@ namespace OtterLocomotion.Playground
                                 Check(splashHeightError < .001f, "Splash missed the live wave");
                                 if (!wall) Check(Vector3.ProjectOnPlane(splashPoint - pickup.LastHit, Vector3.up).magnitude < .003f,
                                     "Splash moved off the horizontal target");
-                                Check(gap >= -.012f * controls.BodyLength, "Flight intersected the muzzle");
+                                Check(gap >= (wall ? 0f : -.012f * controls.BodyLength), "Flight intersected the muzzle");
                             }
                             if (f < splash + 15) return;
                             Vector3 ball = pickup.Position(0);

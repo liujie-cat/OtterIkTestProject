@@ -278,7 +278,21 @@ namespace OtterLocomotion
                 ThrownContact?.Invoke(index, p, speed);
                 // Lose most of the impulse at the bank and fall back into the river.
                 rebounded = true;
-                flight = new ThrowArc(p + hit.normal * .004f, Vector3.Reflect(speed, hit.normal) * .22f, projectile.Radius);
+                Vector3 start = p + hit.normal * .004f;
+                Vector3 rebound = Vector3.Reflect(speed, hit.normal) * .22f;
+                // A steep lob against a nearby bank can fall straight back
+                // across the muzzle. Limit horizontal travel on the return
+                // only, leaving the displayed first hit and vertical arc intact.
+                Vector3 toHead = Flat(controls.HeadPoint - start);
+                float closing = Vector3.Dot(rebound, toHead.normalized);
+                if (closing > 0f)
+                {
+                    float drop = Mathf.Max(0f, start.y - water.HeightAt(start) - projectile.Radius);
+                    float travel = closing * FlightTime(rebound.y, drop);
+                    float room = Mathf.Max(0f, toHead.magnitude - .24f * controls.BodyLength - projectile.Radius);
+                    if (travel > room) rebound -= Flat(rebound) * (1f - room / travel);
+                }
+                flight = new ThrowArc(start, rebound, projectile.Radius);
                 flightTime = 0f;
                 projectile.FlyTo(p);
                 markers.HideTrail();

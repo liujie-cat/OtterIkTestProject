@@ -113,14 +113,14 @@ namespace OtterLocomotion.Playground
             var keys = new Keys();
             var pickup = controls.GetComponent<SurfacePickup>();
             if (name == "pickPocket") { river.current = 0; Pocket(controls, camera, keys, pickup); return; }
+            if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
+            else if (Array.IndexOf(args, "-scoop") >= 0) pickup.SetReplayStyle(true);
+            else if (Array.IndexOf(args, "-flank") >= 0) pickup.SetReplayStyle(false);
             if (name.StartsWith("pickThrow", StringComparison.Ordinal))
             {
                 ThrowPlaytest.Start(name, controls, river, camera, keys, image, output, video);
                 return;
             }
-            if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
-            else if (Array.IndexOf(args, "-scoop") >= 0) pickup.SetReplayStyle(true);
-            else if (Array.IndexOf(args, "-flank") >= 0) pickup.SetReplayStyle(false);
             if (name == "pickNear") pickup.spawns[0] = new Vector2(.13f, .15f);
             if (name == "pickFront") pickup.spawns[0] = new Vector2(.02f, .92f);
             if (name == "pickPort") pickup.spawns[4] = new Vector2(-.73f, 3.55f);
@@ -176,7 +176,11 @@ namespace OtterLocomotion.Playground
                 keys.FlipDown = false;
                 if (f < shift) return;
                 Check(f < 1300 && controls.HoldingBall && !pickup.Busy, "Missing catch or roll completion");
-                if (f == shift) Check(controls.BackstrokeSteering, "Expected to start on the back");
+                if (f == shift)
+                {
+                    Check(controls.BackstrokeSteering, "Expected to start on the back");
+                    Check(approached && minClearance >= -.012f, $"Pre-roll head gap {minClearance:F3} BL at {closestFrame}");
+                }
                 keys.Go = f < shift + 5;
                 if (rolling && !rider.Maneuvering)
                 {
@@ -242,12 +246,6 @@ namespace OtterLocomotion.Playground
                     keys.ClickDown = f == click;
                     keys.ScreenPosition = camera.WorldToScreenPoint(keys.GrabHeld ? pickup.Position(choice)
                         : controls.SurfaceAimOrigin + Vector3.forward);
-                    if (roundTrip)
-                    {
-                        CheckRolls();
-                        f++;
-                        return;
-                    }
                     if (guard)
                     {
                         if (f == 20)
@@ -332,6 +330,12 @@ namespace OtterLocomotion.Playground
                             nearest = Mathf.Min(nearest, (head.TransformPoint(vertex) - centre).sqrMagnitude);
                         float gap = Mathf.Sqrt(nearest) / controls.BodyLength - .082f;
                         if (gap < minClearance) { minClearance = gap; closestFrame = f; }
+                    }
+                    if (roundTrip)
+                    {
+                        CheckRolls();
+                        f++;
+                        return;
                     }
                     if (!guard && f == click + 185)
                     {
