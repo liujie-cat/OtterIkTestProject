@@ -30,18 +30,22 @@ namespace OtterLocomotion
             }
 
             float baseY = .25f * (front + 2f * centre + aft);
+            // Filter only the wave residual. A ramp must not lag the body like a wave.
+            float datum = water.Profile != null ? .25f * (water.Datum(a) + 2f * water.Datum(mid) + water.Datum(b)) : 0f;
+            baseY -= datum;
+            float local = Raw - datum;
             // Preserve the sustained lift of disturbed water. Only the smoother,
             // external component drives the vertical speed target.
             if (!valid)
             {
                 valid = true;
                 swell = baseY;
-                ripple = Raw - baseY;
+                ripple = local - baseY;
             }
             float dt = Time.fixedDeltaTime;
             swell = SmoothDamp(swell, baseY, ref swellRate, .065f, .7f, dt);
-            ripple = SmoothDamp(ripple, Raw - baseY, ref rippleRate, .102f, 1f, dt);
-            return swell + ripple;
+            ripple = SmoothDamp(ripple, local - baseY, ref rippleRate, .102f, 1f, dt);
+            return datum + swell + ripple;
         }
     }
 
@@ -65,7 +69,7 @@ namespace OtterLocomotion
             Drift = (bow + 2f * centre + stern) * .25f;
 
             float shear = Vector3.Dot(bow - stern, Vector3.Cross(Vector3.up, forward)) / (2f * arm);
-            float submerged = InverseLerp(.24f, .6f, (water.SurfaceY - p.y) / length);
+            float submerged = InverseLerp(.24f, .6f, (water.Datum(p) - p.y) / length);
             float target = Clamp(.42f * shear, -.85f, .85f) * (1f - .75f * submerged);
             TurnRate = Lerp(TurnRate, target, 1f - Exp(-dt / .11f));
         }

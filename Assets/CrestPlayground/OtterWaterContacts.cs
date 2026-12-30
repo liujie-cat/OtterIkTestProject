@@ -104,7 +104,7 @@ namespace OtterLocomotion.Playground
                     Vector3 sweep = (p - s.girdle.TransformPoint(s.previousLocal)) / dt;
                     s.previousLocal = s.girdle.InverseTransformPoint(p);
                     float immersed = dive * Mathf.InverseLerp(.13f, .24f, depth)
-                        * Mathf.InverseLerp(.08f, .21f, river.water.SurfaceY - chest.position.y);
+                        * Mathf.InverseLerp(.08f, .21f, river.water.Datum(chest.position) - chest.position.y);
                     if (immersed > 0 && brain && limbs && strokeLines > 0)
                     {
                         var beat = brain.Rhythm.limbs[i];
@@ -151,7 +151,9 @@ namespace OtterLocomotion.Playground
                 float reach = hull ? .17f : i < 2 ? .185f : .165f;
                 float coupling = Mathf.InverseLerp(reach, radius, depth)
                                * Mathf.InverseLerp(-radius, 0, depth);
-                float incident = Mathf.Abs(v.y) + (hull ? .4f * speed : 0);
+                // Travel along a ramp does not strike the water.
+                float normalSpeed = Mathf.Abs(v.y - Vector3.Dot(river.water.Grade(p), v));
+                float incident = normalSpeed + (hull ? .4f * speed : 0);
                 float impact = crossing ? Mathf.InverseLerp(.13f, 1.1f, incident) : 0;
                 float motion = Mathf.InverseLerp(hull ? .08f : .22f, hull ? .8f : 1.45f, stroke);
                 float energy = Mathf.Max(coupling * motion, impact) * (hull ? wake : paddle);
@@ -159,8 +161,12 @@ namespace OtterLocomotion.Playground
                 if (energy < .055f || (s.cooldown > 0 && impact < .28f && !(hull && crossing))) continue;
                 s.cooldown = hull ? .086f : .115f;
 
-                if (crossing && Mathf.Abs(p.y - from.y) > .001f)
-                    p = Vector3.Lerp(from, p, (river.Height(p) - (hull ? .082f : 0) - from.y) / (p.y - from.y));
+                if (crossing)
+                {
+                    float before = river.Height(from) - from.y - (hull ? .082f : 0f);
+                    float after = river.Height(p) - p.y - (hull ? .082f : 0f);
+                    if (Mathf.Abs(before - after) > .001f) p = Vector3.Lerp(from, p, before / (before - after));
+                }
                 Vector3 push = Vector3.ProjectOnPlane(hull ? v : v - drift, Vector3.up);
                 Vector3 direction = push.normalized * (hull ? .9f : .58f) * (1 - impact);
                 float white = hull ? .23f + impact : .8f;
@@ -175,7 +181,7 @@ namespace OtterLocomotion.Playground
                     for (int b = 0; b < Mathf.RoundToInt(bubbles * impact * 18); b++)
                         particles.Bubble(p + Vector3.down * (.035f + b * .005f));
                 }
-                bool splash = impact > .12f || (!hull && depth < radius && Mathf.Abs(v.y) > .34f);
+                bool splash = impact > .12f || (!hull && depth < radius && normalSpeed > .34f);
                 float amount = splash ? energy * (hull ? 2.6f : 1.05f) : energy * (hull ? .27f : .56f);
                 particles.Splash(p, Vector3.ClampMagnitude(push, 1.4f), spray * amount, splash);
             }

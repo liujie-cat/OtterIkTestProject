@@ -178,7 +178,7 @@ namespace OtterLocomotion
                 float run = entryRunBL * scale + .16f * arc.carry;
                 if (controls.Pickup && controls.Pickup.Treading)
                     run = Mathf.Min(run, size * controls.Pickup.RiseRoom);
-                float dip = Mathf.Min(entryDipBL * scale, Mathf.Max(0f, chest.position.y - water.FloorY - .5f * size));
+                float dip = Mathf.Min(entryDipBL * scale, Mathf.Max(0f, chest.position.y - water.BedAt(chest.position) - .5f * size));
                 float rise = water.HeightAt(chest.position) + standHeight + (controls.Pickup ? controls.Pickup.StandLift : 0f) - chest.position.y;
                 arc.first = new Vector2(.35f * run, 0f);
                 arc.middle = new Vector2(.68f * run, -2.4f * dip - .15f * rise);
@@ -189,7 +189,7 @@ namespace OtterLocomotion
             {
                 arc.swim = controls.Gears.Gear != Gear.Park;
                 float run = exitRunBL * size * (arc.swim ? 1f : .55f);
-                float drop = Mathf.Max(water.FloorY + .5f * size,
+                float drop = Mathf.Max(water.BedAt(chest.position) + .5f * size,
                     water.HeightAt(chest.position) - (arc.swim ? .155f : .13f) * size) - chest.position.y;
                 // Lead up and over, then skim out level. Let a swim carry on
                 // through the last tangent, a drift settle close to the start.

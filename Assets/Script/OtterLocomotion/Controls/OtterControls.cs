@@ -764,6 +764,13 @@ namespace OtterLocomotion
             Vector3 facing = Flat(body.rotation * Vector3.forward).normalized;
             float speed = horizontal.magnitude;
             float wantedPace = machine.SpeedBL * BodyLength;
+            // Only project the requested pace. The rigidbody's measured
+            // velocity is already horizontal and must not lose cos(pitch) each tick.
+            if (water && water.Profile != null)
+            {
+                float grade = Vector3.Dot(water.Grade(body.position), facing);
+                wantedPace /= Mathf.Sqrt(1f + grade * grade);
+            }
             if (!SwimCurveActive || onBack != backstroke || (body.position - swimStepOrigin).sqrMagnitude > 0.25f)
             {
                 backstroke = onBack;
@@ -824,7 +831,7 @@ namespace OtterLocomotion
             }
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
-            swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
+            swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.BedAt(body.position) - dive.floorClearance - SwimCurveDip) / length;
             Vector3 aim = machine.Selected ? swimAim : Vector3.zero;
             // Lean into cross-flow a little while the player actively steers. Feed the
             // existing curvature planner, so this can never bypass its joint limits.

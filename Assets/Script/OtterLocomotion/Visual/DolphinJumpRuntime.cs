@@ -107,7 +107,7 @@ namespace OtterLocomotion
             // wet recovery pose doesn't turn the obstacle prediction horizon into a wider shoreline requirement.
             exitLookAhead = Mathf.Max(0.25f * length, 1.5f * pace * Time.fixedDeltaTime);
             Wave = wave;
-            surface = water.SurfaceY;
+            surface = water.Datum(Chest);
             poseSpan = tailReach + headReach + 0.1f * length;
             clearance = new DolphinJumpClearance(body, path, water, length,
                 settings.minRadiusBL * length, settings.clearanceBL * length, headReach, tailReach, poseSpan, Chest, pose);
@@ -186,7 +186,7 @@ namespace OtterLocomotion
                 for (int i = 0; i < 16; i++)
                 {
                     float mid = 0.5f * (lo + hi);
-                    if (path.Sample(mid).position.y < surface) lo = mid;
+                    if (water.PlanningDepth(path.Sample(mid).position) > 0f) lo = mid;
                     else hi = mid;
                 }
                 wetPushEnd = Mathf.Min(TakeoffPushBL * length, 0.75f * lo);
@@ -214,7 +214,7 @@ namespace OtterLocomotion
         float DiveDepthMeters()
         {
             float clearance = Mathf.Max(0f, diveSettings.floorClearance);
-            float deepest = water.FloorY + clearance;
+            float deepest = water.BedAt(Chest) + clearance;
             float depth = Mathf.Max(settings.reentryDepthBL * length, Mathf.Max(0.25f * length, diveSettings.depth));
             float targetY = Mathf.Max(deepest, surface - depth);
             return Mathf.Max(0.05f * length, surface - targetY);
@@ -239,15 +239,15 @@ namespace OtterLocomotion
                 // Without a held dive, the curve itself owns the rapid rise and hands off level at the surface.
                 // Do not bury the endpoint and defer surfacing to the post-jump buoyancy blend.
                 Vector3 surfaceHeading = Level(heading);
-                point.position.y = surface - TrackingTolerance;
+                point.position.y = water.Datum(point.position) - TrackingTolerance;
                 point.frame = Quaternion.LookRotation(surfaceHeading == Vector3.zero ? launchHeading : surfaceHeading, Vector3.up);
                 point.turn = point.turnChange = Vector3.zero;
                 return point;
             }
             float clearance = Mathf.Max(0f, diveSettings.floorClearance);
-            float deepest = water.FloorY + clearance;
+            float deepest = water.BedAt(point.position) + clearance;
             float depth = Mathf.Max(settings.reentryDepthBL * length, Mathf.Max(0.25f * length, diveSettings.depth));
-            point.position.y = Mathf.Max(deepest, surface - depth);
+            point.position.y = Mathf.Max(deepest, water.Datum(point.position) - depth);
             float pitch = -Mathf.Clamp(diveSettings.descendDeg, 1f, 80f) * Mathf.Deg2Rad;
             Vector3 level = Level(heading);
             point.frame = Quaternion.LookRotation(level * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), Vector3.up);
@@ -551,7 +551,7 @@ namespace OtterLocomotion
         }
 
         bool InWater(Vector3 point, float minDepth = 0f) =>
-            WaterAvailable && water.Depth(point) >= minDepth && point.y >= water.FloorY + clearance.Radius;
+            WaterAvailable && water.Depth(point) >= minDepth && point.y >= water.BedAt(point) + clearance.Radius;
 
         bool CanRelease(PathPoint start)
         {
@@ -711,10 +711,10 @@ namespace OtterLocomotion
             if (heading == Vector3.zero) heading = planner.SteeringHeading;
             Vector3 lateral = Vector3.Cross(Vector3.up, heading);
             if (Vector3.Dot(normal, lateral) < 0f) lateral = -lateral;
-            float shallow = water.SurfaceY - 0.12f * length;
-            float lowest = water.FloorY + clearance.Radius + 0.01f * length;
+            float shallow = water.Datum(start.position) - 0.12f * length;
+            float lowest = water.BedAt(start.position) + clearance.Radius + 0.01f * length;
             float y = Mathf.Max(lowest, Mathf.Min(shallow, start.position.y));
-            if (y >= water.SurfaceY) return false;
+            if (y >= water.Datum(start.position)) return false;
             float drop = Mathf.Max(0f, start.position.y - y);
             float pose = PoseWeight;
             for (int span = 0; span < 7; span++)
@@ -751,7 +751,7 @@ namespace OtterLocomotion
             // the full swept hull and floor tests. CanRelease requires live water.
             Vector3 exit = candidate.Sample(end).position;
             if (!WaterAvailable || !(water.PlanningDepth(exit) >= TrackingTolerance)
-                || !(exit.y >= water.FloorY + clearance.Radius)) return false;
+                || !(exit.y >= water.BedAt(exit) + clearance.Radius)) return false;
             Vector3 anchorOffset = candidate.Start.position - path.Present.position;
             return !clearance.Sweep(candidate.Sample, end, end + exitLookAhead, Progress, leavingContact, true,
                 out _, out _, out _, anchorOffset, footprintFrom ?? end)

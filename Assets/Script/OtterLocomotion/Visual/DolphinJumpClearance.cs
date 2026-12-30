@@ -115,7 +115,6 @@ namespace OtterLocomotion
             initialOverlap = false;
             bool blocked = false;
             int winner = int.MaxValue;
-            float floor = water.FloorY;
             var footprint = footprintFrom <= distance ? new Footprint(water.transform.worldToLocalMatrix, Radius) : default;
             foreach (var probe in probes)
             {
@@ -180,7 +179,7 @@ namespace OtterLocomotion
             return blocked;
 
             bool InsideWaterBounds(Vector3 point, float at) =>
-                point.y - Radius >= floor && (at < footprintFrom || footprint.Contains(point));
+                point.y - Radius >= water.BedAt(point) && (at < footprintFrom || footprint.Contains(point));
         }
 
         // Erode the transformed box by the swept sphere in world metres. The inside of

@@ -84,7 +84,7 @@ namespace OtterLocomotion
             // including the wave and the jump, visible relative to the water.
             Quaternion angle = Quaternion.Euler(RibbonPitch, ribbonYaw, 0f);
             Vector3 origin = controls.transform.position;
-            origin.y = water != null ? water.SurfaceY : 0f;
+            origin.y = water != null ? water.Datum(origin) : 0f;
             view.orthographic = true;
             view.orthographicSize = 0.5f * controls.RibbonLength
                 * Mathf.Max(1f / 0.245f, 1f / (0.215f * Mathf.Max(0.01f, view.aspect)));
@@ -100,7 +100,10 @@ namespace OtterLocomotion
             if (!view.pixelRect.Contains(screen)) return false;
             Vector2 anchor = view.ViewportToScreenPoint(RibbonAnchor);
             idle = (screen - anchor).sqrMagnitude < radius * radius;
-            var level = new Plane(Vector3.up, new Vector3(0f, water != null ? water.SurfaceY : 0f, 0f));
+            Vector3 surface = root;
+            surface.y = water != null ? water.Datum(root) : 0f;
+            Vector3 normal = water != null ? Vector3.up - water.Grade(root) : Vector3.up;
+            var level = new Plane(normal, surface);
             // Project the delta from the fixed anchor, not from last frame's camera
             // position. This also works before LateUpdate follows this frame's root.
             Vector3 delta = OnLevel(level, screen) - OnLevel(level, anchor);

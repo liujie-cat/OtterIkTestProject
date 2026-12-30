@@ -8,6 +8,13 @@ namespace OtterLocomotion
         Vector3 VelocityAt(Vector3 point);
     }
 
+    // The slowly varying channel surface, in world metres, without wakes or wind.
+    // Height() still supplies the combined waterline for contacts.
+    public interface IRiverProfile
+    {
+        float Elevation(Vector3 point);
+    }
+
     // World-space height at the query's XZ. A renderer can supply background
     // waves without feeding the swimmer's own splash back into the simulation.
     public interface IWaterSurface
@@ -33,14 +40,28 @@ namespace OtterLocomotion
         public IWaterCurrent Current { get; set; }
         public IWaterSurface Surface { get; set; }
         public float HeightAt(Vector3 point, float secondsAhead = 0f) =>
-            Surface?.Height(point, secondsAhead) ?? SurfaceY;
+            Surface?.Height(point, secondsAhead) ?? Datum(point);
         internal float ForecastHeightAt(Vector3 point, float secondsAhead) =>
             Surface is IWaterForecast forecast ? forecast.ForecastHeight(point, secondsAhead) : HeightAt(point, secondsAhead);
+        public IRiverProfile Profile { get; set; }
+        public float Datum(Vector3 p) => Profile != null ? Profile.Elevation(p) : SurfaceY;
+        public float BedAt(Vector3 p) => Profile != null ? FloorY + Datum(p) - SurfaceY : FloorY;
+
+        // A symmetric footprint rejects cell-edge discontinuities in the derivative.
+        public Vector3 Grade(Vector3 p, float radius = .07f)
+        {
+            if (Profile == null) return Vector3.zero;
+            var dx = Vector3.right * radius;
+            var dz = Vector3.forward * radius;
+            return new Vector3(Datum(p + dx) - Datum(p - dx), 0f,
+                Datum(p + dz) - Datum(p - dz)) / (2f * radius);
+        }
+
         public Vector3 CurrentAt(Vector3 point)
         {
             if (Current == null) return Vector3.zero;
             float depth = Depth(point);
-            if (depth < -.015f || point.y < FloorY) return Vector3.zero;
+            if (depth < -.015f || point.y < BedAt(point)) return Vector3.zero;
             return Current.VelocityAt(point) * Mathf.InverseLerp(-.015f, .015f, depth);
         }
 
@@ -56,7 +77,7 @@ namespace OtterLocomotion
         // Future route geometry uses the same datum as the planner. A live
         // displacement sample is only valid for contact at the current tick.
         internal float PlanningDepth(Vector3 point) =>
-            InsideFootprint(point) ? SurfaceY - point.y : float.NegativeInfinity;
+            InsideFootprint(point) ? Datum(point) - point.y : float.NegativeInfinity;
 
         private bool InsideFootprint(Vector3 point)
         {
