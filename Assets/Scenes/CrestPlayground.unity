@@ -1342,6 +1342,8 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   radius: 1.46
+  mouthAnchor: {fileID: 0}
+  spawnKinds: 040000000500000006000000070000000b00000003000000
   spawns:
   - {x: 0.66, y: 1.05}
   - {x: -0.83, y: 0.24}

@@ -1083,7 +1083,7 @@ namespace OtterLocomotion
             else if (rollStanding && periscope && periscope.FollowingArc)
                 rollThrough = Mathf.Max(rollThrough, periscope.RollProgress);
             else rollThrough = Mathf.Min(1f, rollThrough + rollPace * dt);
-            float roll = Mathf.Lerp(rollFrom, rolledOver, Screw.Ease(rollThrough));
+            float roll = RollAt(rollFrom, rolledOver, rollThrough);
             CarryRoll(roll, rollReach, step);
             if (rollThrough >= 1f)
             {
@@ -1340,6 +1340,51 @@ namespace OtterLocomotion
             centre = present.position;
             centreFrame = PathPoint.Facing(Heading, false, centreFrame);
             if (blendingJumpHeave) CarryRecoverySeam(present);
+        }
+
+        static float RollAt(float from, float to, float phase) => Mathf.Lerp(from, to, Screw.Ease(phase));
+
+        // A separate plan preserves the live ribbon, its history and its random
+        // stream. Test the gravity-facing component of each transported frame.
+        internal bool TipsCargo(SwimRequest request)
+        {
+            var controls = brain.controls;
+            var gears = controls.Gears;
+            if (request == SwimRequest.Go && gears.Gear == Gear.Park) return false;
+            if (request == SwimRequest.Lookout)
+            {
+                // Standing shares RollOn's half-turn, even when the chest
+                // eventually settles vertical and the end roll is ambiguous.
+                float from = path != null ? path.Present.roll : 180f;
+                for (int i = 0; i <= 32; ++i)
+                    if (Mathf.Cos(RollAt(from, 0f, i / 32f) * Mathf.Deg2Rad) >= 0f) return true;
+                return false;
+            }
+            Vector3 heading = Flat(gears.BodyHeading).normalized;
+            if (heading == Vector3.zero) heading = Heading;
+            bool diveEntry = request == SwimRequest.Dive;
+            bool toBack = request == SwimRequest.Flip && gears.Posture == Posture.Prone;
+            float floor = water.FloorY + controls.dive.floorClearance;
+            float home = Waterline + (toBack ? middle : ProneSurfaceHeight);
+            if (diveEntry) home = Mathf.Max(floor, water.SurfaceY + middle - controls.dive.depth);
+            var here = path != null ? path.Present : new PathPoint {
+                position = controls.ChestBone.position,
+                frame = PathPoint.Facing(heading, true, Quaternion.identity), roll = 180f
+            };
+            var preview = new SwimPath(BodyLength);
+            preview.AnchorPresent(here);
+            var plan = new ManeuverPlanner(seed) { settings = maneuver };
+            plan.Release((here.frame * Vector3.down).y > 0f);
+            float pitch = Mathf.Clamp(Mathf.Atan2(home - here.position.y, BodyLength),
+                -maneuverPitch * Mathf.Deg2Rad, maneuverPitch * Mathf.Deg2Rad);
+            var goal = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), toBack, here.frame);
+            Vector3 aim = here.position + heading * (2f * BodyLength);
+            aim.y = home;
+            plan.Plan(preview, goal, aim, BodyLength, BodyLength, Mathf.Max(Waterline + middle, here.position.y),
+                floor, request == SwimRequest.Flip, AppliedBend, diveEntry);
+            foreach (var knot in preview.Future)
+                if ((knot.frame * Vector3.down).y <= 0f) return true;
+            return (goal * Vector3.down).y <= 0f;
         }
 
         // how far a point's frame is rolled over from lying on its belly in the world (deg, wound on from its own

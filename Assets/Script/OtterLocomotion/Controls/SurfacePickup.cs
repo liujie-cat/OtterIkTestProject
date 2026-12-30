@@ -13,8 +13,9 @@ namespace OtterLocomotion
         public Vector2[] spawns = System.Array.Empty<Vector2>();
         public Shader markerShader;
 
-        enum Phase { Free, Recline, Approach, Gather }
+        enum Phase { Free, StandReach, Recline, Approach, Gather, Dock }
         Phase phase;
+        bool attemptedReach;
         OtterControls controls;
         Water water;
         Rigidbody body;
@@ -85,17 +86,20 @@ namespace OtterLocomotion
         public int TargetIndex { get; private set; } = -1;
         public int Hovered { get; private set; } = -1;
         public bool Preview { get; private set; }
-        public bool Busy => phase != Phase.Free;
+        public bool Busy => phase != Phase.Free || Acting;
         public bool Available(int index) => Preview && available[index];
         public Vector3 Position(int index) => balls[index].View.position;
+        public bool IsVisible(int index) => Valid(index) && balls[index].View.gameObject.activeInHierarchy;
+        internal bool StandingReach => phase == Phase.StandReach;
         internal bool Swimming => phase == Phase.Approach || phase == Phase.Gather;
         internal bool Recovered => phase == Phase.Gather && elapsed >= arc.seconds;
         internal float Roll { get; private set; }
         internal float ShownRoll => Mathf.Lerp(lastRoll, Roll, OtterControls.SwimRenderProgress);
         internal float Speed { get; private set; }
         internal Vector3 Heading { get; private set; }
-        internal string Status => Busy ? "Picking up" : controls.HoldingBall ? ThrowStatus
-            : InFlight ? "Ball in flight" : "Hold Q and click a ball";
+        internal string Status => Notice ?? (Acting ? Action.ToString() : walking ? "Swimming to strike" :
+            Busy ? "Picking up" : controls.HoldingBall ? ThrowStatus
+            : InFlight ? "In flight" : "Hold Q and click a floating item");
         float focus;
         internal float Focus => Mathf.Lerp(lastFocus, focus, OtterControls.SwimRenderProgress);
         internal float LookWeight => .55f * Focus;
@@ -120,6 +124,7 @@ namespace OtterLocomotion
                 Vector3 spawn = transform.position + new Vector3(offset.x, 0, offset.y);
                 balls[i] = new OtterFloatBall(spawn, water.HeightAt(spawn), controls.BodyLength, controls.floatBallMaterial);
             }
+            InitPocket();
             markers = new PickupMarkers(markerShader, balls);
             SetVisible(isActiveAndEnabled);
         }
@@ -128,6 +133,7 @@ namespace OtterLocomotion
         void OnEnable() => SetVisible(true);
         void OnDestroy()
         {
+            if (chime) { Destroy(chime.clip); Destroy(chime); }
             markers?.Dispose();
             if (balls != null) foreach (var ball in balls) ball.DestroyView();
         }
@@ -141,10 +147,13 @@ namespace OtterLocomotion
                 markers.HideTrail();
                 draw = 0f;
                 End();
+                ResetTaps();
+                ResetCargo();
+                pending = false;
                 Preview = false;
                 markers.Hide();
             }
-            foreach (var ball in balls) ball.SetVisible(shown);
+            for (int i = 0; i < balls.Length; ++i) balls[i].SetVisible(shown && (!balls[i].Suspended || mounted == i));
         }
 
         static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
@@ -155,9 +164,10 @@ namespace OtterLocomotion
         internal void Float(float dt)
         {
             if (balls == null) return;
-            foreach (var ball in balls)
+            for (int i = 0; i < balls.Length; ++i)
             {
-                if (ball.Suspended || ball.Held || ball.Flying) continue;
+                var ball = balls[i];
+                if (attached[i] || ball.Resting || ball.Suspended || ball.Held || ball.Flying) continue;
                 Vector3 move = Flow(ball.Position) * dt;
                 if (move != Vector3.zero && !Clear(ball.Position, ball.Position + move, ball.Radius))
                     move = Vector3.zero;
@@ -172,7 +182,7 @@ namespace OtterLocomotion
         internal bool Nudge(int index, Vector3 offset)
         {
             var ball = balls[index];
-            if (index == TargetIndex || ball.Suspended || ball.Held || ball.Reaching || ball.Flying) return false;
+            if (Reserved(index) || attached[index] || ball.Suspended || ball.Held || ball.Reaching || ball.Flying) return false;
             var end = ball.Position + Flat(offset);
             if (!Clear(ball.Position, end, ball.Radius)) return false;
             end.y = water.HeightAt(end) + .74f * ball.Radius;
@@ -181,12 +191,15 @@ namespace OtterLocomotion
         }
 
         // A swept sphere also detects starting overlaps. Exclude the swimmer's own rig.
-        bool Clear(Vector3 a, Vector3 b, float width)
+        bool Clear(Vector3 a, Vector3 b, float width, Collider standingRock = null)
         {
-            return ClearWorld(Surface(a), Surface(b), width);
+            if (width >= .45f * controls.RibbonLength && HullClear != null && !HullClear(a,b)) return false;
+            Vector3 start = Surface(a), end = Surface(b);
+            return ClearWorld(start, end, width, standingRock)
+                && (!standingRock || ClearWorld(start, end, StandRadius));
         }
 
-        bool ClearWorld(Vector3 a, Vector3 b, float width)
+        bool ClearWorld(Vector3 a, Vector3 b, float width, Collider standingRock = null)
         {
             int count = gameObject.scene.GetPhysicsScene().OverlapCapsule(a, b, width,
                 hits, controls.contactLayers, QueryTriggerInteraction.Ignore);
@@ -194,7 +207,7 @@ namespace OtterLocomotion
             for (int i = 0; i < count; i++)
             {
                 var hit = hits[i];
-                if (hit.attachedRigidbody != body && !hit.transform.IsChildOf(transform)
+                if (hit != standingRock && hit.attachedRigidbody != body && !hit.transform.IsChildOf(transform)
                     && !Physics.GetIgnoreLayerCollision(gameObject.layer, hit.gameObject.layer)) return false;
             }
             return true;
@@ -202,7 +215,7 @@ namespace OtterLocomotion
 
         PickupRoute Plan(OtterFloatBall ball, PickupRoute.Style style = PickupRoute.Style.Flank, float hand = 1f) => new PickupRoute(Flat(body.position), Flat(ball.Position),
             body.rotation * Vector3.forward, Pace, controls.BodyLength,
-            controls.Gears.Posture == Posture.Prone && !controls.Gears.Upright, controls.Gears.Gear != Gear.Park,
+            controls.Gears.GatherPosture == Posture.Prone, controls.Gears.Gear != Gear.Park,
             rider.AppliedBend, style, hand);
 
         bool TryRoute(OtterFloatBall ball, bool commit, out PickupRoute result)
@@ -210,6 +223,8 @@ namespace OtterLocomotion
             bool canDip = Flat(ball.Position - body.position).sqrMagnitude > .36f * controls.BodyLength * controls.BodyLength
                 && water.SurfaceY - water.FloorY > controls.BodyLength * .82f;
             int first = !commit ? 0 : StyleOverride >= 0 ? StyleOverride : streak >= 2 ? 1 - previousStyle : choices.Next(2);
+            if (commit && AwaitingDrop && warning == CargoUse.Pickup && warnedTarget == TargetIndex)
+                first = (int)PickupRoute.Style.Scoop;
             float hand = commit && choices.Next(2) == 0 ? -1f : 1f;
             bool symmetric = Vector3.Angle(body.rotation * Vector3.forward, Flat(ball.Position - body.position)) < 15f;
             for (int j = 0; j < 2; ++j)
@@ -225,6 +240,12 @@ namespace OtterLocomotion
                 }
                 if (commit)
                 {
+                    if (mounted >= 0 && result.TipsCargo())
+                    {
+                        if (!ConfirmCargo(CargoUse.Pickup, TargetIndex)) return false;
+                        releaseOnTilt = true;
+                    }
+                    else ClearWarning();
                     streak = index == previousStyle ? streak + 1 : 1;
                     previousStyle = index;
                 }
@@ -258,6 +279,7 @@ namespace OtterLocomotion
 
         internal bool WantsPointer(bool held)
         {
+            if (secondDown) return false;
             if (!held) waitForRelease = false;
             // A fresh Q held during the return stroke can start aiming at the
             // handoff. The original selection press still requires a release.
@@ -270,7 +292,11 @@ namespace OtterLocomotion
         {
             if (balls == null) return;
             var cam = controls.PointerCamera;
-            if (Busy && (!AtSurface || interrupt)) End();
+            // A rejected gesture or the first drop reminder must not break
+            // the exchange. A confirmed departure keeps the current pair.
+            bool stop = action == PocketMove.Swap ? releaseOnTilt : interrupt;
+            if (Busy && action != PocketMove.Eat && (!AtSurface || stop)) End();
+            StepPocket();
             ReadThrow(held, click, pointer, interrupt);
             Preview = held && !waitForRelease && !interrupt && !Busy && AtSurface && !controls.HoldingBall && cam;
             Hovered = -1;
@@ -280,8 +306,8 @@ namespace OtterLocomotion
             {
                 var ball = balls[i];
                 Vector3 p = ball.Position;
-                available[i] = !ball.Suspended && Flat(p - body.position).sqrMagnitude <= radius * radius
-                    && !rider.OnPostureManeuver && TryRoute(ball, false, out _);
+                available[i] = !ball.Suspended && !attached[i] && Flat(p - body.position).sqrMagnitude <= radius * radius
+                    && !rider.OnPostureManeuver && CanGather(i, p);
                 if (!available[i] || !cam.pixelRect.Contains(pointer)) continue;
                 Vector3 pixel = cam.WorldToScreenPoint(p);
                 float pad = Vector3.Distance(pixel, cam.WorldToScreenPoint(p + cam.transform.right * ball.Radius));
@@ -295,10 +321,95 @@ namespace OtterLocomotion
             waitForRelease = true;
             TargetIndex = Hovered;
             Preview = false;
-            phase = controls.Gears.Upright ? Phase.Recline : Phase.Approach;
+            if (controls.Gears.Upright)
+            {
+                if (WithinPaws(Target, out var face))
+                {
+                    // Reserve the item, never a horizontal route. The body may
+                    // turn in place, but only the pads can complete this catch.
+                    controls.BeginDock(Target);
+                    Heading = face;
+                    elapsed = 0f;
+                    attemptedReach = false;
+                    phase = Phase.StandReach;
+                }
+                else LeaveLookout();
+                return;
+            }
+            GatherFromWater();
+        }
+
+        bool CanGather(int i, Vector3 point)
+        {
+            if (controls.Gears.Upright && WithinPaws(balls[i], out _)) return true;
+            if (LedgeAt(i, point, out var normal))
+                return DockPlan(point, normal, true, false);
+            return TryRoute(balls[i], false, out _);
+        }
+
+        bool WithinPaws(OtterFloatBall item, out Vector3 face)
+        {
+            Vector3 delta = item.Position - body.position;
+            face = Flat(delta).normalized;
+            if (face == Vector3.zero || controls.LookoutWeight < .98f) return false;
+            // Rotate the target back into the current shoulder frame. This
+            // tests the two arm chains without sliding the root to make it fit.
+            var unturn = Quaternion.FromToRotation(face, Flat(body.rotation * Vector3.forward).normalized);
+            Vector3 at = body.position + unturn * delta;
+            return InReach(at) && controls.PawsCanReach(at, item.Radius)
+                && Clear(body.position, item.Position, item.Radius);
+        }
+
+        void LeaveLookout()
+        {
+            Target.CancelReach();
             controls.SelectPickup(Target);
-            elapsed = 0;
-            if (phase == Phase.Approach) Approach();
+            phase = Phase.Recline;
+            elapsed = 0f;
+        }
+
+        void GatherFromWater()
+        {
+            phase = Phase.Approach;
+            elapsed = 0f;
+            if (LedgeAt(TargetIndex, Target.Position, out var normal))
+            {
+                if (!DockPlan(Target.Position, normal, true, true)) End();
+                return;
+            }
+            controls.SelectPickup(Target);
+            Approach();
+        }
+
+        bool ReachStanding(float dt)
+        {
+            if (Target.Held)
+            {
+                if (!Target.Gathered) return true;
+                End();
+                return false;
+            }
+            elapsed += dt;
+            if (!controls.Gears.Upright || !AtSurface || Target.Suspended
+                || !Clear(body.position, Target.Position, Target.Radius))
+            {
+                End();
+                return false;
+            }
+            if (!Target.Reaching)
+            {
+                // If the pads missed a drifting object, switch to a stroke
+                // instead of repeating the same reach at arm's length.
+                if (attemptedReach || !WithinPaws(Target, out var face) || elapsed > 1.65f)
+                {
+                    LeaveLookout();
+                    return false;
+                }
+                Heading = face;
+                if (Vector3.Dot(Flat(body.rotation * Vector3.forward).normalized, face) > .99f)
+                    attemptedReach = controls.ReachPickup(.25f);
+            }
+            return true;
         }
 
         void Approach()
@@ -319,7 +430,12 @@ namespace OtterLocomotion
 
         void End()
         {
-            if (Busy && !controls.HoldingBall)
+            ResetMeal();
+            ClearDock();
+            walking = false;
+            action = PocketMove.None;
+            anvil = -1;
+            if (phase != Phase.Free && !controls.HoldingBall)
             {
                 Target.CancelReach();
                 controls.ReleasePickup();
@@ -332,17 +448,40 @@ namespace OtterLocomotion
         internal bool Swim(float dt, out Vector3 step)
         {
             step = Vector3.zero;
-            if (!Busy) return false;
-            if (!AtSurface || rider.Maneuvering) { End(); return false; }
+            if (phase == Phase.StandReach) return ReachStanding(dt);
             if (phase == Phase.Recline)
             {
-                // The lookout's own recline curve has priority over horizontal pickup travel.
+                // Periscope owns the return stroke. Re-plan from the real
+                // water pose after the roll, with the item's current position.
                 elapsed += dt;
-                if (elapsed > 2f || !Clear(body.position, Target.Position, Target.Radius)) { End(); return false; }
+                if (!AtSurface || elapsed > 2.5f || Target.Suspended
+                    || !Clear(body.position, Target.Position, Target.Radius))
+                {
+                    End();
+                    return false;
+                }
                 if (controls.LookoutWeight > .001f || rider.OnPostureManeuver) return false;
-                Approach();
+                GatherFromWater();
             }
-            if (phase == Phase.Approach && Target.Held)
+            if (docking && !Acting) return DockStep(dt, out step);
+            // Keep station through the hit. Otherwise the ordinary steering
+            // handoff can carry the torso past the shelf during the downswing.
+            if (action == PocketMove.Knock && controls.Gears.Gear == Gear.Park)
+            {
+                Heading = body.rotation * Vector3.forward;
+                step = docking ? Recoil(dt) : Flat(controls.WaterVelocity) * dt;
+                if (docking && !Clear(body.position, body.position + step, .52f * controls.RibbonLength, dockRock)) step = Vector3.zero;
+                return true;
+            }
+            if (!Busy || Acting) return false;
+            if (!AtSurface || rider.Maneuvering) { End(); return false; }
+            if (walking && elapsed >= arc.seconds)
+            {
+                if (InReach(StrikeTarget)) StartStrike();
+                else { End(); Hint("Out of reach"); }
+                return false;
+            }
+            if (!walking && phase == Phase.Approach && Target.Held)
             {
                 phase = Phase.Gather;
                 fromRoll = Roll;
@@ -354,7 +493,12 @@ namespace OtterLocomotion
 
             bool entering = phase == Phase.Approach;
             float t = Mathf.Clamp01(elapsed / arc.seconds);
-            if (entering)
+            if (walking)
+            {
+                drift = Flat(StrikeTarget) - initialBall;
+                if (drift.sqrMagnitude > .16f) { End(); return false; }
+            }
+            else if (entering)
             {
                 drift = Flat(Target.Position) - initialBall;
                 if (!Open(Target, route, t) || elapsed > arc.seconds + .27f) { End(); return false; }
@@ -373,7 +517,11 @@ namespace OtterLocomotion
             if (!entering) drift += controls.WaterVelocity * dt;
             step = arc.At(next) + drift - Flat(body.position);
             Vector3 correction = controls.ContactCorrection(step / dt);
-            if (correction.sqrMagnitude > 1e-5f) { End(); return false; }
+            if (correction.sqrMagnitude > 1e-5f || walking && !Clear(body.position, body.position + step, .52f * controls.RibbonLength))
+            {
+                if (walking && InReach(StrikeTarget)) StartStrike(); else End();
+                return false;
+            }
 
             // The return stroke unwinds towards the incoming cruise direction.
             float ease = Mathf.SmoothStep(0, 1, next);
@@ -408,6 +556,9 @@ namespace OtterLocomotion
         void LateUpdate()
         {
             if (markers == null || !controls.isActiveAndEnabled) return;
+            // Present both items against the same solved chest, including
+            // any drift or roll since the input pass.
+            if (mounted >= 0) balls[mounted].FlyTo(CargoPosition);
             UpdateThrow();
             if (!Preview) { markers.Hide(); return; }
             markers.Show(Surface(transform.position), radius, controls.PointerCamera, available, Hovered);

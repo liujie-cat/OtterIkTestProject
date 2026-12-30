@@ -43,6 +43,7 @@ namespace OtterLocomotion
         internal readonly Arc approach;
         internal readonly Vector3 forward, arrival, resume, entry;
         internal readonly float lean, depth, bank;
+        readonly bool wideApproach;
         internal readonly Style style;
         static float Ease(float a, float b, float t) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t));
 
@@ -53,9 +54,9 @@ namespace OtterLocomotion
             float turn = Vector3.SignedAngle(entry, forward, Vector3.up);
             Vector3 guide = Quaternion.AngleAxis(turn * Ease(0f, .77f, t), Vector3.up) * entry;
             Vector3 chord = approach.At(Mathf.Min(1f, t + .09f)) - approach.At(Mathf.Max(0f, t - .03f));
-            // Stop chasing the inward tangent before it leads the muzzle
-            // through the ball. Let the paws finish the cross-body reach.
-            float follow = Ease(0f, .16f, t) * (1f - Ease(.48f, .76f, t));
+            // Release the inward tangent before it points the nose at the catch.
+            float release = wideApproach ? Ease(.48f, .76f, t) : Ease(.68f, .925f, t);
+            float follow = Ease(0f, .16f, t) * (1f - release);
             float offset = Mathf.Clamp(Vector3.SignedAngle(guide, chord, Vector3.up), -78f, 78f);
             return Quaternion.AngleAxis(offset * follow, Vector3.up) * guide;
         }
@@ -71,6 +72,14 @@ namespace OtterLocomotion
             return -Mathf.Min(depth, .15f * run) * basin * basin;
         }
 
+        // Both endpoints can support cargo while the scoop crosses vertical.
+        internal bool TipsCargo()
+        {
+            for (int i = 0; i <= 64; ++i)
+                if (Mathf.Abs(Roll(i / 64f)) >= 90f) return true;
+            return false;
+        }
+
         internal float Roll(float t)
         {
             if (style == Style.Scoop)
@@ -84,7 +93,7 @@ namespace OtterLocomotion
         }
 
         internal PickupRoute(Vector3 start, Vector3 ball, Vector3 heading, Vector3 velocity,
-            float bodyLength, bool bellyDown, bool moving, RigCurvature bend, Style variant = Style.Flank, float hand = 1f)
+            float bodyLength, bool bellyDown, bool moving, RigCurvature bend, Style variant = Style.Flank, float hand = 1f, bool striking = false)
         {
             float length = bodyLength;
             entry = heading;
@@ -93,11 +102,12 @@ namespace OtterLocomotion
             float delta = Vector3.SignedAngle(heading, gap, Vector3.up);
             style = variant;
             bool scoop = style == Style.Scoop;
-            float side = Mathf.Abs(delta) < 15f ? hand : Mathf.Sign(delta);
+            float side = striking || Mathf.Abs(delta) < 15f ? hand : Mathf.Sign(delta);
             // A prone swimmer rolls onto its flank to expose both pads above water.
             // A supine swimmer needs a shorter lean and can catch nearly head-on.
             float lateral = bellyDown ? 1f : Mathf.SmoothStep(.86f, 1f, Mathf.Abs(delta) / 30f);
             float angle = delta - Mathf.Clamp(delta * (scoop ? .12f : .21f), -23f, 23f);
+            if (striking) angle = delta - side * 12f;
             forward = Quaternion.AngleAxis(angle, Vector3.up) * heading;
             Vector3 right = Vector3.Cross(Vector3.up, forward);
             // Approach the flank catch with the same chest orientation from
@@ -112,10 +122,20 @@ namespace OtterLocomotion
             // The supine swimmer tips down onto a flank and rolls back up.
             // Prone entry already rotates over a quarter turn at the catch.
             bank = scoop ? (bellyDown ? -17f : -101f) * side : -9f * side;
-            // Preserve flank clearance even on a moving backstroke. Only
-            // a supine scoop can pass a little closer with the chin up.
+            // A tucked muzzle can cross a rising object before the
+            // palms meet. Reserve a wider lane and close it with the last
+            // cross-body stroke. Scale the bow, but keep the palm clearance
+            // even if the item starts right beside the shoulder.
+            wideApproach = !striking;
+            // Only the backstroke scoop clears the object chin-up. On
+            // the belly, keep the flank clearance through the ascent.
             float reach = scoop && !bellyDown ? .29f : .32f;
             Vector3 end = ball - length * (along * forward + reach * side * right);
+            if (striking)
+            {
+                end = ball - length * (.28f * forward + .08f * side * right);
+                lean = bank = 0f;
+            }
             float radius = Mathf.Max(.55f * length, 1f / Mathf.Max(.1f, bend.ForTurn(delta)));
             float turnTime = Mathf.Abs(angle) * Mathf.Deg2Rad * radius / (1.6f * length);
             float duration = Mathf.Max(bellyDown ? .98f : .56f, Mathf.Max(.49f + .47f * distance, turnTime));
@@ -124,8 +144,9 @@ namespace OtterLocomotion
             // Give the muzzle clearance before the last inward sweep.
             float turn = Ease(36f, 148f, Mathf.Abs(delta));
             Vector3 across = Vector3.Cross(Vector3.up, gap.normalized);
-            float bulge = Mathf.Lerp(scoop ? .24f : .26f, .54f, turn) * Mathf.Min(1f, distance);
-            Vector3 bow = -side * across * (length * bulge);
+            float width = striking ? .22f : scoop ? .24f : .26f;
+            float bulge = Mathf.Lerp(width, .54f, turn) * Mathf.Min(1f, distance);
+            Vector3 bow = -side * across * (length * bulge * (striking ? .68f : 1f));
             // A longitudinal bow spends all the travel before the ascent.
             // Keep this offset normal to the approach and let the chest swim
             // through the catch with a nonzero exit tangent.
@@ -138,7 +159,8 @@ namespace OtterLocomotion
                 float pace = Mathf.Min(1.12f * length, (end - start).magnitude / duration);
                 arrival = pace * (.88f * forward + .77f * side * right);
             }
-            approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop, bow: bow);
+            if (striking) arrival = Vector3.zero;
+            approach = new Arc(start, end, incoming, arrival, duration, contact: !scoop && !striking, bow: bow);
             resume = moving ? heading * incoming.magnitude : Vector3.zero;
         }
 

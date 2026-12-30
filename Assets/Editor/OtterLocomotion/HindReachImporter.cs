@@ -7,7 +7,7 @@ namespace OtterLocomotion.EditorTools
     // Bake pose correctives once here, without editing the FBX or its vertex order.
     sealed class HindReachImporter : AssetPostprocessor
     {
-        public override uint GetVersion() => 3;
+        public override uint GetVersion() => 8;
 
         void OnPostprocessModel(GameObject model)
         {
@@ -19,6 +19,9 @@ namespace OtterLocomotion.EditorTools
                 AddHindLeg(skin, ".l", "L");
                 AddHindLeg(skin, ".r", "R");
                 AddThroat(skin);
+                AddFace(skin);
+                AddCuff(skin, ".l", "L");
+                AddCuff(skin, ".r", "R");
             }
         }
 
@@ -174,6 +177,99 @@ namespace OtterLocomotion.EditorTools
                 }
             }
             AddFrame(mesh, "ThroatFold", delta);
+        }
+
+        // Both skins share the face in head bind space (mm). Close the
+        // eyelids and the separate eye islands together to keep the seams shut.
+        static void AddFace(SkinnedMeshRenderer skin)
+        {
+            int head = System.Array.FindIndex(skin.bones, b => b && b.name == OtterRig.Head);
+            if (head < 0) return;
+            Mesh mesh = skin.sharedMesh;
+            var positions = mesh.vertices;
+            var bind = mesh.bindposes[head];
+            var toMesh = bind.inverse;
+            var blink = new Vector3[positions.Length];
+            var chew = new Vector3[positions.Length];
+            for (int i = 0; i < positions.Length; ++i)
+            {
+                Vector3 p = bind.MultiplyPoint3x4(positions[i]) * 1000f;
+                float x = Mathf.Abs(p.x);
+                if (p.y < 60f || x > 68f) continue;
+                float dx = x - 40f, dz = p.z + 29f;
+                float radius = Mathf.Sqrt(dx * dx + dz * dz);
+                if (radius < 24f)
+                {
+                    float lid = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(10.5f, 24f, radius));
+                    float shift = lid * (.034f * dx * dx - 1.5f - .88f * dz);
+                    blink[i] = toMesh.MultiplyVector(.001f * new Vector3(0f, .24f * shift, shift));
+                }
+                // Lower the chin and lip together, feathering into the cheek.
+                float jaw = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 25f, p.z))
+                    * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(69f, 121f, p.y))
+                    * Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(12f, 54f, x));
+                chew[i] = toMesh.MultiplyVector(.001f * jaw * new Vector3(.045f * p.x, -1.2f, 6.5f));
+            }
+            AddFrame(mesh, "Savour", blink);
+            AddFrame(mesh, "Chew", chew);
+        }
+
+        // Mean skinning station, mirrored ring centre (mm). The two arm
+        // segments and their twist helpers share stations 0 and 1. The paw
+        // starts at 2. Preserve the digit tips and the shoulder seam.
+        static readonly Vector4[] Cuff =
+        {
+            new Vector4(.41f, 57.2f, 68.7f, 123.6f),
+            new Vector4(.63f, 49.4f, 60.8f, 128.8f),
+            new Vector4(1.15f, 42f, 57.5f, 134.3f),
+            new Vector4(1.48f, 35.6f, 57.5f, 138.8f),
+            new Vector4(1.86f, 30.3f, 56.5f, 146.6f),
+            new Vector4(2.20f, 25.5f, 54.1f, 156.4f),
+            new Vector4(2.57f, 21.2f, 51.8f, 165.5f)
+        };
+
+        static void AddCuff(SkinnedMeshRenderer skin, string suffix, string side)
+        {
+            var mesh = skin.sharedMesh;
+            var bones = skin.bones;
+            var station = new int[bones.Length];
+            for (int j = 0; j < bones.Length; j++)
+            {
+                if (!bones[j]) continue;
+                string name = bones[j].name;
+                if (name == "leg_stretch_dupli_001" + suffix || name == "leg_twist_dupli_001" + suffix) station[j] = 1;
+                else if (name == "foot_dupli_001" + suffix) station[j] = 2;
+                else if (name == "toes_01_dupli_001" + suffix) station[j] = 3;
+            }
+            var vertices = mesh.vertices;
+            var weights = mesh.boneWeights;
+            var delta = new Vector3[vertices.Length];
+            float sign = side == "L" ? -1f : 1f;
+            for (int i = 0; i < vertices.Length; ++i)
+            {
+                var w = weights[i];
+                float u = w.weight0 * station[w.boneIndex0] + w.weight1 * station[w.boneIndex1]
+                    + w.weight2 * station[w.boneIndex2] + w.weight3 * station[w.boneIndex3];
+                if (u <= Cuff[0].x || u >= Cuff[Cuff.Length-1].x) continue;
+                int j = 1;
+                while (u > Cuff[j].x) ++j;
+                var row = Vector4.Lerp(Cuff[j-1], Cuff[j], Mathf.InverseLerp(Cuff[j-1].x, Cuff[j].x, u));
+                Vector3 p = vertices[i] - .001f * new Vector3(sign * row.y, row.z, row.w);
+                float weight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.41f, 1.25f, u))
+                    * Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(1.62f, 2.52f, u));
+                Vector3 along = new Vector3(-.5f * sign, -.60f, .65f);
+                float across = Vector3.Dot(p, new Vector3(.29f * sign, .34f, .76f));
+                float heel = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.10f, 1.46f, u));
+                Vector3 pad = new Vector3(sign * .3f, .68f, 1.05f);
+                // The transition to paw weights tucks the inner edge under
+                // the wrist in pronation. Restore the volume on that side.
+                float bridge = Mathf.SmoothStep(1f, 0f, Mathf.Abs(u - 1.10f) / .63f);
+                Vector3 inner = new Vector3(sign * .72f, .76f, .18f);
+                float bulge = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-.012f, .014f, Vector3.Dot(p, inner)));
+                delta[i] = weight * ((.16f + .09f * heel) * p + .32f * across * along + .0032f * heel * pad)
+                    + .006f * bridge * bulge * inner;
+            }
+            AddFrame(mesh, "GripCuff" + side, delta);
         }
 
         static void AddFrame(Mesh mesh, string name, Vector3[] delta)
