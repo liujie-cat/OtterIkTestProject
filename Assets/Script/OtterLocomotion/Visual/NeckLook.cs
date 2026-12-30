@@ -328,6 +328,9 @@ namespace OtterLocomotion
             Quaternion toChest = Quaternion.Inverse(chest.rotation);
             var meal = selection ? selection.Meal : default;
             SetFace(meal.squint, meal.jaw);
+            // Keep both food contacts. During the lift the meal already
+            // supplies the downward glance, so don't double the neck curl.
+            float nod = meal.nod + (selection ? 14f * selection.ChestGlance * (1f - meal.lift) : 0f);
             Quaternion before = Quaternion.identity;
             Vector3 at = restPosition[0];
             for (int i = 0; i < joints.Length; i++)
@@ -337,15 +340,16 @@ namespace OtterLocomotion
                 if (awaitingStroke) turn = toChest * previousWorld[i];
                 else if (joining) turn = toChest * incomingWorld[i];
                 if (ribbonPose > 0f) turn = Quaternion.Slerp(turn, ribbonTurns[i], ribbonPose);
+                // Keep additive nods out of the next stroke's starting frame.
+                previousWorld[i] = chest.rotation * turn;
                 // Add a local nod to the solved neck, including a live swim
                 // ribbon. Let the upper neck do most of the tilt.
-                if (meal.nod != 0f || meal.tilt != 0f)
+                if (nod != 0f || meal.tilt != 0f)
                 {
                     float share = (i + 1f) / joints.Length;
-                    turn *= Quaternion.AngleAxis(meal.nod * share, Vector3.right)
+                    turn *= Quaternion.AngleAxis(nod * share, Vector3.right)
                         * Quaternion.AngleAxis(meal.tilt * share * share, Vector3.up);
                 }
-                previousWorld[i] = chest.rotation * turn;
                 float portion = (float)i / (joints.Length - 1);
                 Vector3 cushion = Vector3.up * (.06f + .63f * portion)
                     + Vector3.forward * (.135f * portion);

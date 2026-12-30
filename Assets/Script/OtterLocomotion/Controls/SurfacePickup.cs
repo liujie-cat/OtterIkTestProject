@@ -133,6 +133,7 @@ namespace OtterLocomotion
         void OnEnable() => SetVisible(true);
         void OnDestroy()
         {
+            if (chime) { Destroy(chime.clip); Destroy(chime); }
             markers?.Dispose();
             if (balls != null) foreach (var ball in balls) ball.DestroyView();
         }
@@ -147,6 +148,7 @@ namespace OtterLocomotion
                 draw = 0f;
                 End();
                 ResetTaps();
+                ResetCargo();
                 pending = false;
                 Preview = false;
                 markers.Hide();
@@ -221,6 +223,8 @@ namespace OtterLocomotion
             bool canDip = Flat(ball.Position - body.position).sqrMagnitude > .36f * controls.BodyLength * controls.BodyLength
                 && water.SurfaceY - water.FloorY > controls.BodyLength * .82f;
             int first = !commit ? 0 : StyleOverride >= 0 ? StyleOverride : streak >= 2 ? 1 - previousStyle : choices.Next(2);
+            if (commit && AwaitingDrop && warning == CargoUse.Pickup && warnedTarget == TargetIndex)
+                first = (int)PickupRoute.Style.Scoop;
             float hand = commit && choices.Next(2) == 0 ? -1f : 1f;
             bool symmetric = Vector3.Angle(body.rotation * Vector3.forward, Flat(ball.Position - body.position)) < 15f;
             for (int j = 0; j < 2; ++j)
@@ -236,6 +240,12 @@ namespace OtterLocomotion
                 }
                 if (commit)
                 {
+                    if (mounted >= 0 && result.TipsCargo())
+                    {
+                        if (!ConfirmCargo(CargoUse.Pickup, TargetIndex)) return false;
+                        releaseOnTilt = true;
+                    }
+                    else ClearWarning();
                     streak = index == previousStyle ? streak + 1 : 1;
                     previousStyle = index;
                 }
@@ -269,6 +279,7 @@ namespace OtterLocomotion
 
         internal bool WantsPointer(bool held)
         {
+            if (secondDown) return false;
             if (!held) waitForRelease = false;
             // A fresh Q held during the return stroke can start aiming at the
             // handoff. The original selection press still requires a release.
@@ -281,7 +292,10 @@ namespace OtterLocomotion
         {
             if (balls == null) return;
             var cam = controls.PointerCamera;
-            if (Busy && (!AtSurface || interrupt)) End();
+            // A rejected gesture or the first drop reminder must not break
+            // the exchange. A confirmed departure keeps the current pair.
+            bool stop = action == PocketMove.Swap ? releaseOnTilt : interrupt;
+            if (Busy && action != PocketMove.Eat && (!AtSurface || stop)) End();
             StepPocket();
             ReadThrow(held, click, pointer, interrupt);
             Preview = held && !waitForRelease && !interrupt && !Busy && AtSurface && !controls.HoldingBall && cam;
@@ -542,6 +556,9 @@ namespace OtterLocomotion
         void LateUpdate()
         {
             if (markers == null || !controls.isActiveAndEnabled) return;
+            // Present both items against the same solved chest, including
+            // any drift or roll since the input pass.
+            if (mounted >= 0) balls[mounted].FlyTo(CargoPosition);
             UpdateThrow();
             if (!Preview) { markers.Hide(); return; }
             markers.Show(Surface(transform.position), radius, controls.PointerCamera, available, Hovered);

@@ -102,7 +102,7 @@ namespace OtterLocomotion
                 }
                 string footer;
                 string hint = full ? (zh ? "口袋已满" : "Pocket full") :
-                    hand < 0 && chest >= 0 ? (zh ? "M 拿起，再双按 Q" : "M, then Q twice") :
+                    hand < 0 && chest >= 0 ? (zh ? "轻按 Q 再按住 Q" : "Tap Q, then hold Q") :
                     (zh ? "双按 Q 收纳" : "Q twice to store");
                 if (hand >= 0 || chest >= 0)
                     footer = zh ? $"手中  {Item(hand)}      胸前  {Item(chest)}      ·      {hint}"

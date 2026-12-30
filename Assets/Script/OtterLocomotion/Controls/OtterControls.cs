@@ -361,6 +361,7 @@ namespace OtterLocomotion
             // once, at rest: the pointer's level should not bob with the strokes
             backHeight = chest != null && hip != null ? 0.5f * (chest.position.y + hip.position.y) - transform.position.y : 0f;
             pickup = GetComponent<SurfacePickup>();
+            if (pickup) machine.PermitMotion = pickup.PermitMotion;
             if (pickup && water && chest) pickup.Initialize(this, water, body, rider);
             else if (floatBallDemo && water != null && chest != null)
                 ball = new OtterFloatBall(chest.position + (.015f * chest.up + .248f * chest.forward
@@ -507,6 +508,18 @@ namespace OtterLocomotion
             {
                 PointerPoint = SurfaceAimOrigin + pickup.Heading * (2.5f * BodyLength);
                 pointerIdle = false;
+            }
+            if (pickup && pickup.isActiveAndEnabled)
+            {
+                if (jumpDown || flipDown && (!machine.Selected || machine.Gear != Gear.Cruise))
+                    pickup.OtherInput(false);
+                foreach (var gesture in gestureList)
+                {
+                    if (gesture.kind == GestureKind.BackPress) pickup.OtherInput(true);
+                    if (gesture.kind == GestureKind.BackHoldBegin) pickup.OtherInput(false);
+                }
+                var saved = pickup.ResumeMealMotion();
+                if (saved != SwimRequest.None) machine.StartMotion(saved, Time.time, events);
             }
             machine.Step(gears, gestureList, Time.time, PointerPoint, pointerIdle, Body(), events, jumpDown, flipDown);
             if (pickup && pickup.isActiveAndEnabled)
@@ -914,7 +927,8 @@ namespace OtterLocomotion
         internal Vector3 MouthPoint => head
             ? head.position + BodyLength * (.285f * head.up + .039f * head.forward) : chest.position;
         internal Vector3 BiteDirection => head ? .52f * head.up + .854f * head.forward : chest.forward;
-        internal Vector3 FoodGrip => pickup.MoveGrip(RestGrip, true);
+        internal Vector3 PawGrip => pickup && pickup.Action is PocketMove.Eat or PocketMove.Stow or PocketMove.Take or PocketMove.Swap
+            ? pickup.MoveGrip(RestGrip, true) : FloatBallPosition;
         private Vector3 GripCentre
         {
             get
@@ -980,11 +994,14 @@ namespace OtterLocomotion
             return Mathf.Max(slide * Cradle, gripSlide * Mathf.Exp(-14f * Time.deltaTime));
         }
 
-        internal float BallReach(LimbId paw) => Eating ? pickup.MealReach : ball.ReachWeight(paw);
+        internal float BallReach(LimbId paw) => Eating ? pickup.MealReach
+            : pickup && pickup.Action == PocketMove.Swap ? pickup.SwapReach : ball.ReachWeight(paw);
         internal float GripLift => neck ? neck.ThroatCompression : 0f;
         internal float Cradle => ball.Cradle;
         internal float SupportSide => ball.SupportSide;
         internal bool Eating => pickup && pickup.Action == PocketMove.Eat;
+        internal float OfferLift => Eating ? pickup.Meal.lift :
+            pickup && pickup.Action == PocketMove.Swap ? pickup.SwapSupport : 0f;
         internal float BallRadius => ball.Radius * (Eating ? pickup.Meal.size : 1f);
         internal float GripRadius => ball.Radius * (Eating ? pickup.Meal.GripSize : 1f);
 

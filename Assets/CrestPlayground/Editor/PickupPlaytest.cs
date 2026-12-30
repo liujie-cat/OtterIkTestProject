@@ -202,15 +202,264 @@ namespace OtterLocomotion.Playground
             }
         }
 
-        static void Pocket(OtterControls controls, Camera camera, Keys input, SurfacePickup bag, bool cancelMeal)
+        // Run after picking and pocketing real scene objects. All times are
+        // input frames at 50 Hz. The keys pass through the normal recognizers.
+        static void Cargo(string test, int t, Keys input, SurfacePickup bag, OtterControls controls, Camera cam, int ate, ref int eventTick, ref bool slid)
         {
+            void Check(bool ok, string reason)
+            {
+                if (!ok) throw new InvalidOperationException($"{test} t={t}: {reason}");
+            }
+            void Pass()
+            {
+                Debug.Log($"[Pocket] {test} PASS");
+                EditorApplication.Exit(0);
+            }
+            input.Go = input.Back = input.GrabHeld = input.ClickDown = input.FlipDown = input.Dive = false;
+            var cmd = new PocketInput();
+            var gear = controls.Gears;
+            bool isFlip = test == "pickCargoFlip";
+            if (bag.SlidingItem >= 0)
+            {
+                Check(bag.IsVisible(bag.SlidingItem) && bag.Reserved(bag.SlidingItem), "hidden or selectable during slide");
+                slid = true;
+            }
+            if (!isFlip && test != "pickCargoLookGrip" && t == 2) { cmd.slot = 1; cmd.toChest = true; }
+            switch (test)
+            {
+                case "pickCargoChain":
+                case "pickCargoFull":
+                    if (t == 8 && test == "pickCargoChain") cmd.slot = 2;
+                    input.GrabHeld = t == 34 || t is >= 40 and <= 61;
+                    if (t == 41) Check(bag.Action == PocketMove.Stow && bag.ChestItem == 0, "hand must go first");
+                    if (t == 64 && test == "pickCargoChain")
+                        Check(bag.Action == PocketMove.Take && bag.HandItem == 0, "skipped the two-paw lift");
+                    if (t == 100)
+                    {
+                        if (test == "pickCargoChain")
+                            Check(bag.PocketItem(0) == 1 && bag.PocketItem(1) == 0 && bag.ChestItem < 0, "wrong order");
+                        else Check(bag.PocketItem(0) == 3 && bag.ChestItem == 0 && bag.IsVisible(0), "last slot lost chest item");
+                        Check(bag.HandItem < 0 && !bag.Preview, "Q leaked into aim");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoSwap":
+                case "pickCargoSwapM":
+                case "pickCargoSwapSwim":
+                    bool direct = test != "pickCargoSwap";
+                    if (test == "pickCargoSwapSwim")
+                    {
+                        input.Go = t == 37;
+                        input.ScreenPosition = cam.WorldToScreenPoint(controls.SurfaceAimOrigin + Vector3.forward * 1.8f);
+                        if (t == 90) Check(gear.Gear == Gear.Slow, "lost swim input during swap");
+                    }
+                    if (direct && t == 7) cmd.slot = 2;
+                    if (t == 30)
+                    {
+                        if (direct) cmd.mount = true;
+                        else { cmd.slot = 2; cmd.toChest = true; }
+                    }
+                    if (t > 30 && t <= 90)
+                    {
+                        Check(!slid && !bag.AwaitingDrop && bag.Reserved(0) && bag.Reserved(1), "swap dropped an item");
+                        if (t == (direct ? 39 : 50)) Check(bag.ChestGlance > .8f, "missed glance");
+                        Check(bag.IsVisible(0) && bag.IsVisible(1), "swap hid an item");
+                        float length = controls.BodyLength;
+                        Vector3 seat = bag.ChestMount.position;
+                        float old = Vector3.Distance(bag.Position(0), seat) / length;
+                        float next = Vector3.Distance(bag.Position(1), seat) / length;
+                        Check(Vector3.Distance(bag.Position(0), bag.Position(1)) > .164f * length, "items intersected");
+                        if (bag.ChestItem == 0)
+                        {
+                            Check(bag.HandItem == 1 && old < .02f, "old item moved before lift");
+                            if (next < .18f) eventTick = t;
+                        }
+                        else
+                        {
+                            Check(eventTick >= 0 && bag.HandItem == 0 && bag.ChestItem == 1, "skipped side placement");
+                            if (old < .03f) Check(next > .15f, "settled before the paws lifted");
+                            var arms = controls.GetComponent<LimbStrokeAnimator>();
+                            foreach (var paw in new[] { LimbId.FL, LimbId.FR })
+                            {
+                                float gap = Vector3.Distance(arms.ForePadPosition(paw), bag.Position(0)) / length - .082f;
+                                Check(Mathf.Abs(gap) < .018f, $"{paw} missed the lifted item by {gap:F4} BL");
+                            }
+                        }
+                        if (t == 90) Check(!bag.Busy && bag.HandItem == 0 && bag.ChestItem == 1 && next < .02f
+                            && bag.PocketItem(1) < 0, "swap did not finish in paws and on chest");
+                    }
+                    if (test == "pickCargoSwapM" && t == 91) { cmd.slot = 3; cmd.toChest = true; }
+                    if (test == "pickCargoSwapM" && t == 93)
+                        Check(bag.PocketItem(2) == 2 && bag.HandItem == 0 && bag.ChestItem == 1, "third item displaced cargo");
+                    input.GrabHeld = t is 94 or 99;
+                    if (t == 123)
+                    {
+                        Check(bag.Stored(0) && bag.HandItem < 0 && bag.ChestItem == 1, "could not stow the old item");
+                    }
+                    input.GrabHeld |= t == 129 || t is >= 134 and <= 155;
+                    if (t == 192)
+                    {
+                        Check(bag.Stored(0) && bag.Stored(1) && bag.HandItem < 0 && bag.ChestItem < 0, "empty paw chain failed");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoLookGrip":
+                case "pickCargoLookLift":
+                case "pickCargoLookChest":
+                case "pickCargoLookBoth":
+                    // In Grip the paws still hold the stone from the actual pickup.
+                    // In Both a shell is carried while the stone rests on the chest.
+                    bool onChest = test is "pickCargoLookChest" or "pickCargoLookBoth";
+                    if (test == "pickCargoLookLift" && t == 9) cmd.mount = true;
+                    int held = !onChest ? 0 : test == "pickCargoLookBoth" ? 1 : -1;
+                    if (held == 1 && t == 9) cmd.slot = 2;
+                    input.Back = t is 35 or 42 || onChest && t is 60 or 67;
+                    if (t == 52)
+                        Check(onChest ? bag.AwaitingDrop && bag.ChestItem == 0 && !gear.Upright :
+                            !bag.AwaitingDrop && !slid && gear.Upright, "wrong first lookout decision");
+                    if (t >= 30)
+                    {
+                        Check(bag.HandItem == held && controls.HoldingBall == (held >= 0), "changed hand during lookout");
+                        Check(bag.SlidingItem < 0 || onChest && bag.SlidingItem == 0, "released wrong item");
+                        if (held >= 0)
+                        {
+                            Check(bag.IsVisible(held) && bag.Reserved(held), "held item vanished or became available");
+                            var pads = controls.GetComponent<LimbStrokeAnimator>();
+                            Vector3 centre = bag.Position(held);
+                            float gap = Mathf.Max(Vector3.Distance(pads.ForePadPosition(LimbId.FL), centre),
+                                Vector3.Distance(pads.ForePadPosition(LimbId.FR), centre)) / controls.BodyLength - .082f;
+                            Check(gap < .018f, $"paws separated by {gap:F4} BL");
+                        }
+                    }
+                    if (t == 157)
+                    {
+                        Check(gear.Upright && controls.LookoutViewScale() > 1.41f && !bag.AwaitingDrop, "lookout incomplete");
+                        Check(ate == 0 && bag.ChestItem < 0 && slid == onChest &&
+                            (!onChest || !bag.Reserved(0) && bag.IsVisible(0)), "wrong destination for stone");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoLook":
+                case "pickCargoKeep":
+                    if (t == 9) cmd.slot = 2;
+                    if (t == 34) cmd.eat = true;
+                    input.Back = t is 35 or 42 || test == "pickCargoLook" && t is 48 or 55;
+                    if (t == 46)
+                        Check(bag.AwaitingDrop && !gear.Upright && bag.Action == PocketMove.Eat && bag.ChestGlance > 0f,
+                            "one double S must only warn while chewing");
+                    if (t == 56) Check(ate == 0 && !gear.Upright, "left before swallowing");
+                    if (t == 66)
+                    {
+                        Check(ate == 1 && bag.HandItem < 0 && !bag.IsVisible(1), "did not hurry the meal");
+                        if (test == "pickCargoKeep")
+                        {
+                            Check(!gear.Upright && bag.ChestItem == 0 && bag.AwaitingDrop, "unconfirmed request dropped cargo");
+                            cmd.mount = true;
+                        }
+                        else Check(gear.Upright && !bag.AwaitingDrop, "lost confirmed lookout");
+                    }
+                    if (test == "pickCargoKeep") input.GrabHeld = t is 70 or 77;
+                    if (t == 143)
+                    {
+                        Check(ate == 1 && (test == "pickCargoKeep" ? bag.Stored(0) && !gear.Upright :
+                            !bag.Reserved(0) && bag.IsVisible(0) && gear.Upright), "wrong cargo after eating");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoScoop":
+                case "pickCargoFlank":
+                    bool scoop = test == "pickCargoScoop";
+                    bag.SetReplayStyle(scoop);
+                    input.GrabHeld = t is >= 10 and <= 20 || scoop && t is >= 31 and <= 39;
+                    input.ClickDown = t == 20 || scoop && t == 39;
+                    input.ScreenPosition = cam.WorldToScreenPoint(bag.Position(1));
+                    if (t == 26) Check(scoop ? bag.AwaitingDrop && !bag.Busy : !bag.AwaitingDrop && bag.Busy, "wrong mid-curve risk");
+                    if (t == 200)
+                    {
+                        Check(bag.HandItem == 1 && (scoop ? !bag.Reserved(0) && bag.IsVisible(0) : bag.ChestItem == 0), "pickup cargo lost");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoFlip":
+                    input.ScreenPosition = cam.WorldToScreenPoint(controls.SurfaceAimOrigin + Vector3.forward * 1.8f);
+                    input.Go = t is 4 or 14;
+                    if (t > 100 && gear.Posture == Posture.Prone && eventTick < 0 && t % 20 == 0)
+                        input.FlipDown = true;
+                    if (t > 100 && eventTick < 0 && gear.Posture == Posture.Supine && bag.CanWithdraw)
+                    {
+                        eventTick = t;
+                        cmd.slot = 1;
+                        cmd.toChest = true;
+                    }
+                    if (eventTick < 0) break;
+                    int since = t - eventTick;
+                    input.FlipDown = since is 9 or 22;
+                    if (since == 16) Check(gear.Posture == Posture.Supine && bag.AwaitingDrop && bag.ChestItem == 0, "F did not warn");
+                    if (since == 176)
+                    {
+                        Check(gear.Posture == Posture.Prone && slid && !bag.Reserved(0) && bag.IsVisible(0), "F did not release");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoHand":
+                    if (t == 6) cmd.slot = 2;
+                    input.Go = t is 36 or 54 or 74;
+                    if (t == 66) Check(bag.AwaitingDrop && bag.ChestItem == 0, "W did not warn");
+                    if (t >= 34) Check(bag.HandItem == 1 && bag.IsVisible(1), "lost held item");
+                    if (t == 255)
+                    {
+                        Check(slid && !bag.Reserved(0) && gear.Posture == Posture.Prone, "W did not complete");
+                        Pass();
+                    }
+                    break;
+                case "pickCargoConsent":
+                    input.FlipDown = t == 6;
+                    input.Go = t == 12 || t is >= 25 and <= 49 || t == 94;
+                    input.Dive = t is 101 or 119;
+                    if (t == 9) Check(!bag.AwaitingDrop, "rejected flip warned");
+                    if (t == 18) Check(!bag.AwaitingDrop && gear.Gear == Gear.Slow, "safe acceleration warned");
+                    if (t == 55) Check(bag.AwaitingDrop && gear.Gear == Gear.Slow && bag.ChestItem == 0, "hold counted twice");
+                    if (t == 90) Check(!bag.AwaitingDrop && bag.ChestItem == 0, "warning timeout");
+                    if (t == 108) Check(!gear.Diving && bag.AwaitingDrop && bag.ChestItem == 0, "cross-confirmed W with Space");
+                    if (t == 220)
+                    {
+                        // RiverView hides floating objects when the camera goes under.
+                        float surface = UnityEngine.Object.FindFirstObjectByType<Water>().HeightAt(bag.Position(0));
+                        Check(gear.Diving && slid && !bag.Reserved(0) && Mathf.Abs(bag.Position(0).y - surface) < .06f,
+                            "second dive did not release at the surface");
+                        Pass();
+                    }
+                    break;
+            }
+            input.PocketKeys = cmd;
+            Check(t < 900, "timeout");
+        }
+
+        static void Pocket(OtterControls controls, Camera camera, Keys input, SurfacePickup bag, string test)
+        {
+            bool diveMeal = test is "pickMealDive" or "pickMealHold";
+            int setup = test switch
+            {
+                "pickCargoLookGrip" => 185, // Keep the first catch before the double-Q input.
+                "pickCargoLookChest" or "pickCargoLookLift" => 230,
+                "pickCargoFull" => 920,
+                "pickCargoSwapM" => 690,
+                "pickCargoScoop" or "pickCargoFlank" or "pickCargoFlip" => 230,
+                _ => 460
+            };
             // Keep the items within the next stroke's range without teleporting
             // the swimmer. Use the actual screen picker, grip and contact solver.
             for (int i = 0; i < 4; i++) bag.spawns[i] = new Vector2(.14f, .52f + .46f * i);
             bag.spawnKinds = new[] { CatchKind.Stone, CatchKind.Shell, CatchKind.Stick, CatchKind.FishMeat };
-            if (cancelMeal) bag.spawnKinds[0] = CatchKind.FishMeat;
+            // Keep unrelated floating samples out of the lookout sightline.
+            if (test is "pickCargoLookGrip" or "pickCargoLookChest" or "pickCargoLookLift") Array.Resize(ref bag.spawns, 1);
+            if (test is "pickCargoLookBoth" or "pickCargoLook" or "pickCargoKeep") Array.Resize(ref bag.spawns, 2);
+            if (diveMeal) bag.spawnKinds[0] = CatchKind.FishMeat;
+            if (test is "pickCargoLook" or "pickCargoKeep") bag.spawnKinds[1] = CatchKind.FishMeat;
+            if (test is "pickCargoScoop" or "pickCargoFlank") bag.spawns[1] = new Vector2(.12f, 1.34f);
             controls.InputOverride = input;
-            int frame = 0, ate = 0;
+            int frame = 0, ate = 0, eventTick = -1;
+            bool slid = false;
             var previousElbow = new float[OtterRig.LimbCount];
             bag.Consumed += (id, at) => ate++;
             void Check(bool ok, string reason)
@@ -223,19 +472,26 @@ namespace OtterLocomotion.Playground
                 try
                 {
                     int i = frame / 230, t = frame % 230;
-                    if (cancelMeal && frame >= 155)
+                    if (test.StartsWith("pickCargo", StringComparison.Ordinal) && frame >= setup)
                     {
-                        // Start swimming between the two bites. The same fish
-                        // must still be in the paws and edible exactly once.
-                        input.Go = frame is >= 182 and < 186;
-                        input.PocketKeys = new PocketInput { eat = frame is 160 or 216 };
-                        if (frame == 181) Check(bag.Action == PocketMove.Eat, "No meal to interrupt");
-                        if (frame == 196) Check(!bag.Busy && ate == 0 && bag.HandItem == 0 && bag.IsVisible(0),
-                            "Movement consumed or lost the fish");
-                        if (frame == 272)
+                        Cargo(test, frame++ - setup, input, bag, controls, camera, ate, ref eventTick, ref slid);
+                        return;
+                    }
+                    if (diveMeal && frame >= 155)
+                    {
+                        input.Dive = frame == 168 || test == "pickMealHold" && frame is > 168 and < 193;
+                        input.PocketKeys = new PocketInput { eat = frame == 160 };
+                        if (frame == 172) Check(bag.Action == PocketMove.Eat && !controls.Gears.Diving, "Dive interrupted bite");
+                        if (frame == 191)
                         {
-                            Check(!bag.Busy && ate == 1 && bag.HandItem < 0 && !bag.IsVisible(0), "Retry failed");
-                            Debug.Log("[Pocket] PASS interrupted bite and ate once while swimming");
+                            Check(controls.Gears.Diving && ate == 1 && bag.HandItem < 0 && !bag.IsVisible(0),
+                                "Did not finish early and resume the one-shot dive");
+                            Check(controls.Gears.Descending == (test == "pickMealHold"), "dive hold lost or stuck");
+                        }
+                        if (frame == 198)
+                        {
+                            Check(!controls.Gears.Descending && controls.Gears.Diving, "release after meal");
+                            Debug.Log("[Pocket] PASS hurried bite before dive, consumed once");
                             EditorApplication.Exit(0);
                         }
                         frame++;
@@ -251,10 +507,10 @@ namespace OtterLocomotion.Playground
                     var cmd = new PocketInput();
                     if (i < 4)
                     {
-                        // One tap, a tap followed by aiming and a click during
+                        // One tap, a long first Q and a click during
                         // a tap must not pack. Then double-tap each of four items.
                         if (i == 0 && t == 163) input.GrabHeld = true;
-                        if (i == 1 && (t == 161 || t is >= 167 and < 180)) input.GrabHeld = true;
+                        if (i == 1 && (t is >= 161 and < 180)) input.GrabHeld = true;
                         if (i == 2 && (t == 180 || t == 185))
                         {
                             input.GrabHeld = true;
@@ -262,7 +518,7 @@ namespace OtterLocomotion.Playground
                         }
                         if (t == 191) Check(!bag.Busy && bag.HandItem == i, "Missed gather " + i);
                         input.GrabHeld |= t is 191 or 192 or 198 or 199;
-                        if (t == 199) Check(!bag.Busy && bag.HandItem == i, "Stowed before second release");
+                        if (t == 199) Check((i == 3 || bag.Action == PocketMove.Stow) && bag.HandItem == i, "Second down did not start stowing");
                         if (t == 225)
                         {
                             for (int j = 0; j <= Mathf.Min(2, i); j++)
@@ -301,9 +557,13 @@ namespace OtterLocomotion.Playground
                         case 269: Check(bag.ChestItem == 2, "Remount failed"); input.Go = true; break;
                         case 274: input.Go = false; break;
                         case 308: input.Go = true; break;
-                        case 313: input.Go = false; break;
+                        case 313:
+                            Check(bag.AwaitingDrop && bag.ChestItem == 2 && controls.Gears.Gear == Gear.Slow, "First W turned over");
+                            input.Go = false; break;
+                        case 322: input.Go = true; break;
+                        case 325: input.Go = false; break;
                         case 430:
-                            Check(controls.Gears.Posture == Posture.Prone && bag.ChestItem < 0 && bag.Stored(2), "Roll lost chest cargo");
+                            Check(controls.Gears.Posture == Posture.Prone && bag.ChestItem < 0 && !bag.Reserved(2) && bag.IsVisible(2), "Roll did not release cargo");
                             Debug.Log("[Pocket] PASS hand-only double Q, M then double Q, tap/aim/click exclusions, capacity, hand, chest, impact, two bites, forearm twist and recovery, face recovery, hidden props, roll");
                             EditorApplication.Exit(0);
                             break;
@@ -336,10 +596,10 @@ namespace OtterLocomotion.Playground
                 Rock(controls, river, camera, keys, pickup, name == "pickRockGone");
                 return;
             }
-            if (name is "pickPocket" or "pickMealCancel")
+            if (name is "pickPocket" or "pickMealDive" or "pickMealHold" || name.StartsWith("pickCargo", StringComparison.Ordinal))
             {
                 river.current = 0;
-                Pocket(controls, camera, keys, pickup, name == "pickMealCancel");
+                Pocket(controls, camera, keys, pickup, name);
                 return;
             }
             if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");

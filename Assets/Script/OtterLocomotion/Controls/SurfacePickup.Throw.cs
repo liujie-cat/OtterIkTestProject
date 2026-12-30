@@ -112,8 +112,8 @@ namespace OtterLocomotion
 
         internal Vector3 FollowThrough(Vector3 start, Vector3 goal, Transform girdle, float length)
         {
-            // Let the paws linger under the chin through the swallow.
-            if (MealRelease > 0f) return Vector3.Lerp(goal, start, MealRelease);
+            // Let both paws settle from the swallow or the pocket fold.
+            if (CarryRelease > 0f) return Vector3.Lerp(goal, start, CarryRelease);
             float t = (Time.time - releasedAt) / .24f;
             if (t >= 1f) return goal;
             Vector3 send = girdle.InverseTransformDirection(releaseDirection) * (.22f * length);

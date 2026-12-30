@@ -112,6 +112,11 @@ namespace OtterLocomotion
                 if (!clear || !Clear(end, reachEnd, .08f * Size)) continue;
                 if (rise && !up && !Clear(end, Flat(p) + (berth - .15f * face) * Size, .52f * controls.RibbonLength, rock)) continue;
                 if (!commit) return true;
+                if (rise && mounted >= 0 && rider.TipsCargo(SwimRequest.Lookout))
+                {
+                    if (!ConfirmCargo(CargoUse.Strike, anvil)) return false;
+                    releaseOnTilt = true;
+                }
                 dockRock = rock;
                 docking = true;
                 standing = rise;
@@ -208,7 +213,8 @@ namespace OtterLocomotion
                 {
                     if (!DockPlan(DockPoint, normal, collecting, true, forceRise: true))
                     {
-                        End(); Hint("No room to rise");
+                        End();
+                        if (!AwaitingDrop) Hint("No room to rise");
                     }
                     return false;
                 }

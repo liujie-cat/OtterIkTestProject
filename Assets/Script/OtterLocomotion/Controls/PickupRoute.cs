@@ -72,6 +72,14 @@ namespace OtterLocomotion
             return -Mathf.Min(depth, .15f * run) * basin * basin;
         }
 
+        // Both endpoints can support cargo while the scoop crosses vertical.
+        internal bool TipsCargo()
+        {
+            for (int i = 0; i <= 64; ++i)
+                if (Mathf.Abs(Roll(i / 64f)) >= 90f) return true;
+            return false;
+        }
+
         internal float Roll(float t)
         {
             if (style == Style.Scoop)

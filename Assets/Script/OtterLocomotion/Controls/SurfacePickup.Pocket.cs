@@ -3,7 +3,7 @@ using UnityEngine;
 namespace OtterLocomotion
 {
     public enum CatchKind { Generic, Acorn, Cone, Stick, Stone, Shell, Crab, Lobster, ClamMeat, CrabMeat, ShrimpMeat, FishMeat }
-    public enum PocketMove { None, Stow, Mount, Take, Eat, Knock }
+    public enum PocketMove { None, Stow, Mount, Take, Eat, Knock, Swap }
     public struct PocketInput
     {
         public bool left, right, stow, mount, eat, toChest;
@@ -57,7 +57,7 @@ namespace OtterLocomotion
         }
 
         internal MealPose Meal { get; private set; }
-        float savourUntil;
+        float savourUntil, mealTime;
         Vector3 foodScale;
         bool fromChest, stowAfterLift;
         bool LiftingChestItem => action == PocketMove.Take && fromChest;
@@ -80,7 +80,7 @@ namespace OtterLocomotion
         public bool Attached(int i) => Valid(i) && attached[i];
         public bool Stored(int i) => i >= 0 && (slots[0] == i || slots[1] == i || slots[2] == i);
         public bool Packed(int i) => Stored(i) || i >= 0 && i == mounted;
-        public bool Reserved(int i) => Packed(i) || i >= 0 && (TargetIndex == i || anvil == i && (walking || action == PocketMove.Knock));
+        public bool Reserved(int i) => Packed(i) || i >= 0 && (sliding == i || TargetIndex == i || anvil == i && (walking || action == PocketMove.Knock));
         public static bool Meat(CatchKind k) => k >= CatchKind.ClamMeat && k <= CatchKind.FishMeat;
         public static bool Brittle(CatchKind k) => k == CatchKind.Shell || k == CatchKind.Crab || k == CatchKind.Lobster;
         public event System.Action<int, Vector3> Changed, Consumed, Struck;
@@ -92,8 +92,9 @@ namespace OtterLocomotion
         bool Valid(int i) => kinds != null && i >= 0 && i < kinds.Length;
         public bool CanWithdraw => OnBack && !Busy && !InFlight;
         bool OnBack => AtSurface && controls.Gears.Posture == Posture.Supine && !controls.Gears.Upright
-            && !rider.OnPostureManeuver && !controls.Gears.HasCruiseFlip;
-        float Progress => Mathf.Clamp01((Time.time - startedMove) / Mathf.Max(.001f, duration));
+            && !rider.OnPostureManeuver && controls.ChestBone.forward.y > 0f;
+        float Progress => Mathf.Clamp01((action == PocketMove.Eat ? mealTime : Time.time - startedMove)
+            / Mathf.Max(.001f, duration));
         void InitPocket()
         {
             kinds = new CatchKind[balls.Length];
@@ -168,36 +169,44 @@ namespace OtterLocomotion
 
         void Pack(int id, int slot)
         {
-            if (mounted == id) mounted = -1;
             if (HandItem == id) ReleaseHand();
             slots[slot] = id;
             balls[id].PutAway();
         }
 
-        void Mount(int id)
+        void Mount(int id, Vector3? point = null)
         {
             if (HandItem == id) ReleaseHand();
+            ClearWarning();
+            releaseOnTilt = false;
             mounted = id;
             balls[id].PutAway();
-            balls[id].FlyTo(bib.position);
+            balls[id].FlyTo(point ?? bib.position);
             balls[id].SetVisible(true);
         }
 
         void Equip(int id, Vector3 source)
         {
             fromChest = id == mounted;
-            if (fromChest) mounted = -1;
-            TargetIndex = id;
-            controls.SelectPickup(balls[id]);
-            balls[id].Equip(source);
+            if (fromChest) { mounted = -1; releaseOnTilt = false; }
+            Hold(id, source);
             gripStart = source;
             BeginMove(PocketMove.Take, id, .32f);
         }
 
+        void Hold(int id, Vector3 source)
+        {
+            TargetIndex = id;
+            controls.SelectPickup(balls[id]);
+            balls[id].Equip(source);
+        }
+
         void BeginMove(PocketMove move, int id, float seconds)
         {
+            ClearWarning();
             CancelAim();
             actionItem = id;
+            stowedUntil = 0f;
             stowAfterLift = false;
             action = move;
             startedMove = Time.time;
@@ -221,9 +230,11 @@ namespace OtterLocomotion
             int id = PocketItem(slot);
             if (id < 0 || Busy || InFlight) return false;
             if (!OnBack) return Hint("Float on your back first");
-            if (chest ? mounted >= 0 : HandItem >= 0) return Hint(chest ? "Chest occupied" : "Paws occupied");
+            if (HandItem >= 0 && (!chest || mounted >= 0)) return Hint("Paws occupied");
+            ClearWarning();
             slots[slot] = -1;
-            if (chest) Mount(id);
+            if (chest && mounted >= 0) StartSwap(id, true);
+            else if (chest) Mount(id);
             else Equip(id, PocketPoint);
             return true;
         }
@@ -233,8 +244,9 @@ namespace OtterLocomotion
             if (Busy || InFlight) return false;
             if (!OnBack) return Hint("Float on your back first");
             if (HandItem < 0 && mounted >= 0) { Equip(mounted, bib.position); return true; }
-            if (HandItem < 0 || mounted >= 0) return Hint("Free your paws or chest first");
-            BeginMove(PocketMove.Mount, HandItem, .34f);
+            if (HandItem < 0) return Hint("Nothing to move");
+            if (mounted >= 0) StartSwap(HandItem, false);
+            else BeginMove(PocketMove.Mount, HandItem, .34f);
             return true;
         }
 
@@ -249,21 +261,92 @@ namespace OtterLocomotion
                 if (HandItem >= 0) return Hint("Free your paws first");
                 Equip(food, bib.position);
             }
+            finishMeal = false;
+            mealTime = 0f;
             foodScale = balls[food].View.localScale;
             Meal = new MealPose(0f);
             BeginMove(PocketMove.Eat, food, EatDuration);
             return true;
         }
 
-        Vector3 PocketPoint => bib.position + controls.BodyLength * (.14f * controls.ChestBone.right - .07f * controls.ChestBone.forward);
+        // Both pads stop at the fold. Only the item travels underneath it.
+        Vector3 PocketLip => bib.position + Size * (.074f * controls.ChestBone.right
+            + .072f * controls.ChestBone.up + .013f * controls.ChestBone.forward);
+        Vector3 PocketPoint => PocketLip + Size * (.022f * controls.ChestBone.right - .205f * controls.ChestBone.forward);
         Vector3 StrikeTarget => anvil == mounted && anvil >= 0 ? bib.position : anvil >= 0 ? balls[anvil].Position : fixedHit;
+
+        // Rest the incoming item against its neighbour. Both paw targets then
+        // leave it on the fur, reach around the old one and lift it clear.
+        const float DrawTime = .22f, SetDownTime = .18f, RegripTime = .21f, LiftTime = .40f;
+        float swapSpacing;
+        float SwapTime => Time.time - startedMove - (duration - LiftTime);
+        float PlaceTime => SwapTime + SetDownTime + RegripTime;
+        internal float SwapReach => Mathf.SmoothStep(0f, 1f, (PlaceTime + DrawTime) / .115f);
+        float SwapLift => Mathf.Clamp01(SwapTime / LiftTime);
+        internal float SwapSupport => Screw.Ease(Mathf.InverseLerp(.06f, .46f, SwapLift))
+            * (1f - Screw.Ease(Mathf.InverseLerp(.56f, .94f, SwapLift)));
+        Vector3 Beside => bib.position + swapSpacing * (.30f * controls.ChestBone.right
+            + .95f * controls.ChestBone.up + .08f * controls.ChestBone.forward);
+
+        void StartSwap(int incoming, bool draw)
+        {
+            // Leave both original views reserved throughout the exchange.
+            swapSpacing = balls[incoming].Radius + balls[mounted].Radius + .005f * Size;
+            if (draw) Hold(incoming, PocketPoint);
+            BeginMove(PocketMove.Swap, incoming, (draw ? DrawTime : 0f) + SetDownTime + RegripTime + LiftTime);
+            glanceAt = Time.time + (draw ? DrawTime : 0f);
+        }
+
+        void LiftPrevious()
+        {
+            int previous = mounted;
+            Mount(actionItem, Beside);
+            Hold(previous, bib.position);
+        }
+
+        Vector3 SwapGrip(Vector3 normal, bool paws)
+        {
+            var chest = controls.ChestBone;
+            Vector3 up = chest.forward;
+            if (mounted != actionItem)
+            {
+                float t = PlaceTime;
+                if (t < 0f)
+                {
+                    // Come out above the pocket fold, clear of the occupied centre.
+                    float draw = Screw.Ease(Mathf.Clamp01(1f + t / DrawTime));
+                    Vector3 lip = bib.position + Size * (.084f * chest.right + .16f * chest.up + .025f * up);
+                    Vector3 exit = paws ? lip : lip - .18f * Size * up;
+                    return Vector3.Lerp(exit, normal, draw) + Size * .052f * Mathf.Sin(Mathf.PI * draw) * up;
+                }
+                if (t < SetDownTime)
+                    return Vector3.Lerp(normal, Beside, Screw.Ease(t / SetDownTime));
+                if (!paws) return Beside;
+                float reach = Screw.Ease(Mathf.InverseLerp(.035f, RegripTime, t - SetDownTime));
+                return Vector3.Lerp(Beside, bib.position, reach) + Size * .047f * Mathf.Sin(Mathf.PI * reach) * up;
+            }
+
+            // Lift away from the belly before drawing the old item towards the chin.
+            float u = SwapLift;
+            Vector3 across = Vector3.ProjectOnPlane(normal - bib.position, up);
+            float height = swapSpacing * 1.06f * Screw.Ease(Mathf.Clamp01(u / .48f));
+            height = Mathf.Lerp(height, Vector3.Dot(normal - bib.position, up), Screw.Ease(Mathf.InverseLerp(.57f, 1f, u)));
+            return bib.position + height * up + across * Screw.Ease(Mathf.InverseLerp(.20f, 1f, u));
+        }
+
+        Vector3 CargoPosition => action == PocketMove.Swap && mounted == actionItem
+            ? Vector3.Lerp(Beside, bib.position, Screw.Ease(Mathf.InverseLerp(.16f, .72f, SwapLift)))
+            : bib.position;
 
         internal float MealReach => fromChest ? Meal.gather : 1f;
         internal float MealTangent => fromChest ? 1f : Meal.gather;
-        internal float MealRelease => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, SavourDuration, savourUntil - Time.time));
+        float stowedUntil;
+        internal float CarryRelease => Mathf.SmoothStep(0f, 1f,
+            Mathf.InverseLerp(0f, SavourDuration, Mathf.Max(stowedUntil, savourUntil) - Time.time));
         internal Vector3 MoveGrip(Vector3 normal, bool paws = false)
         {
             if (!Acting) return normal;
+            if (action == PocketMove.Swap) return SwapGrip(normal, paws);
             float u = Progress, length = controls.BodyLength;
             Vector3 up = controls.ChestBone.forward;
             float arc = length * .092f * Mathf.Sin(u * Mathf.PI);
@@ -279,6 +362,15 @@ namespace OtterLocomotion
                 return Vector3.Lerp(start, contact, lift)
                     + length * (up * (.034f * bow - .026f * Meal.pull)
                     - controls.ChestBone.up * (.021f * Meal.pull));
+            }
+            if (action == PocketMove.Stow || action == PocketMove.Take && !fromChest)
+            {
+                float t = action == PocketMove.Stow ? u : 1f - u;
+                float cover = Screw.Ease(Mathf.InverseLerp(.60f, .97f, t));
+                float carry = Screw.Ease(Mathf.Clamp01(t / .80f));
+                Vector3 lip = Vector3.Lerp(normal, PocketLip, carry)
+                    + length * .047f * Mathf.Sin(carry * Mathf.PI) * up;
+                return paws ? lip : Vector3.Lerp(lip, PocketPoint, cover);
             }
             if (action == PocketMove.Take) return Vector3.Lerp(gripStart, normal, Screw.Ease(u)) + arc * up;
             if (action == PocketMove.Knock)
@@ -300,22 +392,13 @@ namespace OtterLocomotion
                 if (u < .59f) return Vector3.Lerp(raised, contact, Mathf.Pow((u - .36f) / .23f, 2f));
                 return Vector3.Lerp(contact, normal, Screw.Ease((u - .59f) / .41f));
             }
-            return Vector3.Lerp(normal, action == PocketMove.Mount ? bib.position : PocketPoint, Screw.Ease(u)) + up * arc;
-        }
-
-        void DropMount()
-        {
-            int id = mounted;
-            mounted = -1;
-            Vector3 p = body.position - transform.forward * (.55f * controls.BodyLength);
-            balls[id].Suspended = false;
-            balls[id].Land(Surface(p) + Vector3.up * balls[id].Radius);
-            Hint("Pocket full - chest item floated free");
+            return Vector3.Lerp(normal, bib.position, Screw.Ease(u)) + up * arc;
         }
 
         void ResetMeal()
         {
             if (action == PocketMove.Eat) balls[actionItem].View.localScale = foodScale;
+            finishMeal = false;
             savourUntil = 0f;
             Meal = default;
         }
@@ -324,7 +407,16 @@ namespace OtterLocomotion
         {
             if (action == PocketMove.Eat)
             {
-                Meal = new MealPose(Time.time - startedMove);
+                // Compress the remaining chews, retaining both contacts and
+                // the normal swallow beat. Never restart the animation.
+                if (!finishMeal) mealTime = Time.time - startedMove;
+                else
+                {
+                    float dt = Time.deltaTime;
+                    float quick = Mathf.Min(dt, Mathf.Max(0f, .60f - mealTime) / 2.15f);
+                    mealTime += dt + quick * 1.15f;
+                }
+                Meal = new MealPose(mealTime);
                 balls[actionItem].View.localScale = foodScale * Mathf.Max(.001f, Meal.size);
             }
             else if (savourUntil > 0f)
@@ -332,16 +424,8 @@ namespace OtterLocomotion
                 if (Time.time >= savourUntil) ResetMeal();
                 else Meal = new MealPose(MealDuration - (savourUntil - Time.time));
             }
-            if (mounted >= 0)
-            {
-                if (!OnBack)
-                {
-                    int slot = FreeSlot();
-                    if (slot >= 0) Pack(mounted, slot); else DropMount();
-                    if (action == PocketMove.Knock || walking && !docking) End();
-                }
-                else balls[mounted].FlyTo(bib.position);
-            }
+            if (action == PocketMove.Swap && mounted != actionItem && SwapTime >= 0f) LiftPrevious();
+            StepCargo();
             if (!Acting) return;
             float u = Progress;
             if (action == PocketMove.Knock && !resolved && u >= .59f)
@@ -355,11 +439,16 @@ namespace OtterLocomotion
             if (u < 1f) return;
             int id = actionItem;
             if (action == PocketMove.Mount && OnBack) Mount(id);
-            if (action == PocketMove.Stow && FreeSlot() >= 0) Pack(id, FreeSlot());
+            if (action == PocketMove.Stow && FreeSlot() >= 0)
+            {
+                stowedUntil = Time.time + SavourDuration;
+                Pack(id, FreeSlot());
+            }
             if (action == PocketMove.Eat)
             {
                 balls[id].View.localScale = foodScale;
-                savourUntil = startedMove + MealDuration;
+                savourUntil = Time.time + SavourDuration;
+                finishMeal = false;
                 ReleaseHand();
                 HideConsumed(id, Mouth);
                 Hint("Ate " + kinds[id]);
@@ -369,6 +458,7 @@ namespace OtterLocomotion
             action = PocketMove.None;
             anvil = -1;
             if (store) Stow();
+            else if (chainChest >= 0 && Time.time - pressedTime >= ChestHold) StowChest();
         }
 
         bool CanPair(int a, int b)
@@ -487,7 +577,7 @@ namespace OtterLocomotion
                     if (rim.collider) normal = Flat(rim.normal).normalized;
                     if (DockPlan(p, normal, false, true, rock: rim.collider)) return true;
                     anvil = -1;
-                    return Hint("No safe approach");
+                    return !AwaitingDrop && Hint("No safe approach");
                 }
             }
             if (index >= 0 && index == mounted || InReach(p)) { StartStrike(); return true; }
@@ -535,54 +625,78 @@ namespace OtterLocomotion
             BeginMove(PocketMove.Knock, HandItem, docking ? .71f : .52f);
         }
 
-        // A tap is only known on release. The first press must never delay
-        // picking or throwing, even if a second press becomes a long hold.
-        const float TapLimit = .20f, TapGap = .32f;
+        // A short first tap reserves nothing. Its matching second down
+        // starts the hand action immediately and owns Q through release.
+        const float TapLimit = .20f, TapGap = .32f, ChestHold = .35f;
         float pressedTime, releasedTime;
-        int tapping = -1, firstTap = -1;
-        bool wasDown;
+        bool wasDown, tapping, firstTap, secondDown;
+        int tappedHand, tappedChest, chainChest = -1;
 
         void ResetTaps()
         {
-            tapping = firstTap = -1;
-            wasDown = false;
+            tapping = firstTap = secondDown = wasDown = false;
+            chainChest = -1;
+        }
+
+        void StowChest()
+        {
+            if (chainChest < 0 || mounted != chainChest) { chainChest = -1; return; }
+            if (action == PocketMove.Stow) return;
+            chainChest = -1;
+            if (Busy || HandItem >= 0 || !OnBack) return;
+            if (FreeSlot() < 0) { Hint("Pocket full"); return; }
+            Equip(mounted, bib.position);
+            stowAfterLift = true;
         }
 
         bool DoubleGrab(bool held, bool pressed, bool cancel)
         {
             float now = Time.time;
-            int item = HandItem;
             bool down = pressed || (held && !wasDown);
             wasDown = held;
-            // A player can start tapping as the paws return from a hit.
-            // A chest lift can also accept both taps before the paws settle.
-            bool recovering = (action == PocketMove.Knock && resolved) || LiftingChestItem;
-            if (cancel || item < 0 || (Busy && !recovering) || InFlight || !AtSurface || AimPose != ThrowPose.None)
+            if (secondDown)
             {
-                tapping = firstTap = -1;
+                if (cancel) chainChest = -1;
+                if (!held || cancel)
+                {
+                    secondDown = false;
+                    if (now - pressedTime < ChestHold) chainChest = -1;
+                }
+                if (now - pressedTime >= ChestHold) StowChest();
+                if (!down) return held && !cancel;
+            }
+            bool recovering = (action == PocketMove.Knock && resolved) || LiftingChestItem;
+            if (cancel || (HandItem < 0 && mounted < 0) || (Busy && !recovering) || InFlight ||
+                !AtSurface || AimPose != ThrowPose.None)
+            {
+                tapping = firstTap = false;
                 return false;
             }
             if (down)
             {
-                if (now - releasedTime > TapGap) firstTap = -1;
-                tapping = item;
                 pressedTime = now;
+                if (firstTap && now - releasedTime <= TapGap && tappedHand == HandItem && tappedChest == mounted)
+                {
+                    tapping = firstTap = false;
+                    secondDown = waitForRelease = true;
+                    chainChest = mounted;
+                    ClearWarning();
+                    CancelAim();
+                    if (LiftingChestItem) stowAfterLift = true;
+                    else if (HandItem >= 0) Stow();
+                    return true;
+                }
+                firstTap = false;
+                tapping = true;
+                tappedHand = HandItem;
+                tappedChest = mounted;
             }
-            if (tapping < 0) return false;
-            if (item != tapping || now - pressedTime > TapLimit)
+            if (tapping && (!held || now - pressedTime > TapLimit))
             {
-                tapping = firstTap = -1;
-                return false;
+                firstTap = !held && now - pressedTime <= TapLimit;
+                tapping = false;
+                releasedTime = now;
             }
-            if (held) return false;
-            tapping = -1;
-            if (firstTap == item)
-            {
-                firstTap = -1;
-                return true;
-            }
-            firstTap = item;
-            releasedTime = now;
             return false;
         }
 
@@ -598,14 +712,11 @@ namespace OtterLocomotion
             if (selecting || keys.right || keys.cancelTap || Busy || InFlight || HandItem < 0 ||
                 keys.stow || keys.mount || keys.eat || keys.slot != 0)
                 pending = false;
-            if (DoubleGrab(selecting, keys.grabPressed, other))
-            {
-                // M can be followed immediately by two taps. Finish the lift
-                // before starting a separate hand-to-pocket motion.
-                if (LiftingChestItem) stowAfterLift = true;
-                else Stow();
-                return true;
-            }
+            if (keys.cancelTap || keys.right || keys.stow || keys.eat ||
+                keys.mount || keys.slot > 0 ||
+                (selecting && warning != CargoUse.Pickup) || ((click || keys.left) && warning != CargoUse.Pickup && warning != CargoUse.Strike))
+                OtherInput(false);
+            if (DoubleGrab(selecting, keys.grabPressed, other)) return true;
             if (keys.right && keys.left) return true;
             if (selecting) return false;
             if (pending && Time.time >= pendingUntil)

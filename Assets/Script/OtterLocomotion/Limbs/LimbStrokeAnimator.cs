@@ -595,7 +595,7 @@ namespace OtterLocomotion
             public float chestFold;
             public Vector3 palmLocal, fingersLocal;
             public float padReach;
-            public bool hasMealPose;
+            public bool hasCarryPose;
             public Quaternion graspRotation, lastCarryTurn, lastCarryPalm;
             public Vector3 lastCarrySlide, lastCarryPole;
             public Vector3 reachFrom, sendFrom;
@@ -911,7 +911,7 @@ namespace OtterLocomotion
             {
                 ref var l = ref limbs[i];
                 if (!l.valid) continue;
-                l.gripping = l.hasMealPose = false;
+                l.gripping = l.hasCarryPose = false;
                 l.grasp = 0f;
                 l.hasFreeWrist = false;
                 l.waterSlip = Vector3.zero;
@@ -1388,7 +1388,7 @@ namespace OtterLocomotion
         {
             KickAxes(l, out var joint, out var back, out var outward, out var belly);
             bool eating = controls.Eating;
-            Vector3 ball = eating ? controls.FoodGrip : controls.FloatBallPosition;
+            Vector3 ball = controls.PawGrip;
             float radius = controls.GripRadius;
             // Only the near paw scoops from the tail side.
             float side = Vector3.Dot(ball - joint, outward) / l.length;
@@ -1406,7 +1406,7 @@ namespace OtterLocomotion
             float wrap = Mathf.Lerp(.56f, .42f, controls.GripLift);
             // Turn the pads under the morsel as it rises. The same grip
             // solver can then follow the second bite with shorter reach.
-            float lift = eating ? controls.Pickup.Meal.lift : 0f;
+            float lift = controls.OfferLift;
             Vector3 normal = (.82f * outward + wrap * belly + (.055f + .075f * load) * back).normalized;
             normal = Vector3.Slerp(normal, (.90f * outward + .19f * belly + .21f * back).normalized, lift);
             Vector3 curl = Vector3.ProjectOnPlane(belly - (.58f - .135f * lift) * back, normal).normalized;
@@ -1419,7 +1419,7 @@ namespace OtterLocomotion
             float room = l.scoop * radius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
             float shell = radius + PadDepth * l.padReach + room;
             Vector3 offset = radial * shell - fingers * l.padReach;
-            if (eating || reach > .5f && (controls.SwimmingToBall || controls.Pickup && controls.Pickup.StandingReach))
+            if (eating || lift > 0f || reach > .5f && (controls.SwimmingToBall || controls.Pickup && controls.Pickup.StandingReach))
             {
                 Vector3 shoulder = joint - ball;
                 // Search from the resting joint, before the shoulder slides.
@@ -1512,9 +1512,9 @@ namespace OtterLocomotion
                     l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, (LimbId)i, -back + 0.2f * outward, 0f), l.fin);
                 }
                 if (l.gripping) l.paw.rotation = l.graspRotation;
-                else if (l.hasMealPose && brain.controls && brain.controls.Pickup)
+                else if (l.hasCarryPose && brain.controls && brain.controls.Pickup)
                     l.paw.rotation = Quaternion.Slerp(l.paw.rotation, l.girdle.rotation * l.lastCarryPalm,
-                        brain.controls.Pickup.MealRelease);
+                        brain.controls.Pickup.CarryRelease);
                 if (l.digits != null)
                 {
                     float cup = l.gripping ? brain.controls.Cradle : 0f;
@@ -1542,11 +1542,11 @@ namespace OtterLocomotion
                     l.paw.rotation = Quaternion.FromToRotation(tip, allowed) * l.paw.rotation;
                     // Retain the last actual grip through the first free frame.
                     // FollowPalm then unwinds the wrist as the paws leave the chin.
-                    if (surfaceRibbon || brain.controls.Eating)
+                    if (surfaceRibbon || l.hasCarryPose)
                     {
                         l.previousPalm = Quaternion.Inverse(l.girdle.rotation) * l.paw.rotation;
                         l.previousPalmReady = true;
-                        if (brain.controls.Eating) l.lastCarryPalm = l.previousPalm;
+                        if (l.hasCarryPose) l.lastCarryPalm = l.previousPalm;
                     }
                 }
             }
@@ -2333,7 +2333,7 @@ namespace OtterLocomotion
             float scoop = l.scoop;
             float cradle = holding ? brain.controls.Cradle : 0f;
             bool eating = holding && brain.controls.Eating;
-            float offer = eating ? brain.controls.Pickup.Meal.lift : 0f;
+            float offer = holding ? brain.controls.OfferLift : 0f;
             if (eating) cradle *= l.grasp;
             if (l.blade != null)
             {
@@ -2394,21 +2394,21 @@ namespace OtterLocomotion
             if (l.blade && brain.controls && brain.controls.Pickup)
             {
                 var bag = brain.controls.Pickup;
-                if (eating)
+                if (holding && (eating || bag.Action == PocketMove.Stow))
                 {
-                    l.hasMealPose = true;
+                    l.hasCarryPose = true;
                     l.lastCarryTurn = l.blade.localRotation;
                     l.lastCarrySlide = l.blade.localPosition;
                     if (l.pole) l.lastCarryPole = l.girdle.InverseTransformPoint(l.pole.position);
                 }
-                else if (!holding && l.hasMealPose && bag.MealRelease > 0f)
+                else if (!holding && l.hasCarryPose && bag.CarryRelease > 0f)
                 {
-                    float keep = bag.MealRelease;
+                    float keep = bag.CarryRelease;
                     l.blade.localRotation = Quaternion.Slerp(l.blade.localRotation, l.lastCarryTurn, keep);
                     l.blade.localPosition = Vector3.Lerp(l.blade.localPosition, l.lastCarrySlide, keep);
                     if (l.pole) l.pole.position = Vector3.Lerp(l.pole.position, l.girdle.TransformPoint(l.lastCarryPole), keep);
                 }
-                else l.hasMealPose = false;
+                else l.hasCarryPose = false;
             }
             Vector3 sweep = Vector3.zero;
             if (engaged > 0f)
