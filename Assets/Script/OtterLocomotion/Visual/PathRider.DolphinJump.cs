@@ -157,7 +157,7 @@ namespace OtterLocomotion
                 waitingForWetStroke = true;
                 return;
             }
-            if (chest.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.SurfaceY)
+            if (chest.y + (settings.apexHeightBL - settings.clearanceBL) * length <= water.Datum(chest))
             {
                 LastJumpReject |= JumpRejectCondition.Clearance;
                 RejectRequestedJump();
@@ -175,7 +175,7 @@ namespace OtterLocomotion
             tailReach = Mathf.Max(tailReach, length);
             float reach = Mathf.Max(settings.recoveryLengthBL * length, tailReach + settings.forceBlendBL * length);
             var wave = new DolphinJumpWave(path.ExactTravelled, wavePhase, Stride, frozenHeight ? 0f : rise * waveSize * waving,
-                frozenHeight ? chest.y : water.SurfaceY + middle, reach, animator.Fluke);
+                frozenHeight ? chest.y : water.Datum(chest) + middle, reach, animator.Fluke);
             float pace = Mathf.Clamp(Vector3.Dot(body.velocity, path.Present.Ahead), Cruise,
                 Mathf.Max(Cruise, jumpControls.gears.sprintSpeedBL * length));
             // Faster takeoff stretches the derived approach, not the apex control.
@@ -343,7 +343,7 @@ namespace OtterLocomotion
         private void JoinJumpDive(PathPoint point)
         {
             if (dive == null || water == null) return;
-            dive.Join(point.position.y - water.SurfaceY - middle,
+            dive.Join(point.position.y - water.Datum(point.position) - middle,
                 Mathf.Asin(Mathf.Clamp(point.Ahead.y, -1f, 1f)));
         }
 
@@ -552,7 +552,7 @@ namespace OtterLocomotion
             recoverySeam = new Vector3(height, slope, bend);
         }
 
-        private float RecoveryBaselineOffset => water.SurfaceY + middle - recoveryWave.Baseline;
+        private float RecoveryBaselineOffset => ChannelLevel + middle - recoveryWave.Baseline;
 
         private Vector3 RecoverySeamAt(float distance) => TrajectoryBridge.Carry(distance, recoverySeamLength, recoverySeam);
 

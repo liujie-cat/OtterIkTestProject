@@ -42,6 +42,7 @@ namespace OtterLocomotion
 
         private HullWaves waves;
         internal float WaveSpeed => waves.Rise;
+        internal float ChannelRise => Vector3.Dot(water.Grade(body.position), body.velocity);
         internal float FullWaterline => waves.Raw;
 
         private float SampleWaterline()
@@ -170,7 +171,7 @@ namespace OtterLocomotion
             float lift = Submerged / density;
             // the water stills the bob the more of the body is in it
             float damping = 2f * heaveDamping * Mathf.Sqrt(Stiffness * body.mass) * Mathf.Min(1f, lift);
-            Push = body.mass * -Physics.gravity.y * lift - damping * (body.velocity.y - WaveSpeed * Mathf.Clamp01(1f - Submerged));
+            Push = body.mass * -Physics.gravity.y * lift - damping * (body.velocity.y - ChannelRise - WaveSpeed * Mathf.Clamp01(1f - Submerged));
             body.AddForce(Vector3.up * Push, ForceMode.Force);
         }
     }

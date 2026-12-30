@@ -182,7 +182,7 @@ namespace OtterLocomotion
 
             // Intersect the pointer with the wave at arrival. Refine the height
             // at the clamped splash point, even when the cursor is past the bank.
-            float level = water.SurfaceY;
+            float level = water.Datum(grip);
             // A raised shell's screen centre projects past it on the water.
             // Correct only the aim point. Range, cover and flight still apply.
             int aimItem = PairUnderPointer(cam, pointer, true);
