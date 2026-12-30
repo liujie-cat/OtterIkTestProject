@@ -115,13 +115,20 @@ namespace OtterLocomotion
 
         private SkinnedMeshRenderer skin;
         internal float ThroatCompression { get; private set; }
-        private int throatFold = -1;
+        private int throatFold = -1, savour = -1, chew = -1;
+
+        void SetFace(float eyes, float jaw)
+        {
+            if (savour >= 0) skin.SetBlendShapeWeight(savour, eyes * 100f);
+            if (chew >= 0) skin.SetBlendShapeWeight(chew, jaw * 100f);
+        }
 
         private void OnDisable()
         {
             haveWorld = false;
             incomingId = -1;
             ThroatCompression = 0f;
+            if (skin) SetFace(0f, 0f);
             if (skin && throatFold >= 0) skin.SetBlendShapeWeight(throatFold, 0f);
         }
 
@@ -156,6 +163,8 @@ namespace OtterLocomotion
             }
             // the bind pose, as the bones may have been posed already when this starts
             throatFold = skin.sharedMesh.GetBlendShapeIndex("ThroatFold");
+            savour = skin.sharedMesh.GetBlendShapeIndex("Savour");
+            chew = skin.sharedMesh.GetBlendShapeIndex("Chew");
             var bind = skin.sharedMesh.bindposes;
             Matrix4x4 chestBind = bind[Array.IndexOf(bones, chest)];
             restRotation = new Quaternion[joints.Length];
@@ -317,6 +326,8 @@ namespace OtterLocomotion
                 Array.Copy(previousWorld, incomingWorld, joints.Length);
             }
             Quaternion toChest = Quaternion.Inverse(chest.rotation);
+            var meal = selection ? selection.Meal : default;
+            SetFace(meal.squint, meal.jaw);
             Quaternion before = Quaternion.identity;
             Vector3 at = restPosition[0];
             for (int i = 0; i < joints.Length; i++)
@@ -326,6 +337,14 @@ namespace OtterLocomotion
                 if (awaitingStroke) turn = toChest * previousWorld[i];
                 else if (joining) turn = toChest * incomingWorld[i];
                 if (ribbonPose > 0f) turn = Quaternion.Slerp(turn, ribbonTurns[i], ribbonPose);
+                // Add a local nod to the solved neck, including a live swim
+                // ribbon. Let the upper neck do most of the tilt.
+                if (meal.nod != 0f || meal.tilt != 0f)
+                {
+                    float share = (i + 1f) / joints.Length;
+                    turn *= Quaternion.AngleAxis(meal.nod * share, Vector3.right)
+                        * Quaternion.AngleAxis(meal.tilt * share * share, Vector3.up);
+                }
                 previousWorld[i] = chest.rotation * turn;
                 float portion = (float)i / (joints.Length - 1);
                 Vector3 cushion = Vector3.up * (.06f + .63f * portion)

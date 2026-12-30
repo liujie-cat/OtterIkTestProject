@@ -314,7 +314,7 @@ public class AdvancedTwoBoneIK : MonoBehaviour
 
     // --- helpers ---
 
-    private static void SwingTwist(Quaternion q, Vector3 twistAxis, out Quaternion swing, out Quaternion twist)
+    internal static void SwingTwist(Quaternion q, Vector3 twistAxis, out Quaternion swing, out Quaternion twist)
     {
         // project rotation axis onto twistAxis in quaternion vector part
         Vector3 r = new Vector3(q.x, q.y, q.z);

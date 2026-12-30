@@ -25,6 +25,40 @@ namespace OtterLocomotion
         public CatchKind[] spawnKinds;
         public Transform mouthAnchor;
         Vector3 Mouth => mouthAnchor ? mouthAnchor.position : controls.MouthPoint;
+        const float EatDuration = .72f, SavourDuration = .24f;
+        const float MealDuration = EatDuration + SavourDuration;
+
+        // Seconds from G. The head, paws, food and face share the same beats.
+        // The final .24 s is a visual follow-through, free of input locks.
+        internal readonly struct MealPose
+        {
+            public readonly float present, lift, pull, size, jaw, squint, nod, tilt, gather;
+            // Leave room for both pads when the second bite disappears.
+            public float GripSize => Mathf.Max(.67f, size);
+            public MealPose(float t)
+            {
+                float Ease(float a, float b) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t));
+                float Beat(float a, float peak, float b) => Ease(a, peak) - Ease(peak, b);
+
+                // A tentative nibble, a small retreat to regrip, then a bigger bite.
+                gather = Ease(0f, .115f);
+                present = Ease(.055f, .295f);
+                lift = present - Ease(.545f, .704f);
+                pull = Beat(0f, .09f, .23f) + Beat(.32f, .425f, .56f);
+                size = (1f - .32f * Ease(.285f, .345f)) * (1f - Ease(.555f, .665f));
+                jaw = Beat(.17f, .265f, .34f) + .52f * Beat(.335f, .39f, .45f)
+                    + Beat(.45f, .545f, .625f) + .45f * Beat(.625f, .69f, .76f);
+                squint = .36f * Beat(.25f, .33f, .43f) + Ease(.51f, .60f) - Ease(.755f, .875f);
+                nod = 21f * (Ease(0f, .18f) - Ease(.668f, .805f))
+                    + 7f * Beat(.18f, .30f, .42f) + 10f * Beat(.425f, .583f, .744f)
+                    - 10f * Beat(.655f, .785f, .96f);
+                tilt = 8f * Beat(0f, .17f, .48f) - 5f * Beat(.43f, .66f, .95f);
+            }
+        }
+
+        internal MealPose Meal { get; private set; }
+        float savourUntil;
+        Vector3 foodScale;
         bool fromChest;
         Transform bib;
         int mounted = -1, anvil = -1, actionItem = -1;
@@ -214,14 +248,19 @@ namespace OtterLocomotion
                 if (HandItem >= 0) return Hint("Free your paws first");
                 Equip(food, bib.position);
             }
-            BeginMove(PocketMove.Eat, food, .72f);
+            foodScale = balls[food].View.localScale;
+            Meal = new MealPose(0f);
+            BeginMove(PocketMove.Eat, food, EatDuration);
             return true;
         }
 
         Vector3 PocketPoint => bib.position + controls.BodyLength * (.14f * controls.ChestBone.right - .07f * controls.ChestBone.forward);
         Vector3 StrikeTarget => anvil == mounted && anvil >= 0 ? bib.position : anvil >= 0 ? balls[anvil].Position : fixedHit;
 
-        internal Vector3 MoveGrip(Vector3 normal)
+        internal float MealReach => fromChest ? Meal.gather : 1f;
+        internal float MealTangent => fromChest ? 1f : Meal.gather;
+        internal float MealRelease => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, SavourDuration, savourUntil - Time.time));
+        internal Vector3 MoveGrip(Vector3 normal, bool paws = false)
         {
             if (!Acting) return normal;
             float u = Progress, length = controls.BodyLength;
@@ -229,9 +268,16 @@ namespace OtterLocomotion
             float arc = length * .092f * Mathf.Sin(u * Mathf.PI);
             if (action == PocketMove.Eat)
             {
-                Vector3 mouth = Mouth + (normal - Mouth).normalized * (.48f * balls[actionItem].Radius);
-                float bite = Screw.Ease(Mathf.Clamp01(u * 1.7f));
-                return Vector3.Lerp(fromChest ? bib.position : normal, mouth, bite) + up * (.016f * length * Mathf.Sin(6f * Mathf.PI * u));
+                // At full lift both paths coincide. On the way down both paws
+                // return to the sternum while the last bite stays at the mouth.
+                Vector3 start = fromChest && u < .5f ? bib.position : normal;
+                float radius = balls[actionItem].Radius * (paws ? Meal.GripSize : Meal.size);
+                Vector3 contact = Mouth + controls.BiteDirection * (.92f * radius);
+                float lift = paws ? Meal.lift : Meal.present;
+                float bow = 4f * lift * (1f - lift);
+                return Vector3.Lerp(start, contact, lift)
+                    + length * (up * (.034f * bow - .026f * Meal.pull)
+                    - controls.ChestBone.up * (.021f * Meal.pull));
             }
             if (action == PocketMove.Take) return Vector3.Lerp(gripStart, normal, Screw.Ease(u)) + arc * up;
             if (action == PocketMove.Knock)
@@ -266,8 +312,25 @@ namespace OtterLocomotion
             Hint("Pocket full - chest item floated free");
         }
 
+        void ResetMeal()
+        {
+            if (action == PocketMove.Eat) balls[actionItem].View.localScale = foodScale;
+            savourUntil = 0f;
+            Meal = default;
+        }
+
         void StepPocket()
         {
+            if (action == PocketMove.Eat)
+            {
+                Meal = new MealPose(Time.time - startedMove);
+                balls[actionItem].View.localScale = foodScale * Mathf.Max(.001f, Meal.size);
+            }
+            else if (savourUntil > 0f)
+            {
+                if (Time.time >= savourUntil) ResetMeal();
+                else Meal = new MealPose(MealDuration - (savourUntil - Time.time));
+            }
             if (mounted >= 0)
             {
                 if (!OnBack)
@@ -294,6 +357,8 @@ namespace OtterLocomotion
             if (action == PocketMove.Stow && FreeSlot() >= 0) Pack(id, FreeSlot());
             if (action == PocketMove.Eat)
             {
+                balls[id].View.localScale = foodScale;
+                savourUntil = startedMove + MealDuration;
                 ReleaseHand();
                 HideConsumed(id, Mouth);
                 Hint("Ate " + kinds[id]);

@@ -595,7 +595,9 @@ namespace OtterLocomotion
             public float chestFold;
             public Vector3 palmLocal, fingersLocal;
             public float padReach;
-            public Quaternion graspRotation;
+            public bool hasMealPose;
+            public Quaternion graspRotation, lastCarryTurn, lastCarryPalm;
+            public Vector3 lastCarrySlide, lastCarryPole;
             public Vector3 reachFrom, sendFrom;
             public bool gripping;
             public float scoop, grasp;
@@ -909,7 +911,7 @@ namespace OtterLocomotion
             {
                 ref var l = ref limbs[i];
                 if (!l.valid) continue;
-                l.gripping = false;
+                l.gripping = l.hasMealPose = false;
                 l.grasp = 0f;
                 l.hasFreeWrist = false;
                 l.waterSlip = Vector3.zero;
@@ -950,6 +952,8 @@ namespace OtterLocomotion
 
             readonly SkinnedMeshRenderer skin;
             readonly int foldIndex;
+            readonly int cuffIndex = -1;
+            float cuffWeight;
             readonly Quaternion chestPose;
             public static ForearmSkin Find(Transform root, Transform mid, Transform end, SkinnedMeshRenderer[] skins)
             {
@@ -976,6 +980,7 @@ namespace OtterLocomotion
                         var name = mesh.GetBlendShapeName(i);
                         if (name != key && !name.EndsWith("." + key, System.StringComparison.Ordinal)) continue;
                         skin = renderer;
+                        cuffIndex = mesh.GetBlendShapeIndex(key == "ChestFoldL" ? "GripCuffL" : "GripCuffR");
                         foldIndex = i;
                         break;
                     }
@@ -1017,14 +1022,26 @@ namespace OtterLocomotion
             public void Turn(float fold, float grasp)
             {
                 if (skin) skin.SetBlendShapeWeight(foldIndex, 100f * Mathf.SmoothStep(0f, 1f, fold));
+                cuffWeight = Mathf.MoveTowards(cuffWeight, grasp, 6f * Time.deltaTime);
+                float grip = Mathf.SmoothStep(0f, 1f, cuffWeight);
+                if (skin && cuffIndex >= 0) skin.SetBlendShapeWeight(cuffIndex, 100f * grip);
                 upperRoll.localRotation = Roll(elbow.localRotation * Quaternion.Inverse(elbowBind), upper, 29f) * upperBind;
                 // Carry some wrist flex as well as roll. Rotate the virtual
                 // pivot near the wrist itself, keeping the mitt full in a tuck.
                 Quaternion wristDelta = wrist.localRotation * Quaternion.Inverse(wristBind);
                 float follow = .54f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .47f, Mathf.Abs(wristDelta.w)));
-                // Share pronation along the forearm without rotating the elbow hinge.
-                follow = Mathf.Lerp(follow, .55f * Mathf.SmoothStep(0f, 1f, Mathf.Abs(wristDelta.w) / .18f), grasp);
                 Quaternion cuff = Quaternion.Slerp(Quaternion.identity, wristDelta, follow);
+                if (grip > 0f)
+                {
+                    // Twist Correction on the rig's existing, parallel skin bone.
+                    // Both bones have roughly half the forearm weight. Pass the
+                    // axial roll down the arm, keeping most flexion at the wrist.
+                    AdvancedTwoBoneIK.SwingTwist(wristDelta, lower, out var swing, out var twist);
+                    float stable = Mathf.SmoothStep(0f, 1f, Mathf.Abs(wristDelta.w) / .18f);
+                    Quaternion wrap = Quaternion.Slerp(Quaternion.identity, swing, .21f)
+                        * Quaternion.Slerp(Quaternion.identity, twist, .88f);
+                    cuff = Quaternion.Slerp(cuff, wrap, grip * stable);
+                }
                 Vector3 pivot = wrist.localPosition * .85f;
                 lowerRoll.localPosition = pivot + cuff * (rollOrigin - pivot);
                 lowerRoll.localRotation = cuff * lowerBind;
@@ -1034,6 +1051,8 @@ namespace OtterLocomotion
             {
                 extension = 0f;
                 if (skin) skin.SetBlendShapeWeight(foldIndex, 0f);
+                if (skin && cuffIndex >= 0) skin.SetBlendShapeWeight(cuffIndex, 0f);
+                cuffWeight = 0f;
                 if (elbow) elbow.localPosition = upper;
                 if (wrist) wrist.localPosition = lower;
                 if (upperRoll) upperRoll.localRotation = upperBind;
@@ -1345,6 +1364,8 @@ namespace OtterLocomotion
         // Medial surface of the distal pad, measured on this rig relative to its reach.
         const float PadDepth = .32f;
         const float ShoulderGlide = .16f;
+        // At the mouth trade arm extension for scapular travel along the ribs.
+        const float MealGlide = .14f;
 
         // Test both upper arm chains in the prospective yaw frame. A reachable
         // wrist still has to pass the real two-pad contact test after IK.
@@ -1366,7 +1387,9 @@ namespace OtterLocomotion
         private static Vector3 Grasp(ref Limb l, OtterControls controls, float reach)
         {
             KickAxes(l, out var joint, out var back, out var outward, out var belly);
-            Vector3 ball = controls.FloatBallPosition;
+            bool eating = controls.Eating;
+            Vector3 ball = eating ? controls.FoodGrip : controls.FloatBallPosition;
+            float radius = controls.GripRadius;
             // Only the near paw scoops from the tail side.
             float side = Vector3.Dot(ball - joint, outward) / l.length;
             l.scoop = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-.6f, .48f, side));
@@ -1381,21 +1404,27 @@ namespace OtterLocomotion
             float load = .85f * support + .55f * Vector3.Dot(Vector3.down, outward);
             // As the folded bib raises the ball, let the pads settle nearer its sides.
             float wrap = Mathf.Lerp(.56f, .42f, controls.GripLift);
+            // Turn the pads under the morsel as it rises. The same grip
+            // solver can then follow the second bite with shorter reach.
+            float lift = eating ? controls.Pickup.Meal.lift : 0f;
             Vector3 normal = (.82f * outward + wrap * belly + (.055f + .075f * load) * back).normalized;
-            Vector3 curl = Vector3.ProjectOnPlane(belly - .58f * back, normal).normalized;
+            normal = Vector3.Slerp(normal, (.90f * outward + .19f * belly + .21f * back).normalized, lift);
+            Vector3 curl = Vector3.ProjectOnPlane(belly - (.58f - .135f * lift) * back, normal).normalized;
             float cup = controls.Cradle;
             radial = Vector3.Slerp(radial, normal, cup);
             fingers = Vector3.ProjectOnPlane(Vector3.Slerp(fingers, curl, cup), radial).normalized;
             // The rising shoulder changes which points on a floating sphere
             // the wrist can reach. Pivot the grip about the item to the nearest
             // feasible tangent before solving the arm. Keep both pad tests.
-            float room = l.scoop * controls.BallRadius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
-            float shell = controls.BallRadius + PadDepth * l.padReach + room;
+            float room = l.scoop * radius * 1.5f * Mathf.Pow(reach, 6f) * (1f - reach);
+            float shell = radius + PadDepth * l.padReach + room;
             Vector3 offset = radial * shell - fingers * l.padReach;
-            if (reach > .5f && (controls.SwimmingToBall || controls.Pickup && controls.Pickup.StandingReach))
+            if (eating || reach > .5f && (controls.SwimmingToBall || controls.Pickup && controls.Pickup.StandingReach))
             {
                 Vector3 shoulder = joint - ball;
-                float length = .985f * l.length;
+                // Search from the resting joint, before the shoulder slides.
+                // The final solve still clamps reach from the actual shoulder.
+                float length = (.985f + (ShoulderGlide + MealGlide) * lift) * l.length;
                 if ((offset - shoulder).sqrMagnitude > length * length && shoulder.sqrMagnitude > 1e-8f)
                 {
                     // Intersect the wrist orbit with the arm's reach sphere.
@@ -1406,7 +1435,10 @@ namespace OtterLocomotion
                     Vector3 nearest = cos * axis + Mathf.Sqrt(1f - cos * cos) * tangent;
                     Quaternion pivot = Quaternion.RotateTowards(Quaternion.identity,
                         Quaternion.FromToRotation(offset, nearest), 55f);
-                    pivot = Quaternion.Slerp(Quaternion.identity, pivot, Mathf.SmoothStep(0f, 1f, 2f * reach - 1f));
+                    // At the bib the prop is already held still. Approach the
+                    // reachable tangent from the start, without a second sweep.
+                    float tangentWeight = eating ? controls.Pickup.MealTangent : Mathf.SmoothStep(0f, 1f, 2f * reach - 1f);
+                    pivot = Quaternion.Slerp(Quaternion.identity, pivot, tangentWeight);
                     radial = pivot * radial;
                     fingers = pivot * fingers;
                     offset = pivot * offset;
@@ -1424,7 +1456,7 @@ namespace OtterLocomotion
             // under the ball before turning palm-in. Peak clearance at 2/3 reach.
             float trailing = Mathf.Clamp01(-Vector3.Dot(from, belly) / (.4f * l.length));
             float under = 6.75f * reach * reach * (1f - reach) * trailing * l.scoop;
-            return joint + Vector3.Slerp(from, wrist - joint, reach) + back * (.56f * controls.BallRadius * under);
+            return joint + Vector3.Slerp(from, wrist - joint, reach) + back * (.56f * radius * under);
         }
 
         public Vector3 ForePadPosition(LimbId limb)
@@ -1480,9 +1512,16 @@ namespace OtterLocomotion
                     l.paw.rotation = Quaternion.Slerp(l.paw.rotation, Feathered(l, (LimbId)i, -back + 0.2f * outward, 0f), l.fin);
                 }
                 if (l.gripping) l.paw.rotation = l.graspRotation;
+                else if (l.hasMealPose && brain.controls && brain.controls.Pickup)
+                    l.paw.rotation = Quaternion.Slerp(l.paw.rotation, l.girdle.rotation * l.lastCarryPalm,
+                        brain.controls.Pickup.MealRelease);
                 if (l.digits != null)
-                    l.digits.localRotation = l.gripping ? Quaternion.AngleAxis(19f * brain.controls.Cradle,
-                        Vector3.Cross(l.fingersLocal, l.palmLocal)) * l.digitsRest : l.digitsRest;
+                {
+                    float cup = l.gripping ? brain.controls.Cradle : 0f;
+                    if (l.gripping && brain.controls.Eating) cup *= l.grasp;
+                    l.digits.localRotation = Quaternion.AngleAxis(19f * cup,
+                        Vector3.Cross(l.fingersLocal, l.palmLocal)) * l.digitsRest;
+                }
                 float paddle = l.gripping ? 0f : Mathf.Max(engaged, l.fin) * (1f - supine);
                 bool limitTurn = surfaceRibbon || (onArc && !l.gripping) || paddle > 1e-3f;
                 // The stroke can finish before the pad reaches its resting angle.
@@ -1501,7 +1540,14 @@ namespace OtterLocomotion
                     Vector3 tip = l.paw.TransformDirection(l.fingerAxis);
                     Vector3 allowed = Vector3.RotateTowards(arm, tip, MaxWristBend * Mathf.Deg2Rad, 0f);
                     l.paw.rotation = Quaternion.FromToRotation(tip, allowed) * l.paw.rotation;
-                    if (surfaceRibbon) l.previousPalm = Quaternion.Inverse(l.girdle.rotation) * l.paw.rotation;
+                    // Retain the last actual grip through the first free frame.
+                    // FollowPalm then unwinds the wrist as the paws leave the chin.
+                    if (surfaceRibbon || brain.controls.Eating)
+                    {
+                        l.previousPalm = Quaternion.Inverse(l.girdle.rotation) * l.paw.rotation;
+                        l.previousPalmReady = true;
+                        if (brain.controls.Eating) l.lastCarryPalm = l.previousPalm;
+                    }
                 }
             }
             if (brain.controls != null && brain.controls.PawsBusy && !brain.controls.HoldingBall)
@@ -2286,6 +2332,9 @@ namespace OtterLocomotion
             Vector3 shoulder = Shoulder(l, joint, back, belly, o);
             float scoop = l.scoop;
             float cradle = holding ? brain.controls.Cradle : 0f;
+            bool eating = holding && brain.controls.Eating;
+            float offer = eating ? brain.controls.Pickup.Meal.lift : 0f;
+            if (eating) cradle *= l.grasp;
             if (l.blade != null)
             {
                 Vector3 pivot = l.blade.position;
@@ -2300,7 +2349,8 @@ namespace OtterLocomotion
                     shoulder = pivot + (shoulder + slide * l.grasp - pivot).normalized
                         * (joint - pivot).magnitude;
                     float travel = Vector3.Dot(l.target.position - joint, back) - .10f * l.length;
-                    Vector3 seat = joint + Mathf.Clamp(travel, 0f, .65f * l.length) * back;
+                    float seatDistance = Mathf.Lerp(Mathf.Clamp(travel, 0f, .65f * l.length), .49f * l.length, offer);
+                    Vector3 seat = joint + seatDistance * back;
                     shoulder = pivot + Vector3.Slerp(shoulder - pivot, seat - pivot, cradle).normalized
                         * (joint - pivot).magnitude;
                 }
@@ -2310,8 +2360,8 @@ namespace OtterLocomotion
                     // Glide around the ribs so the elbow keeps a bend without lengthening either bone.
                     Vector3 glide = l.length * (l.grasp * (.08f + .042f * cradle) * belly + .05f * cradle * outward);
                     Vector3 gap = l.target.position - shoulder - glide;
-                    glide += l.grasp * (gap - Vector3.ClampMagnitude(gap, MaxGripReach * l.length));
-                    glide = Vector3.ClampMagnitude(glide, ShoulderGlide * l.length);
+                    glide += l.grasp * (gap - Vector3.ClampMagnitude(gap, (MaxGripReach - MealGlide * offer) * l.length));
+                    glide = Vector3.ClampMagnitude(glide, (ShoulderGlide + MealGlide * offer) * l.length);
                     l.blade.position += glide;
                     shoulder += glide;
                 }
@@ -2337,7 +2387,28 @@ namespace OtterLocomotion
                 if (holding)
                     l.pole.position = Vector3.Lerp(l.pole.position,
                         shoulder + l.length * Vector3.Lerp(outward + (.8f + 2f * scoop) * back + .15f * belly,
-                            .64f * outward + back, cradle), l.grasp);
+                            (.64f + .75f * offer) * outward + back, cradle), l.grasp);
+            }
+            // The wrist already follows the release curve. Keep its moving
+            // shoulder and bend plane on the same clock, in chest space.
+            if (l.blade && brain.controls && brain.controls.Pickup)
+            {
+                var bag = brain.controls.Pickup;
+                if (eating)
+                {
+                    l.hasMealPose = true;
+                    l.lastCarryTurn = l.blade.localRotation;
+                    l.lastCarrySlide = l.blade.localPosition;
+                    if (l.pole) l.lastCarryPole = l.girdle.InverseTransformPoint(l.pole.position);
+                }
+                else if (!holding && l.hasMealPose && bag.MealRelease > 0f)
+                {
+                    float keep = bag.MealRelease;
+                    l.blade.localRotation = Quaternion.Slerp(l.blade.localRotation, l.lastCarryTurn, keep);
+                    l.blade.localPosition = Vector3.Lerp(l.blade.localPosition, l.lastCarrySlide, keep);
+                    if (l.pole) l.pole.position = Vector3.Lerp(l.pole.position, l.girdle.TransformPoint(l.lastCarryPole), keep);
+                }
+                else l.hasMealPose = false;
             }
             Vector3 sweep = Vector3.zero;
             if (engaged > 0f)

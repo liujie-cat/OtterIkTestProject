@@ -869,7 +869,10 @@ namespace OtterLocomotion
         // Move both palm targets and the ball down the sternum together.
         // Keep the last displayed grip for throws that begin in Update.
         internal Transform ChestBone => chest;
-        internal Vector3 MouthPoint => head ? head.position + .035f * BodyLength * chest.forward : chest.position;
+        internal Vector3 MouthPoint => head
+            ? head.position + BodyLength * (.285f * head.up + .039f * head.forward) : chest.position;
+        internal Vector3 BiteDirection => head ? .52f * head.up + .854f * head.forward : chest.forward;
+        internal Vector3 FoodGrip => pickup.MoveGrip(RestGrip, true);
         private Vector3 GripCentre
         {
             get
@@ -935,11 +938,13 @@ namespace OtterLocomotion
             return Mathf.Max(slide * Cradle, gripSlide * Mathf.Exp(-14f * Time.deltaTime));
         }
 
-        internal float BallReach(LimbId paw) => ball.ReachWeight(paw);
+        internal float BallReach(LimbId paw) => Eating ? pickup.MealReach : ball.ReachWeight(paw);
         internal float GripLift => neck ? neck.ThroatCompression : 0f;
         internal float Cradle => ball.Cradle;
         internal float SupportSide => ball.SupportSide;
-        internal float BallRadius => ball.Radius;
+        internal bool Eating => pickup && pickup.Action == PocketMove.Eat;
+        internal float BallRadius => ball.Radius * (Eating ? pickup.Meal.size : 1f);
+        internal float GripRadius => ball.Radius * (Eating ? pickup.Meal.GripSize : 1f);
 
         internal void CheckBallContact(Vector3 left, Vector3 right)
         {

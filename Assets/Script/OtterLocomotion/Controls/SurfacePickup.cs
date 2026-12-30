@@ -89,6 +89,7 @@ namespace OtterLocomotion
         public bool Busy => phase != Phase.Free || Acting;
         public bool Available(int index) => Preview && available[index];
         public Vector3 Position(int index) => balls[index].View.position;
+        public bool IsVisible(int index) => Valid(index) && balls[index].View.gameObject.activeInHierarchy;
         internal bool StandingReach => phase == Phase.StandReach;
         internal bool Swimming => phase == Phase.Approach || phase == Phase.Gather;
         internal bool Recovered => phase == Phase.Gather && elapsed >= arc.seconds;
@@ -415,6 +416,7 @@ namespace OtterLocomotion
 
         void End()
         {
+            ResetMeal();
             ClearDock();
             walking = false;
             action = PocketMove.None;

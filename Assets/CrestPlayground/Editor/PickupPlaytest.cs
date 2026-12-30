@@ -113,14 +113,105 @@ namespace OtterLocomotion.Playground
             };
         }
 
-        static void Pocket(OtterControls controls, Camera camera, Keys input, SurfacePickup bag)
+        // At 50 Hz check the entire gather / release, including the frame on
+        // either side of each handoff. Angles are budgets for this rig.
+        static void CheckMealArms(OtterControls controls, int frame, float[] previous)
+        {
+            var arms = controls.GetComponent<LimbStrokeAnimator>();
+            float length = controls.BodyLength;
+            int seen = 0;
+            foreach (var ik in controls.GetComponentsInChildren<AdvancedTwoBoneIK>())
+            {
+                if (!OtterRig.TryClassify(ik, out var id) || !OtterRig.IsFore(id)) continue;
+                int i = (int)id;
+                seen |= 1 << i;
+                Vector3 a = ik.root.bone.position, b = ik.mid.bone.position, c = ik.end.bone.position;
+                float bend = Vector3.Angle(a - b, c - b);
+                if (bend > 150f || (frame >= 0 && Mathf.Abs(bend - previous[i]) > 24f))
+                    throw new InvalidOperationException($"{id} meal {frame} elbow {previous[i]:F1} -> {bend:F1}");
+                previous[i] = bend;
+                if (frame is not (14 or 21 or 27 or 33)) continue;
+                // The swimmer's left/right swaps when it rolls on its back.
+                var lateral = controls.transform.right;
+                Vector3 outside = lateral * Mathf.Sign(Vector3.Dot(a - controls.transform.position, lateral));
+                Vector3 pad = arms.ForePadPosition(id);
+                if (Vector3.Dot(b - a, controls.transform.forward) > -.015f * length
+                    || Vector3.Dot(b - c, outside) < .022f * length
+                    || Vector3.Dot(c - pad, outside) < .004f * length
+                    || Vector3.Dot(arms.ForePalm(id), outside) > -.82f
+                    || Vector3.Angle(c - b, pad - c) > 46f)
+                    throw new InvalidOperationException($"{id} meal {frame} reversed elbow or outward pad");
+            }
+            if (seen != 3) throw new InvalidOperationException("Missing meal forelimb IK");
+        }
+
+        // Track the rendered face and both distal pads, not just the inventory
+        // event. The same checks run for a held fish and a clam on the chest.
+        static void CheckMeal(OtterControls controls, SurfacePickup bag, int food, int frame)
+        {
+            var head = OtterRig.FindActiveBone(controls.transform, OtterRig.Head);
+            var skin = Array.Find(controls.GetComponentsInChildren<SkinnedMeshRenderer>(),
+                r => r.sharedMesh && r.sharedMesh.GetBlendShapeIndex("Savour") >= 0);
+            if (!skin) throw new InvalidOperationException("Missing meal shapes");
+            float eyes = skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("Savour"));
+            float chew = skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("Chew"));
+            foreach (string side in new[] { "L", "R" })
+            {
+                int cuff = skin.sharedMesh.GetBlendShapeIndex("GripCuff" + side);
+                if (cuff < 0 || Mathf.Abs(skin.GetBlendShapeWeight(cuff) - (frame == 50 ? 0f : 100f)) > 5f)
+                    throw new InvalidOperationException($"Missing or stale wrist corrective {side} at {frame}");
+                if (frame is not (14 or 27)) continue;
+                // Inspect the skinned helper itself relative to its bind pose.
+                // A flexed wrist must not pull the twist bone off the arm axis.
+                var bones = skin.bones;
+                string suffix = side == "L" ? ".l" : ".r";
+                int roll = Array.FindIndex(bones, b => b && b.name == "leg_twist_dupli_001" + suffix);
+                if (roll < 0) throw new InvalidOperationException("Missing forearm twist bone");
+                Transform mid = bones[roll].parent;
+                var bind = skin.sharedMesh.bindposes;
+                var rest = (bind[Array.IndexOf(bones, mid)] * bind[roll].inverse).rotation;
+                var delta = bones[roll].localRotation * Quaternion.Inverse(rest);
+                Vector3 axis = mid.Find("foot_dupli_001" + suffix).localPosition.normalized;
+                if (Quaternion.Angle(Quaternion.identity, delta) < 55f || Vector3.Angle(axis, delta * axis) > 17f)
+                    throw new InvalidOperationException($"Missing axial forearm turn {side} at {frame}");
+            }
+            if (frame == 50)
+            {
+                if (bag.IsVisible(food) || eyes > .1f || chew > .1f)
+                    throw new InvalidOperationException("Meal left a visible prop or expression behind");
+                return;
+            }
+            if (bag.Action != PocketMove.Eat || !bag.IsVisible(food))
+                throw new InvalidOperationException("Missing food during bite");
+            if (frame == 33)
+            {
+                if (eyes < 90f) throw new InvalidOperationException("No satisfied squint");
+                return;
+            }
+            var arms = controls.GetComponent<LimbStrokeAnimator>();
+            var centre = bag.Position(food);
+            float radius = .082f * controls.BodyLength * (frame == 14 ? 1f : .68f);
+            float gap = Mathf.Max(Vector3.Distance(arms.ForePadPosition(LimbId.FL), centre),
+                Vector3.Distance(arms.ForePadPosition(LimbId.FR), centre)) - radius;
+            if (gap > .018f * controls.BodyLength) throw new InvalidOperationException($"Missed food by {gap:F4} m");
+            if (frame == 14 || frame == 27)
+            {
+                Vector3 lip = head.position + (.285f * head.up + .039f * head.forward) * controls.BodyLength;
+                if (chew < 70f || Mathf.Abs(Vector3.Distance(centre, lip) - radius) > .025f * controls.BodyLength)
+                    throw new InvalidOperationException("Bite missed the lip or chin motion");
+            }
+        }
+
+        static void Pocket(OtterControls controls, Camera camera, Keys input, SurfacePickup bag, bool cancelMeal)
         {
             // Keep the items within the next stroke's range without teleporting
             // the swimmer. Use the actual screen picker, grip and contact solver.
             for (int i = 0; i < 4; i++) bag.spawns[i] = new Vector2(.14f, .52f + .46f * i);
             bag.spawnKinds = new[] { CatchKind.Stone, CatchKind.Shell, CatchKind.Stick, CatchKind.FishMeat };
+            if (cancelMeal) bag.spawnKinds[0] = CatchKind.FishMeat;
             controls.InputOverride = input;
             int frame = 0, ate = 0;
+            var previousElbow = new float[OtterRig.LimbCount];
             bag.Consumed += (id, at) => ate++;
             void Check(bool ok, string reason)
             {
@@ -132,6 +223,28 @@ namespace OtterLocomotion.Playground
                 try
                 {
                     int i = frame / 230, t = frame % 230;
+                    if (cancelMeal && frame >= 155)
+                    {
+                        // Start swimming between the two bites. The same fish
+                        // must still be in the paws and edible exactly once.
+                        input.Go = frame is >= 182 and < 186;
+                        input.PocketKeys = new PocketInput { eat = frame is 160 or 216 };
+                        if (frame == 181) Check(bag.Action == PocketMove.Eat, "No meal to interrupt");
+                        if (frame == 196) Check(!bag.Busy && ate == 0 && bag.HandItem == 0 && bag.IsVisible(0),
+                            "Movement consumed or lost the fish");
+                        if (frame == 272)
+                        {
+                            Check(!bag.Busy && ate == 1 && bag.HandItem < 0 && !bag.IsVisible(0), "Retry failed");
+                            Debug.Log("[Pocket] PASS interrupted bite and ate once while swimming");
+                            EditorApplication.Exit(0);
+                        }
+                        frame++;
+                        return;
+                    }
+                    int mealFrame = frame - (frame < 1079 ? 922 : 1080);
+                    if (mealFrame is >= -1 and <= 50) CheckMealArms(controls, mealFrame, previousElbow);
+                    if (mealFrame is 14 or 21 or 27 or 33 or 50)
+                        CheckMeal(controls, bag, frame < 1079 ? 3 : 1, mealFrame);
                     input.GrabHeld = i < 4 && t >= 26 && t <= 41;
                     input.ClickDown = input.GrabHeld && t == 41;
                     input.ScreenPosition = camera.WorldToScreenPoint(input.GrabHeld ? bag.Position(i) : bag.ChestMount.position);
@@ -153,14 +266,14 @@ namespace OtterLocomotion.Playground
                         if (t == 225)
                         {
                             for (int j = 0; j <= Mathf.Min(2, i); j++)
-                                Check(bag.PocketItem(j) == j, "Slot overwritten");
+                                Check(bag.PocketItem(j) == j && !bag.IsVisible(j), "Slot overwritten or prop still visible");
                             Check(bag.HandItem == (i == 3 ? 3 : -1), "Full pocket lost the held item");
                         }
                     }
                     else switch (frame - 920)
                     {
                         case 1: cmd.eat = true; break;
-                        case 47: Check(ate == 1, "Fish meat not consumed"); cmd.slot = 2; cmd.toChest = true; break;
+                        case 47: Check(ate == 1 && !bag.IsVisible(3), "Fish meat not consumed"); cmd.slot = 2; cmd.toChest = true; break;
                         case 56: cmd.slot = 1; break;
                         case 90:
                             Check(bag.ChestItem == 1 && bag.HandItem == 0, "Hand/chest mismatch");
@@ -169,14 +282,14 @@ namespace OtterLocomotion.Playground
                             Check(bag.KindOf(1) == CatchKind.ClamMeat && bag.HandItem == 0, "Missed chest strike");
                             cmd.stow = true; break;
                         case 159: cmd.eat = true; break;
-                        case 207: Check(ate == 2 && bag.ChestItem < 0, "Chest meal failed"); cmd.slot = 3; cmd.toChest = true; break;
+                        case 207: Check(ate == 2 && bag.ChestItem < 0 && !bag.IsVisible(1), "Chest meal failed"); cmd.slot = 3; cmd.toChest = true; break;
                         case 219: Check(bag.ChestItem == 2, "Mount failed"); input.Go = true; break;
                         case 224: input.Go = false; break;
                         case 258: input.Go = true; break;
                         case 263: input.Go = false; break;
                         case 380:
                             Check(controls.Gears.Posture == Posture.Prone && bag.ChestItem < 0 && bag.Stored(2), "Roll lost chest cargo");
-                            Debug.Log("[Pocket] PASS double Q, tap/aim/click exclusions, capacity, hand, chest, impact, meals, roll");
+                            Debug.Log("[Pocket] PASS double Q, tap/aim/click exclusions, capacity, hand, chest, impact, two bites, forearm twist and recovery, face recovery, hidden props, roll");
                             EditorApplication.Exit(0);
                             break;
                     }
@@ -208,7 +321,12 @@ namespace OtterLocomotion.Playground
                 Rock(controls, river, camera, keys, pickup, name == "pickRockGone");
                 return;
             }
-            if (name == "pickPocket") { river.current = 0; Pocket(controls, camera, keys, pickup); return; }
+            if (name is "pickPocket" or "pickMealCancel")
+            {
+                river.current = 0;
+                Pocket(controls, camera, keys, pickup, name == "pickMealCancel");
+                return;
+            }
             if (name is "pickFlank" or "pickScoop") pickup.SetReplayStyle(name == "pickScoop");
             else if (Array.IndexOf(args, "-scoop") >= 0) pickup.SetReplayStyle(true);
             else if (Array.IndexOf(args, "-flank") >= 0) pickup.SetReplayStyle(false);

@@ -46,7 +46,8 @@ namespace OtterLocomotion.Playground
                 for (int i = 0; i < pickup.Count; i++)
                 {
                     var item = pickup.Item(i);
-                    bool visible = item.Held || depth < .12f;
+                    // The camera can hide floating props, never revive stored or eaten ones.
+                    bool visible = item.Suspended ? i == pickup.ChestItem : item.Held || depth < .12f;
                     if (visible != item.View.gameObject.activeSelf) item.SetVisible(visible);
                 }
             if (!pickup || !pickup.InFlight)
