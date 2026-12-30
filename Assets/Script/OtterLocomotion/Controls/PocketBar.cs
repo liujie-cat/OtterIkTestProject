@@ -101,7 +101,9 @@ namespace OtterLocomotion
                     Text(R(x+62,4,64,44), Item(kind), filled ? Paper : Mist, RoundToInt((zh ? 16 : 12)*s));
                 }
                 string footer;
-                string hint = full ? (zh ? "口袋已满" : "Pocket full") : (zh ? "双按 Q 收纳" : "Q twice to store");
+                string hint = full ? (zh ? "口袋已满" : "Pocket full") :
+                    hand < 0 && chest >= 0 ? (zh ? "M 拿起，再双按 Q" : "M, then Q twice") :
+                    (zh ? "双按 Q 收纳" : "Q twice to store");
                 if (hand >= 0 || chest >= 0)
                     footer = zh ? $"手中  {Item(hand)}      胸前  {Item(chest)}      ·      {hint}"
                                 : $"Paws  {Item(hand)}     Chest  {Item(chest)}     ·     {hint}";

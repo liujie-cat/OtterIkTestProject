@@ -274,7 +274,11 @@ namespace OtterLocomotion.Playground
                     {
                         case 1: cmd.eat = true; break;
                         case 47: Check(ate == 1 && !bag.IsVisible(3), "Fish meat not consumed"); cmd.slot = 2; cmd.toChest = true; break;
-                        case 56: cmd.slot = 1; break;
+                        case 48: case 52: input.GrabHeld = true; break;
+                        case 56:
+                            Check(bag.ChestItem == 1 && bag.HandItem < 0 && !bag.Stored(1), "Double Q took chest cargo");
+                            Check(!bag.Stow() && bag.ChestItem == 1, "Stow bypassed the paws");
+                            cmd.slot = 1; break;
                         case 90:
                             Check(bag.ChestItem == 1 && bag.HandItem == 0, "Hand/chest mismatch");
                             cmd.left = true; break;
@@ -283,13 +287,24 @@ namespace OtterLocomotion.Playground
                             cmd.stow = true; break;
                         case 159: cmd.eat = true; break;
                         case 207: Check(ate == 2 && bag.ChestItem < 0 && !bag.IsVisible(1), "Chest meal failed"); cmd.slot = 3; cmd.toChest = true; break;
-                        case 219: Check(bag.ChestItem == 2, "Mount failed"); input.Go = true; break;
-                        case 224: input.Go = false; break;
-                        case 258: input.Go = true; break;
-                        case 263: input.Go = false; break;
-                        case 380:
+                        case 211: Check(bag.ChestItem == 2, "Mount failed"); cmd.mount = true; break;
+                        case 213: case 220: input.GrabHeld = true; break;
+                        case 224:
+                            Check(bag.Action == PocketMove.Take && bag.HandItem == 2 && !bag.Stored(2), "Skipped chest lift");
+                            break;
+                        case 235:
+                            Check(bag.Action == PocketMove.Stow && bag.HandItem == 2, "Lost double Q during lift");
+                            break;
+                        case 250:
+                            Check(bag.PocketItem(1) == 2 && bag.ChestItem < 0 && bag.HandItem < 0, "M then Q twice failed");
+                            cmd.slot = 2; cmd.toChest = true; break;
+                        case 269: Check(bag.ChestItem == 2, "Remount failed"); input.Go = true; break;
+                        case 274: input.Go = false; break;
+                        case 308: input.Go = true; break;
+                        case 313: input.Go = false; break;
+                        case 430:
                             Check(controls.Gears.Posture == Posture.Prone && bag.ChestItem < 0 && bag.Stored(2), "Roll lost chest cargo");
-                            Debug.Log("[Pocket] PASS double Q, tap/aim/click exclusions, capacity, hand, chest, impact, two bites, forearm twist and recovery, face recovery, hidden props, roll");
+                            Debug.Log("[Pocket] PASS hand-only double Q, M then double Q, tap/aim/click exclusions, capacity, hand, chest, impact, two bites, forearm twist and recovery, face recovery, hidden props, roll");
                             EditorApplication.Exit(0);
                             break;
                     }

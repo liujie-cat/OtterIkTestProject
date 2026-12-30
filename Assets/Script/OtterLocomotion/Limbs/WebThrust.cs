@@ -387,6 +387,7 @@ namespace OtterLocomotion
                 ribbonImpulse -= deliveredImpulse;
                 float paid = LimitPush(deliveredImpulse.x, Mathf.Max(PhaseSet / .9f, controls.DivePath.Weight));
                 force = Vector3.up * deliveredImpulse.y + tangent * ((1f - track.RibbonPaceDrive) * paid);
+                force = controls.LimitDiveKick(force);
             }
             else
             {
