@@ -162,10 +162,20 @@ namespace OtterLocomotion
             if (tip != null) tip.enabled = false;
         }
 
+        readonly PocketBar pocketBar = new PocketBar();
+
         private void OnGUI()
         {
             if (controls == null || !controls.isActiveAndEnabled) return;
-            if (controls.HasFloatBall) GUI.Label(new Rect(16f, Screen.height - 32f, 420f, 24f), controls.FloatBallStatus);
+            if (controls.TryGetComponent<SurfacePickup>(out var bag) && bag.isActiveAndEnabled)
+            {
+                pocketBar.Draw(bag, 10);
+                float y = PocketBar.Bounds(10).y;
+                GUI.Label(new Rect(16f, y - 48f, Screen.width - 32, 24f),
+                    "Q twice  Pack      M  Chest / paws      G  Eat      Click  Strike");
+                GUI.Label(new Rect(16f, y - 24f, Screen.width - 32, 24f), controls.FloatBallStatus);
+            }
+            else if (controls.HasFloatBall) GUI.Label(new Rect(16f, Screen.height - 32f, 420f, 24f), controls.FloatBallStatus);
             if (!drawsPointer || Event.current.type != EventType.Repaint) return;
             if (pointerRing == null) pointerRing = MakePointerRing();
             Vector3 pixel = Input.mousePosition;
@@ -209,6 +219,7 @@ namespace OtterLocomotion
             if (shaft != null) Destroy(shaft.gameObject);
             if (tip != null) Destroy(tip.gameObject);
             if (material != null) Destroy(material);
+            pocketBar.Dispose();
             if (pointerRing != null) Destroy(pointerRing);
         }
     }

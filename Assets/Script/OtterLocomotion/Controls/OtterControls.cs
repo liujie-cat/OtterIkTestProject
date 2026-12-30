@@ -172,7 +172,7 @@ namespace OtterLocomotion
         public bool HoldingBall => ball?.Held == true;
         internal bool PawsBusy => HoldingBall || ball?.Reaching == true;
         internal bool SwimmingToBall => pickup && pickup.Swimming;
-        internal float PickupRoll => SwimmingToBall ? pickup.ShownRoll : ball?.Roll ?? 0f;
+        internal float PickupRoll => pickup && pickup.Docking ? pickup.DockRoll : SwimmingToBall ? pickup.ShownRoll : ball?.Roll ?? 0f;
         internal SurfacePickup Pickup => pickup;
         // Only the standalone single-ball demo needs a higher Dolphin crest
         // for its throw. A catch never changes the swimmer's surface draft.
@@ -361,6 +361,7 @@ namespace OtterLocomotion
             // once, at rest: the pointer's level should not bob with the strokes
             backHeight = chest != null && hip != null ? 0.5f * (chest.position.y + hip.position.y) - transform.position.y : 0f;
             pickup = GetComponent<SurfacePickup>();
+            if (pickup) machine.PermitMotion = pickup.PermitMotion;
             if (pickup && water && chest) pickup.Initialize(this, water, body, rider);
             else if (floatBallDemo && water != null && chest != null)
                 ball = new OtterFloatBall(chest.position + (.015f * chest.up + .248f * chest.forward
@@ -403,7 +404,7 @@ namespace OtterLocomotion
         }
         private void LateUpdate()
         {
-            gripSlide = HoldingBall && head && neck && neck.isActiveAndEnabled
+            gripSlide = HoldingBall && !(pickup && pickup.Acting) && head && neck && neck.isActiveAndEnabled
                 ? FitGrip(neck.HeadSurface) : 0f;
             DrawFloatBall();
         }
@@ -458,6 +459,14 @@ namespace OtterLocomotion
             OtterCamera ribbon = InputOverride == null ? RibbonPointerCamera : null;
             // Q only owns the pointer during an accepted interaction. Underwater,
             // during flight and while waiting for a key release, keep steering.
+            if (pickup && pickup.isActiveAndEnabled)
+            {
+                var cmd = InputOverride is IPocketInput adapter ? adapter.PocketKeys :
+                    InputOverride == null && Application.isFocused ? SurfacePickup.NativeKeys() : default;
+                cmd.grabPressed |= grabDown;
+                cmd.cancelTap |= !Application.isBatchMode && !Application.isFocused;
+                if (pickup.ReadItems(cmd, screen, grabHeld, click)) click = false;
+            }
             bool interacting = pickup && pickup.isActiveAndEnabled && pickup.WantsPointer(grabHeld);
             bool pointerClaimed = interacting || pickup && pickup.Busy;
             bool ribbonIdle = false;
@@ -495,10 +504,22 @@ namespace OtterLocomotion
             input.Step(gestures, Time.time, GoHeld, BackHeld, DiveHeld, gestureList, goDown, backDown, diveDown);
             // On the surface ribbon a drag across the selection ring still gives a direction.
             bool pointerIdle = CanSteerDolphinSwim || CanSteerProneSwim || CanSteerBackstroke ? swimAim == Vector3.zero : PointerOverOtter;
-            if (SwimmingToBall)
+            if (SwimmingToBall || pickup && pickup.Treading)
             {
                 PointerPoint = SurfaceAimOrigin + pickup.Heading * (2.5f * BodyLength);
                 pointerIdle = false;
+            }
+            if (pickup && pickup.isActiveAndEnabled)
+            {
+                if (jumpDown || flipDown && (!machine.Selected || machine.Gear != Gear.Cruise))
+                    pickup.OtherInput(false);
+                foreach (var gesture in gestureList)
+                {
+                    if (gesture.kind == GestureKind.BackPress) pickup.OtherInput(true);
+                    if (gesture.kind == GestureKind.BackHoldBegin) pickup.OtherInput(false);
+                }
+                var saved = pickup.ResumeMealMotion();
+                if (saved != SwimRequest.None) machine.StartMotion(saved, Time.time, events);
             }
             machine.Step(gears, gestureList, Time.time, PointerPoint, pointerIdle, Body(), events, jumpDown, flipDown);
             if (pickup && pickup.isActiveAndEnabled)
@@ -554,7 +575,15 @@ namespace OtterLocomotion
             bool onBack = CanSteerBackstroke;
             if (pickup && pickup.isActiveAndEnabled && pickup.Swim(dt, out Vector3 chord))
             {
-                SteerPickup(dt, chord);
+                if (pickup.Treading)
+                {
+                    SwimCurveActive = false;
+                    groundChord = chord;
+                    float turn = Vector3.SignedAngle(body.rotation * Vector3.forward, pickup.Heading, Vector3.up);
+                    float rateDeg = Mathf.Clamp(turn * 10f, -130f, 130f);
+                    ApplySwimStep(dt, Vector3.up * (rateDeg * Mathf.Deg2Rad), ContactCorrection(chord / dt));
+                }
+                else SteerPickup(dt, chord);
                 return;
             }
             if (pickupNeedsHandoff)
@@ -619,20 +648,58 @@ namespace OtterLocomotion
                 Vector3 away = body.position - c.ClosestPoint(body.position);
                 float gap = away.magnitude;
                 if (gap >= edge || Flat(away).sqrMagnitude < .25f * gap * gap || gap < 1e-5f) continue;
-                walls[contactCount++] = (Flat(away).normalized, gap - stop);
+                float radius = pickup ? pickup.ContactRadius(c, stop) : stop;
+                walls[contactCount++] = (Flat(away).normalized, gap - radius);
             }
+            if (pickup && pickup.NearestLedge != null && pickup.NearestLedge(body.position, out var outward, out float clearance))
+                walls[contactCount++] = (outward, clearance);
         }
 
-        private float WallSupport(Vector3 heading)
+        private float diveBrace;
+        private float WallSupport(Vector3 heading, float dt)
         {
-            float support = 0f;
+            float support = 0f, proximity = 0f;
             for (int i = 0; i < contactCount; i++)
             {
                 var (normal, clearance) = walls[i];
+                float near = Mathf.InverseLerp(ContactBand, 0f, clearance);
                 float into = Mathf.Max(0f, -Vector3.Dot(heading, normal));
-                support = Mathf.Max(support, into * into * Mathf.InverseLerp(ContactBand, 0f, clearance));
+                support = Mathf.Max(support, into * near);
+                proximity = Mathf.Max(proximity, near);
+            }
+
+            // A diver can still pivot as the nose goes parallel. Ease out over
+            // at most one body length (one second at rest) as the tail clears.
+            // This affects steering only. Collision uses the current gaps.
+            if (!divePath.Under || swimAim == Vector3.zero) diveBrace = 0f;
+            else if (proximity > 0f || diveBrace > 0f)
+            {
+                float travel = Flat(body.position - swimStepOrigin).magnitude / Mathf.Max(.1f, RibbonLength);
+                diveBrace = Mathf.Max(proximity, diveBrace - Mathf.Max(dt, travel));
+                float pivot = Mathf.SmoothStep(0f, 1f, diveBrace * 2f);
+                support = Mathf.Max(support, pivot * divePath.Weight);
             }
             return support;
+        }
+
+        private const float ClosingRate = 10f;
+
+        // Web thrust runs after the ribbon. A late kick may spend whatever
+        // closing speed is left, but cannot push the nose back into the rock.
+        // Keep tangential thrust and the vertical impulse unchanged.
+        internal Vector3 LimitDiveKick(Vector3 impulse)
+        {
+            if (contactCount == 0 || !divePath.Under) return impulse;
+            Vector3 velocity = body.GetPointVelocity(body.position);
+            float mass = body.mass;
+            for (int i = 0; i < contactCount; i++)
+            {
+                var (normal, clearance) = walls[i];
+                float room = ClosingRate * Mathf.Max(0f, clearance) + Vector3.Dot(velocity, normal);
+                float excess = -Vector3.Dot(impulse, normal) - mass * Mathf.Max(0f, room);
+                if (excess > 0f) impulse += normal * excess;
+            }
+            return impulse;
         }
 
         internal Vector3 ContactCorrection(Vector3 velocity)
@@ -643,7 +710,7 @@ namespace OtterLocomotion
                 var (normal, clearance) = walls[i];
                 // Limit closing speed by the remaining gap. Late kicks can push the
                 // muzzle past the stop, so gently recover only that shortfall.
-                float minimum = Mathf.Min(-10f * clearance, .4f * BodyLength);
+                float minimum = Mathf.Min(-ClosingRate * clearance, .4f * BodyLength);
                 float speed = Vector3.Dot(velocity + correction, normal);
                 if (speed <= 0f && speed < minimum) correction += normal * (minimum - speed);
             }
@@ -667,15 +734,16 @@ namespace OtterLocomotion
             beforeEntry = ribbonHandoff.Entry;
             ribbonHandoff.Step(false, dt);
             beforeDip = SwimCurveDip;
-            SwimCurveDip = Mathf.MoveTowards(beforeDip, 0f, BodyLength * dt);
+            SwimCurveDip = Mathf.MoveTowards(beforeDip, pickup.Dip, 1.7f * BodyLength * dt);
             SwimCurveDipRate = (SwimCurveDip - beforeDip) / dt;
             swimStepOrigin = body.position;
             groundChord = chord;
             swimStepChord = chord - WaterVelocity * dt;
             swimStepAim = pickup.Heading;
-            swimPaddle = swimError = swimStepBL = swimStepRoomBL = 0f;
+            swimPaddle = pickup.Paddle;
+            swimError = swimStepBL = swimStepRoomBL = 0f;
             swimPaddling = false;
-            projectedLoss = 0f;
+            diveBrace = projectedLoss = 0f;
             swimDrivePace = pickup.Speed;
             swimStepSteering = default;
             // The next free stroke leaves along the recovery tangent. Preview
@@ -704,7 +772,7 @@ namespace OtterLocomotion
                 float along = Mathf.Max(0f, Vector3.Dot(horizontal, facing));
                 entrySlip = horizontal - facing * along;
                 speed = along;
-                projectedLoss = 0f;
+                diveBrace = projectedLoss = 0f;
                 entryDip = SwimCurveDip;
                 entryDipRate = SwimCurveDipRate;
                 entryYaw = body.angularVelocity.y;
@@ -742,10 +810,18 @@ namespace OtterLocomotion
             // by real motion so a swimmer pushing head-on can't store a launch.
             float swimPace = Mathf.Lerp(speed + Mathf.Min(projectedLoss, speed), swimDrivePace, paceDrive);
             // Allow a blocked swimmer to pivot without spending forward travel.
-            float support = WallSupport(swimCurve.Heading);
+            float support = WallSupport(swimCurve.Heading, dt);
             if (support > 0f) swimCurve.TurnAtContact(swimAim, support, dt);
             swimStepOrigin = body.position;
             beforeSwimStep = swimCurve;
+            // Preserve the selected gear but coast when Q borrows the pointer.
+            // The command resumes through the regular pace controller.
+            if (pickup && pickup.Preview)
+            {
+                float coast = Mathf.Min(wantedPace, .37f * length);
+                swimPace = Mathf.Min(swimPace, Mathf.MoveTowards(speed, coast, 2.8f * length * dt));
+                swimDrivePace = swimPace;
+            }
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
             swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
@@ -798,8 +874,15 @@ namespace OtterLocomotion
             // Swim, pitch and turn in the water frame. Only the world chord gets drift.
             groundChord = swimStepChord + (current + slip) * dt;
             Vector3 correction = ContactCorrection(groundChord / dt);
-            projectedLoss = correction == Vector3.zero ? 0f
-                : Mathf.Max(0f, Mathf.Min(swimPace, wantedPace) - (swimStepChord / dt + correction).magnitude);
+            projectedLoss = 0f;
+            if (correction != Vector3.zero)
+            {
+                // Match next tick's forward speed measurement. Comparing it
+                // with the slide magnitude would apply the cosine twice.
+                Vector3 slide = swimStepChord / dt + correction;
+                float retained = Mathf.Max(0f, Vector3.Dot(slide, swimCurve.Heading));
+                projectedLoss = Mathf.Max(0f, Mathf.Min(swimPace, wantedPace) - retained);
+            }
             Blocked = correction.sqrMagnitude > 1e-8f || support > .01f;
             ApplySwimStep(dt, w, correction);
         }
@@ -840,14 +923,35 @@ namespace OtterLocomotion
 
         // Move both palm targets and the ball down the sternum together.
         // Keep the last displayed grip for throws that begin in Update.
-        private Vector3 GripCentre => HoldingBall ? RestGrip - chest.up * gripSlide : RestGrip;
+        internal Transform ChestBone => chest;
+        internal Vector3 MouthPoint => head
+            ? head.position + BodyLength * (.285f * head.up + .039f * head.forward) : chest.position;
+        internal Vector3 BiteDirection => head ? .52f * head.up + .854f * head.forward : chest.forward;
+        internal Vector3 PawGrip => pickup && pickup.Action is PocketMove.Eat or PocketMove.Stow or PocketMove.Take or PocketMove.Swap
+            ? pickup.MoveGrip(RestGrip, true) : FloatBallPosition;
+        private Vector3 GripCentre
+        {
+            get
+            {
+                Vector3 normal = HoldingBall ? RestGrip - chest.up * gripSlide : RestGrip;
+                return pickup && HoldingBall ? pickup.MoveGrip(normal) : normal;
+            }
+        }
 
+        internal void BeginDock(OtterFloatBall target)
+        {
+            ball = target;
+            machine.Dock(machine.Upright, Time.time, events);
+        }
+        internal void RaiseForDock() => machine.Dock(true, Time.time, events);
         internal void SelectPickup(OtterFloatBall target)
         {
             ball = target;
             machine.BeginPickup(Time.time, events);
         }
 
+        internal bool PawsCanReach(Vector3 point, float radius) =>
+            limbs && limbs.isActiveAndEnabled && limbs.CanReachFromStand(point, radius);
         internal bool ReachPickup(float duration) =>
             ball.BeginReach(GripCentre, chest.right, transform.right, false, .50f * BodyLength, duration);
         internal void ReleasePickup() => ball = null;
@@ -890,11 +994,16 @@ namespace OtterLocomotion
             return Mathf.Max(slide * Cradle, gripSlide * Mathf.Exp(-14f * Time.deltaTime));
         }
 
-        internal float BallReach(LimbId paw) => ball.ReachWeight(paw);
+        internal float BallReach(LimbId paw) => Eating ? pickup.MealReach
+            : pickup && pickup.Action == PocketMove.Swap ? pickup.SwapReach : ball.ReachWeight(paw);
         internal float GripLift => neck ? neck.ThroatCompression : 0f;
         internal float Cradle => ball.Cradle;
         internal float SupportSide => ball.SupportSide;
-        internal float BallRadius => ball.Radius;
+        internal bool Eating => pickup && pickup.Action == PocketMove.Eat;
+        internal float OfferLift => Eating ? pickup.Meal.lift :
+            pickup && pickup.Action == PocketMove.Swap ? pickup.SwapSupport : 0f;
+        internal float BallRadius => ball.Radius * (Eating ? pickup.Meal.size : 1f);
+        internal float GripRadius => ball.Radius * (Eating ? pickup.Meal.GripSize : 1f);
 
         internal void CheckBallContact(Vector3 left, Vector3 right)
         {

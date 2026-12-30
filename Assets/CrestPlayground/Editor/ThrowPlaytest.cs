@@ -24,7 +24,7 @@ namespace OtterLocomotion.Playground
             bool sprint = name == "pickThrowSprint", cruise = air || sprint || name == "pickThrowCruise";
             bool wall = name == "pickThrowWall", guard = name == "pickThrowGuard", repeat = name == "pickThrowAgain";
             var expected = stand ? SurfacePickup.ThrowPose.Lookout : air ? SurfacePickup.ThrowPose.Air : SurfacePickup.ThrowPose.Supine;
-            int frame = 0, readyAt = -1, clicked = -1, released = -1, splash = -1;
+            int frame = 0, readyAt = -1, clicked = -1, released = -1, splash = -1, returnAim = -1;
             Vector3 shown = default, ringCentre = default;
             Ray clickRay = default;
             float capped = 0f;
@@ -104,14 +104,24 @@ namespace OtterLocomotion.Playground
                         // A full throw goes beyond pickup range. Swim back
                         // into reach first, just as a player must.
                         keys.Go = t >= 3 && t < 8;
-                        keys.GrabHeld = t >= 85 && t <= 102;
-                        keys.ScreenPosition = cam.WorldToScreenPoint(pickup.Position(0));
-                        keys.ClickDown = t == 102;
-                        if (t == 102) Check(pickup.Available(0), "Landed ball not selectable");
-                        if (t <= 102) return;
-                        // Check the catch on time, then allow its 0.78 s recovery arc to finish.
-                        if (t >= 265) Check(controls.HoldingBall, "Missed the returning ball");
-                        if (pickup.Busy && t < 310) return;
+                        var ball = pickup.Position(0);
+                        keys.ScreenPosition = cam.WorldToScreenPoint(ball);
+                        // Q slows the swimmer. Let the current and the previous
+                        // catch determine when the landing is within the ring.
+                        if (returnAim < 0)
+                        {
+                            Check(t < 170, "Could not swim back into pickup range");
+                            if (Vector3.ProjectOnPlane(ball - controls.transform.position, Vector3.up).magnitude > pickup.radius) return;
+                            returnAim = f;
+                        }
+                        int sinceAim = f - returnAim;
+                        keys.GrabHeld = sinceAim <= 17;
+                        keys.ClickDown = sinceAim == 17;
+                        if (sinceAim == 17) Check(pickup.Available(0), "Landed ball not selectable");
+                        if (sinceAim <= 17) return;
+                        // Keep the same catch and recovery deadlines relative to the click.
+                        if (sinceAim >= 180) Check(controls.HoldingBall, "Missed the returning ball");
+                        if (pickup.Busy && sinceAim < 225) return;
                         Check(controls.HoldingBall && pickup.TargetIndex == 0 && !pickup.Busy, "Could not catch again");
                         Debug.Log("[Throw] PASS re-grab");
                         EditorApplication.Exit(0);
@@ -236,7 +246,7 @@ namespace OtterLocomotion.Playground
                                 Check(splashHeightError < .001f, "Splash missed the live wave");
                                 if (!wall) Check(Vector3.ProjectOnPlane(splashPoint - pickup.LastHit, Vector3.up).magnitude < .003f,
                                     "Splash moved off the horizontal target");
-                                Check(gap >= -.012f * controls.BodyLength, "Flight intersected the muzzle");
+                                Check(gap >= (wall ? 0f : -.012f * controls.BodyLength), "Flight intersected the muzzle");
                             }
                             if (f < splash + 15) return;
                             Vector3 ball = pickup.Position(0);

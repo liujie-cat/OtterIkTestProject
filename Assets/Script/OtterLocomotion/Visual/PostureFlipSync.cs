@@ -79,7 +79,7 @@ namespace OtterLocomotion
                 ? TurnBank(brain.Demand.bankTargetDeg, track.CurveYawCurvature,
                     track.CurveYawCurvatureLimit, track.CurveTurning)
                 : -brain.Demand.bankTargetDeg;
-            if (!pathOwnsBank && brain.controls != null) wanted += brain.controls.PickupRoll;
+            if (!pathOwnsBank && brain.controls != null && !(track && track.CarriesScoop)) wanted += brain.controls.PickupRoll;
             // The bank demand can change abruptly when a curve hands off to a
             // roll. Smooth only the added bank, never the travelled roll itself.
             float response = track != null && (track.OnPostureManeuver || brain.controls?.BackstrokeSteering == true)

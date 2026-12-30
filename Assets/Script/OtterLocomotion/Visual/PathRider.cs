@@ -1083,7 +1083,7 @@ namespace OtterLocomotion
             else if (rollStanding && periscope && periscope.FollowingArc)
                 rollThrough = Mathf.Max(rollThrough, periscope.RollProgress);
             else rollThrough = Mathf.Min(1f, rollThrough + rollPace * dt);
-            float roll = Mathf.Lerp(rollFrom, rolledOver, Screw.Ease(rollThrough));
+            float roll = RollAt(rollFrom, rolledOver, rollThrough);
             CarryRoll(roll, rollReach, step);
             if (rollThrough >= 1f)
             {
@@ -1181,6 +1181,15 @@ namespace OtterLocomotion
             Vector3 there = present.position - (shadows[shadows.Length - 1].position - transform.position);
             Vector3 accel = Vector3.Cross(present.turn, present.Ahead) * (pace * pace)
                 + k * k * (there - body.position) + 2f * holdDamping * k * (present.Ahead * pace - (body.velocity - Current));
+            // The screw can finish level while still several millimetres
+            // above the next draft. Settle the last part of a surface roll
+            // on the moving waterline before free backstroke buoyancy takes over.
+            if (atSurface && !dolphinTurnover && brain.Posture.Current == Posture.Supine && coiled)
+            {
+                float settle = Screw.Ease(Mathf.InverseLerp(.78f, 1f, CoilRolled));
+                var guide = new Vector3(Waterline + middle, WaveSpeed, 0f);
+                accel.y = Mathf.Lerp(accel.y, TrackRibbonHeave(k, guide), settle);
+            }
             if (dolphinTurnover)
             {
                 // The previous point is the rendered chest, slightly behind the physics root.
@@ -1331,6 +1340,51 @@ namespace OtterLocomotion
             centre = present.position;
             centreFrame = PathPoint.Facing(Heading, false, centreFrame);
             if (blendingJumpHeave) CarryRecoverySeam(present);
+        }
+
+        static float RollAt(float from, float to, float phase) => Mathf.Lerp(from, to, Screw.Ease(phase));
+
+        // A separate plan preserves the live ribbon, its history and its random
+        // stream. Test the gravity-facing component of each transported frame.
+        internal bool TipsCargo(SwimRequest request)
+        {
+            var controls = brain.controls;
+            var gears = controls.Gears;
+            if (request == SwimRequest.Go && gears.Gear == Gear.Park) return false;
+            if (request == SwimRequest.Lookout)
+            {
+                // Standing shares RollOn's half-turn, even when the chest
+                // eventually settles vertical and the end roll is ambiguous.
+                float from = path != null ? path.Present.roll : 180f;
+                for (int i = 0; i <= 32; ++i)
+                    if (Mathf.Cos(RollAt(from, 0f, i / 32f) * Mathf.Deg2Rad) >= 0f) return true;
+                return false;
+            }
+            Vector3 heading = Flat(gears.BodyHeading).normalized;
+            if (heading == Vector3.zero) heading = Heading;
+            bool diveEntry = request == SwimRequest.Dive;
+            bool toBack = request == SwimRequest.Flip && gears.Posture == Posture.Prone;
+            float floor = water.FloorY + controls.dive.floorClearance;
+            float home = Waterline + (toBack ? middle : ProneSurfaceHeight);
+            if (diveEntry) home = Mathf.Max(floor, water.SurfaceY + middle - controls.dive.depth);
+            var here = path != null ? path.Present : new PathPoint {
+                position = controls.ChestBone.position,
+                frame = PathPoint.Facing(heading, true, Quaternion.identity), roll = 180f
+            };
+            var preview = new SwimPath(BodyLength);
+            preview.AnchorPresent(here);
+            var plan = new ManeuverPlanner(seed) { settings = maneuver };
+            plan.Release((here.frame * Vector3.down).y > 0f);
+            float pitch = Mathf.Clamp(Mathf.Atan2(home - here.position.y, BodyLength),
+                -maneuverPitch * Mathf.Deg2Rad, maneuverPitch * Mathf.Deg2Rad);
+            var goal = PathPoint.Facing(heading * Mathf.Cos(pitch) + Vector3.up * Mathf.Sin(pitch), toBack, here.frame);
+            Vector3 aim = here.position + heading * (2f * BodyLength);
+            aim.y = home;
+            plan.Plan(preview, goal, aim, BodyLength, BodyLength, Mathf.Max(Waterline + middle, here.position.y),
+                floor, request == SwimRequest.Flip, AppliedBend, diveEntry);
+            foreach (var knot in preview.Future)
+                if ((knot.frame * Vector3.down).y <= 0f) return true;
+            return (goal * Vector3.down).y <= 0f;
         }
 
         // how far a point's frame is rolled over from lying on its belly in the world (deg, wound on from its own
@@ -1502,7 +1556,8 @@ namespace OtterLocomotion
 
         // Pitch each station about its horizontal right axis, keeping the
         // chest on the path as the waist settles into the water.
-        private float BackstrokePitch(int joint) => backstrokePitch * backstrokePose * backstrokePitchWeight[joint];
+        private float BackstrokePitch(int joint) => backstrokePitch * backstrokePose * backstrokePitchWeight[joint]
+            * (CarriesScoop ? 1f - SwimControls.Pickup.SweepWeight : 1f);
 
         private Quaternion BackstrokeBase(Quaternion pose, Quaternion toRoot, Vector3 ahead, int joint)
         {
@@ -1510,10 +1565,18 @@ namespace OtterLocomotion
             return Quaternion.AngleAxis(-BackstrokePitch(joint), toRoot * Vector3.Cross(Vector3.up, ahead)) * pose;
         }
 
+        internal bool CarriesScoop => SwimControls && SwimControls.BackstrokeSteering
+            && SwimControls.SwimmingToBall && SwimControls.Pickup.Scooping;
+
         internal float BackstrokeBank(float bank, float attenuated, int index, int count)
         {
             float lumbar = Mathf.SmoothStep(1f, 0f, (float)index / Mathf.Max(1, count - 1));
-            return Mathf.Lerp(attenuated, bank * (1f + 0.18f * lumbar), backstrokePose) + lumbar * pelvicRock;
+            float tilt = Mathf.Lerp(attenuated, bank * (1f + 0.18f * lumbar), backstrokePose) + lumbar * pelvicRock;
+            // Read the same roll at successive spine stations. Use the actual
+            // laid segment lengths, including through the post-contact glide.
+            if (CarriesScoop)
+                tilt += SwimControls.Pickup.StationRoll(-laidAt[index]);
+            return tilt;
         }
 
         private float SurfaceKickPitch(int joint)
@@ -1639,7 +1702,22 @@ namespace OtterLocomotion
             float ribbonJoin = JoiningRibbonAfterJump ? RecoveryRibbonBlend : 0f;
             if (blendingJumpHeave) held = Mathf.Lerp(RecoveryHeaveWeight(Mathf.Max(w, rolled)), 1f, ribbonJoin);
             if (settlingGait) held = 1f;
-            if (buoyancy == null || !buoyancy.isActiveAndEnabled || held <= 1e-3f) return;
+            // Backstroke usually floats freely. During a scoop, blend in
+            // the same draft curve as the prone guide and release it again
+            // before the pads close, without changing dive/camera state.
+            if (buoyancy == null || !buoyancy.isActiveAndEnabled) return;
+            if (swim && swim.BackstrokeSteering && swim.SwimmingToBall && !settlingGait && !blendingJumpHeave)
+            {
+                float weight = swim.Pickup.ScoopSupport * (1f - held);
+                if (weight > 0f)
+                {
+                    float goal = water.HeightAt(body.position) + swim.Pickup.Draft + SwimDip;
+                    float a = Mathf.Clamp(k*k*(goal-body.position.y) + 2f*holdDamping*k*(swim.SwimCurveDipRate-body.velocity.y), -7f, 7f);
+                    float lift = body.mass * (a - (body.useGravity ? Physics.gravity.y : 0f)) - buoyancy.Push;
+                    body.AddForce(Vector3.up * (weight * lift), ForceMode.Force);
+                }
+            }
+            if (held <= 1e-3f) return;
             float accel;
             if (settlingGait) accel = TrackRibbonHeave(k, GaitHeaveGuide(swim, dt));
             else if (blendingJumpHeave)

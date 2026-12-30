@@ -82,6 +82,7 @@ namespace OtterLocomotion
         public float OnBack { get; private set; }
 
         private Transform chest;
+        float brace;
         private FloatingIdle idle;
         private Transform[] joints;
         // each joint at rest, in the chest's space
@@ -100,7 +101,7 @@ namespace OtterLocomotion
         // the track, and the head from where it looks to put the nose on it (deg)
         private Vector3 noseRest;
         private float bob, tilt;
-        private float ribbonPose;
+        private float ribbonPose, previewYaw;
         private float gazeYaw;
         private Quaternion ribbonChest;
         private Quaternion[] ribbonTurns;
@@ -114,13 +115,20 @@ namespace OtterLocomotion
 
         private SkinnedMeshRenderer skin;
         internal float ThroatCompression { get; private set; }
-        private int throatFold = -1;
+        private int throatFold = -1, savour = -1, chew = -1;
+
+        void SetFace(float eyes, float jaw)
+        {
+            if (savour >= 0) skin.SetBlendShapeWeight(savour, eyes * 100f);
+            if (chew >= 0) skin.SetBlendShapeWeight(chew, jaw * 100f);
+        }
 
         private void OnDisable()
         {
             haveWorld = false;
             incomingId = -1;
             ThroatCompression = 0f;
+            if (skin) SetFace(0f, 0f);
             if (skin && throatFold >= 0) skin.SetBlendShapeWeight(throatFold, 0f);
         }
 
@@ -155,6 +163,8 @@ namespace OtterLocomotion
             }
             // the bind pose, as the bones may have been posed already when this starts
             throatFold = skin.sharedMesh.GetBlendShapeIndex("ThroatFold");
+            savour = skin.sharedMesh.GetBlendShapeIndex("Savour");
+            chew = skin.sharedMesh.GetBlendShapeIndex("Chew");
             var bind = skin.sharedMesh.bindposes;
             Matrix4x4 chestBind = bind[Array.IndexOf(bones, chest)];
             restRotation = new Quaternion[joints.Length];
@@ -198,8 +208,19 @@ namespace OtterLocomotion
             if (restRotation == null || dt <= 0f) return;
 
             Vector3 neck = chest.TransformPoint(restPosition[0]);
+            // Attend to the hovered item without handing the selection cursor
+            // back to the yaw controller. Keep the gaze bounded even astern.
+            var selection = controls ? controls.Pickup : null;
+            float glance = 0f;
+            if (selection && selection.Preview && selection.Hovered >= 0)
+            {
+                var ray = Vector3.ProjectOnPlane(selection.Position(selection.Hovered) - neck, Vector3.up);
+                float sideAngle = Vector3.SignedAngle(transform.forward, ray, Vector3.up);
+                glance = Mathf.Clamp(sideAngle * .54f, -32f, 32f) * Mathf.InverseLerp(180f, 155f, Mathf.Abs(sideAngle));
+            }
+            previewYaw = Mathf.Lerp(previewYaw, glance, 1f - Mathf.Exp(-9f * dt));
             bool ribbon = SampleRibbonNeck(dt);
-            float forecast = ribbon ? track.RibbonNeckWeight : 0f;
+            float forecast = ribbon ? track.RibbonNeckWeight * (1f - Mathf.Abs(previewYaw) / 42f) : 0f;
             // As the flank turns up, let the neck curl toward the ball. Return
             // to the ribbon preview on the same roll as the torso.
             if (controls && controls.SwimmingToBall)
@@ -210,6 +231,8 @@ namespace OtterLocomotion
             if (controls != null) LookPoint = Vector3.Lerp(LookPoint, controls.Gears.AimPoint, controls.Gears.AimBlend);
             if (controls && controls.SwimmingToBall)
                 LookPoint = Vector3.Lerp(neck + controls.Pickup.Heading * reach, controls.FloatBallPosition, controls.Pickup.LookWeight);
+            if (Mathf.Abs(previewYaw) > .01f)
+                LookPoint = neck + Quaternion.AngleAxis(previewYaw, Vector3.up) * (LookPoint - neck);
             Vector3 toward = Vector3.ProjectOnPlane(LookPoint - neck, Vector3.up);
             if (toward.sqrMagnitude < 1e-4f) toward = heading;
             float coiling = track != null && track.isActiveAndEnabled
@@ -246,6 +269,10 @@ namespace OtterLocomotion
             Quaternion gaze = Quaternion.Slerp(Quaternion.FromToRotation(Vector3.up, front), back, OnBack * (1f - coiling));
             look = Quaternion.Slerp(look, gaze, 1f - Mathf.Exp(-followSpeed * dt));
 
+            // Keep the neck upright under a high reach. The head joint still
+            // looks forward, leaving room for both paws to lift the stone.
+            float support = controls && controls.Pickup ? controls.Pickup.HighReach * controls.LookoutWeight : 0f;
+            brace = Mathf.MoveTowards(brace, support, 5f * dt);
             raise = Quaternion.Inverse(chest.rotation) * level;
             Quaternion full = raise * look;
             if (idle != null && idle.NoticeWeight > 0f)
@@ -299,6 +326,11 @@ namespace OtterLocomotion
                 Array.Copy(previousWorld, incomingWorld, joints.Length);
             }
             Quaternion toChest = Quaternion.Inverse(chest.rotation);
+            var meal = selection ? selection.Meal : default;
+            SetFace(meal.squint, meal.jaw);
+            // Keep both food contacts. During the lift the meal already
+            // supplies the downward glance, so don't double the neck curl.
+            float nod = meal.nod + (selection ? 14f * selection.ChestGlance * (1f - meal.lift) : 0f);
             Quaternion before = Quaternion.identity;
             Vector3 at = restPosition[0];
             for (int i = 0; i < joints.Length; i++)
@@ -308,7 +340,16 @@ namespace OtterLocomotion
                 if (awaitingStroke) turn = toChest * previousWorld[i];
                 else if (joining) turn = toChest * incomingWorld[i];
                 if (ribbonPose > 0f) turn = Quaternion.Slerp(turn, ribbonTurns[i], ribbonPose);
+                // Keep additive nods out of the next stroke's starting frame.
                 previousWorld[i] = chest.rotation * turn;
+                // Add a local nod to the solved neck, including a live swim
+                // ribbon. Let the upper neck do most of the tilt.
+                if (nod != 0f || meal.tilt != 0f)
+                {
+                    float share = (i + 1f) / joints.Length;
+                    turn *= Quaternion.AngleAxis(nod * share, Vector3.right)
+                        * Quaternion.AngleAxis(meal.tilt * share * share, Vector3.up);
+                }
                 float portion = (float)i / (joints.Length - 1);
                 Vector3 cushion = Vector3.up * (.06f + .63f * portion)
                     + Vector3.forward * (.135f * portion);
@@ -390,7 +431,7 @@ namespace OtterLocomotion
         // A neck joint's turn, its share of the neck's turn full; of the bend off the upright chest, only neckRaise of
         // its share
         private Quaternion Neck(Quaternion full, float share) =>
-            Quaternion.Slerp(Quaternion.identity, raise, neckRaise * share) * Quaternion.Slerp(Quaternion.identity, Quaternion.Inverse(raise) * full, share);
+            Quaternion.Slerp(Quaternion.identity, raise, neckRaise * (1f - brace) * share) * Quaternion.Slerp(Quaternion.identity, Quaternion.Inverse(raise) * full, share);
 
         // Where the head joint would be, in the chest's space, with the neck turned by full, each joint its share as
         // LateUpdate sets them

@@ -176,8 +176,10 @@ namespace OtterLocomotion
                 arc.duration = Mathf.Max(.1f, standTime + Mathf.Lerp(.12f, rollInTime, back));
                 arc.carry = Mathf.Clamp(Vector3.Dot(body.velocity, arc.forward) * arc.duration, 0f, .85f * scale);
                 float run = entryRunBL * scale + .16f * arc.carry;
+                if (controls.Pickup && controls.Pickup.Treading)
+                    run = Mathf.Min(run, size * controls.Pickup.RiseRoom);
                 float dip = Mathf.Min(entryDipBL * scale, Mathf.Max(0f, chest.position.y - water.FloorY - .5f * size));
-                float rise = water.HeightAt(chest.position) + standHeight - chest.position.y;
+                float rise = water.HeightAt(chest.position) + standHeight + (controls.Pickup ? controls.Pickup.StandLift : 0f) - chest.position.y;
                 arc.first = new Vector2(.35f * run, 0f);
                 arc.middle = new Vector2(.68f * run, -2.4f * dip - .15f * rise);
                 arc.last = new Vector2(run, Mathf.Min(-.70f * dip, rise - .04f * size));
@@ -311,7 +313,10 @@ namespace OtterLocomotion
             }
             if (Weight <= 1e-3f || releaseTime > 0f) return;
             Vector3 drift = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
-            body.AddForce(-Weight * uprightDrag * drift.magnitude * drift, ForceMode.Force);
+            // The dock controller already prescribes the horizontal velocity.
+            // Applying the parking drag again feeds its error into the next chord.
+            if (!controls.Pickup || !controls.Pickup.Treading || FollowingArc)
+                body.AddForce(-Weight * uprightDrag * drift.magnitude * drift, ForceMode.Force);
             // Several physics steps can share a rendered frame.
             float t = FollowingArc ? Mathf.Clamp01((Time.fixedTime - arcStart) / arc.duration) : 0f;
             float tail = arc.swim ? .34f : .15f;
@@ -320,7 +325,7 @@ namespace OtterLocomotion
             if (buoyancy == null || !buoyancy.isActiveAndEnabled || water == null || chest == null) return;
             if (follow > 0f) FollowArc(t, follow * available);
             if (w <= 1e-3f) return;
-            float goal = buoyancy.SurfaceHeight + standHeight - (chest.position.y - body.position.y);
+            float goal = buoyancy.SurfaceHeight + standHeight + (controls.Pickup ? controls.Pickup.StandLift : 0f) - (chest.position.y - body.position.y);
             // two pushes a beat, the feet half a beat apart; held to the rise and fall rather than against it
             float rise = 0f, riseSpeed = 0f, riseAccel = 0f;
             if (limbs != null && limbs.isActiveAndEnabled && limbs.tread.enabled)

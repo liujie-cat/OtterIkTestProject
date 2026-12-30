@@ -55,7 +55,7 @@ namespace OtterLocomotion
             if (!held || interrupt || Busy || Target?.Gathered != true || !(AtSurface || AirWindow || PreparingJump)
                 || (AimPose == ThrowPose.Air && !AirWindow))
             {
-                if (held && controls.HoldingBall) waitForRelease = true;
+                if (held && controls.HoldingBall && !Busy) waitForRelease = true;
                 CancelAim();
                 return;
             }
@@ -112,6 +112,8 @@ namespace OtterLocomotion
 
         internal Vector3 FollowThrough(Vector3 start, Vector3 goal, Transform girdle, float length)
         {
+            // Let both paws settle from the swallow or the pocket fold.
+            if (CarryRelease > 0f) return Vector3.Lerp(goal, start, CarryRelease);
             float t = (Time.time - releasedAt) / .24f;
             if (t >= 1f) return goal;
             Vector3 send = girdle.InverseTransformDirection(releaseDirection) * (.22f * length);
@@ -181,12 +183,15 @@ namespace OtterLocomotion
             // Intersect the pointer with the wave at arrival. Refine the height
             // at the clamped splash point, even when the cursor is past the bank.
             float level = water.SurfaceY;
+            // A raised shell's screen centre projects past it on the water.
+            // Correct only the aim point. Range, cover and flight still apply.
+            int aimItem = PairUnderPointer(cam, pointer, true);
             Vector3 velocity = default;
             for (int i = 0; i < 4; i++)
             {
                 float depth = (level - ray.origin.y) / ray.direction.y;
                 if (depth <= 0f) return false;
-                Vector3 delta = Flat(ray.GetPoint(depth) - grip);
+                Vector3 delta = Flat((aimItem >= 0 ? balls[aimItem].Position : ray.GetPoint(depth)) - grip);
                 Vector3 aim = delta.normalized;
                 float drop = Mathf.Max(0f, grip.y - Target.Radius - level);
                 float reach = (horizontal + Vector3.Dot(carry, aim)) * FlightTime(fullUp, drop);
@@ -210,6 +215,7 @@ namespace OtterLocomotion
 
         void Release(ThrowArc arc)
         {
+            struckItem = false;
             projectile = Target;
             launch = arc.origin;
             flight = arc;
@@ -226,11 +232,33 @@ namespace OtterLocomotion
             CancelAim();
         }
 
+        bool struckItem;
+        void CheckImpact(Vector3 next)
+        {
+            if (struckItem) return;
+            int tool = System.Array.IndexOf(balls, projectile);
+            Vector3 from = projectile.Position, path = next - from;
+            int first = -1;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < balls.Length; ++i)
+            {
+                var item = balls[i];
+                if (item.Suspended || !CanPair(tool, i)) continue;
+                float t = Mathf.Clamp01(Vector3.Dot(item.Position - from, path) / Mathf.Max(1e-8f, path.sqrMagnitude));
+                float contact = item.Radius + projectile.Radius;
+                if (t >= nearest || (from + path * t - item.Position).sqrMagnitude > contact * contact) continue;
+                nearest = t;
+                first = i;
+            }
+            if (first >= 0) struckItem = ResolveHit(tool, first, balls[first].Position);
+        }
+
         void Fly()
         {
             float age = flight.Age;
             if (!flight.Trace(water, body, controls.contactLayers, casts, flightTime, age, out var hit))
             {
+                CheckImpact(flight.At(age));
                 projectile.FlyTo(flight.At(age));
                 flightTime = age;
                 markers.Trail(controls.PointerCamera, flight, age);
@@ -238,6 +266,7 @@ namespace OtterLocomotion
             }
 
             Vector3 p = hit.centre;
+            CheckImpact(p);
             Vector3 speed = flight.Speed(hit.time);
             if (!rebounded)
             {
@@ -246,9 +275,26 @@ namespace OtterLocomotion
             }
             if (hit.solid && !rebounded)
             {
+                int index = System.Array.IndexOf(balls, projectile);
+                if (Brittle(kinds[index])) ResolveHit(index, -1, p);
+                ThrownContact?.Invoke(index, p, speed);
                 // Lose most of the impulse at the bank and fall back into the river.
                 rebounded = true;
-                flight = new ThrowArc(p + hit.normal * .004f, Vector3.Reflect(speed, hit.normal) * .22f, projectile.Radius);
+                Vector3 start = p + hit.normal * .004f;
+                Vector3 rebound = Vector3.Reflect(speed, hit.normal) * .22f;
+                // A steep lob against a nearby bank can fall straight back
+                // across the muzzle. Limit horizontal travel on the return
+                // only, leaving the displayed first hit and vertical arc intact.
+                Vector3 toHead = Flat(controls.HeadPoint - start);
+                float closing = Vector3.Dot(rebound, toHead.normalized);
+                if (closing > 0f)
+                {
+                    float drop = Mathf.Max(0f, start.y - water.HeightAt(start) - projectile.Radius);
+                    float travel = closing * FlightTime(rebound.y, drop);
+                    float room = Mathf.Max(0f, toHead.magnitude - .24f * controls.BodyLength - projectile.Radius);
+                    if (travel > room) rebound -= Flat(rebound) * (1f - room / travel);
+                }
+                flight = new ThrowArc(start, rebound, projectile.Radius);
                 flightTime = 0f;
                 projectile.FlyTo(p);
                 markers.HideTrail();
@@ -259,6 +305,7 @@ namespace OtterLocomotion
             // the actual wave under the ball on this frame.
             p.y = water.HeightAt(p);
             projectile.Land(p + .74f * projectile.Radius * Vector3.up);
+            ThrownSplash?.Invoke(System.Array.IndexOf(balls, projectile), p);
             projectile = null;
             markers.HideTrail();
             BallSplash?.Invoke(p, speed);
