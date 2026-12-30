@@ -831,7 +831,7 @@ namespace OtterLocomotion
             }
             swimStepBL = Mathf.Min(swimPace * dt / length, 0.25f);
             // A backstroke turn stays afloat. Never inject a belly-down coil below the surface.
-            swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.FloorY - dive.floorClearance - SwimCurveDip) / length;
+            swimStepRoomBL = onBack || support > .01f ? 0f : (body.position.y - water.BedAt(body.position) - dive.floorClearance - SwimCurveDip) / length;
             Vector3 aim = machine.Selected ? swimAim : Vector3.zero;
             // Lean into cross-flow a little while the player actively steers. Feed the
             // existing curvature planner, so this can never bypass its joint limits.

@@ -47,7 +47,7 @@ namespace OtterLocomotion
 
         private float SampleWaterline()
         {
-            if (water.Surface == null) return water.SurfaceY;
+            if (water.Surface == null && water.Profile == null) return water.SurfaceY;
             if (!chest || !hip) return water.HeightAt(body.position);
             // Use the torso footprint at the physics position. A single short
             // ripple under the chest should not lift the full hull by itself.
