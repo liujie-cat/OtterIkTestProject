@@ -1,0 +1,17 @@
+{
+  "name": "untouched",
+  "mode": "downshift",
+  "seed": 1,
+  "frames": 150,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    }
+  ]
+}

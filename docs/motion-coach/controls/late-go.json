@@ -1,0 +1,66 @@
+{
+  "name": "late-go",
+  "mode": "downshift",
+  "seed": 1,
+  "frames": 868,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 90,
+      "keys": "W",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 94,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 204,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 368,
+      "keys": "S",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 372,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    }
+  ]
+}

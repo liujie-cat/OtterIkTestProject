@@ -1,0 +1,28 @@
+{
+  "id": "MC-WEB-PRONETOGETHER",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "web",
+    "part": "HL",
+    "frame": 311,
+    "start": 308,
+    "end": 311,
+    "score": 116.0921,
+    "detail": "左后肢蹼面相对小腿转过 116.1°，趾向单帧峰值 54.4°，发力权重 0.00 → 1.00",
+    "ticket": "MC-WEB-PRONETOGETHER",
+    "state": {
+      "pose": "Prone",
+      "gait": "ProneTogether",
+      "water": "right",
+      "keys": "",
+      "yaw": 24.0,
+      "roll": 0.0,
+      "dive": 0.0,
+      "gap": 0.6508653
+    },
+    "nearby": []
+  },
+  "count": 12,
+  "cases": 6,
+  "repeat": "重复出现（第 311 帧）"
+}

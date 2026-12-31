@@ -1,0 +1,33 @@
+{
+  "id": "MC-SKIN-V311",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "skin",
+    "part": "v311",
+    "frame": 241,
+    "start": 239,
+    "end": 244,
+    "score": 0.9195,
+    "detail": "FLRoot 附近顶点 311 的 6 个相邻三角面，参考面积 713.4 mm²，最低剩 8.0%，连续 6 帧低于 12%",
+    "ticket": "MC-SKIN-V311",
+    "state": {
+      "pose": "Prone",
+      "gait": "ProneTogether",
+      "water": "still",
+      "keys": "",
+      "yaw": 83.2,
+      "roll": 1.0,
+      "dive": 0.0,
+      "gap": 1.969597
+    },
+    "nearby": [
+      [
+        155,
+        "Shift:go|"
+      ]
+    ]
+  },
+  "count": 38,
+  "cases": 37,
+  "repeat": "重复出现（第 241 帧）"
+}

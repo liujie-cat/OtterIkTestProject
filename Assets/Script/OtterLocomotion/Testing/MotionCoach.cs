@@ -42,6 +42,7 @@ namespace OtterLocomotion.Testing
         Collider[] banks, hull;
         Rigidbody body;
         StreamWriter trace;
+        MotionProbes probes;
         Quaternion lastHead, lastChest;
         Vector3 lastRoot, lastRelative;
         float lastStation;
@@ -101,7 +102,9 @@ namespace OtterLocomotion.Testing
             control.InputOverride = this;
             control.Control += Event;
             trace = new StreamWriter(output + ".csv");
-            trace.WriteLine("frame,keys,yaw,water,event,gear,pose,gait,roll,lookout,dive,jump,hand,aim,ready,flight,x,y,z,heading,axis,spine,side,depth,step,headStep,headDeg,chestDeg,gap,overlap,flowX,flowZ,rollDeg,stroke,wallGap,blocked,postureBusy,trackPitch,pitch,twist,tilt,speedAlong,trackYaw,rootYaw,jumpWave,surfacePose");
+            probes = new MotionProbes(root, chest, hip, head, trace);
+            trace.Write("frame,keys,yaw,water,event,gear,pose,gait,roll,lookout,dive,jump,hand,aim,ready,flight,x,y,z,heading,axis,spine,side,depth,step,headStep,headDeg,chestDeg,gap,overlap,flowX,flowZ,rollDeg,stroke,wallGap,blocked,postureBusy,trackPitch,pitch,twist,tilt,speedAlong,trackYaw,rootYaw,jumpWave,surfacePose");
+            probes.Header();
             Apply(trial.steps[0]);
         }
 
@@ -188,6 +191,7 @@ namespace OtterLocomotion.Testing
                 if (fields[i] is string) trace.Write("\"" + value.Replace("\"", "\"\"") + "\"");
                 else trace.Write(value);
             }
+            probes.Measure();
             trace.WriteLine();
             lastStation = rider.Path.Travelled;
             lastRoot = pos;
@@ -248,6 +252,7 @@ namespace OtterLocomotion.Testing
         void OnDestroy()
         {
             if (control) control.Control -= Event;
+            probes?.Dispose();
             trace?.Dispose();
         }
     }

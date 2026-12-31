@@ -138,13 +138,23 @@ def variations(seed, count):
                     water, yaw, jitter, wall, turn, rng.randrange(35, 116))
 
 
-def inspect(plan, path):
+def inspect(plan, path, *, allow_legacy=False):
     from review import evaluate, read_trace
+    from body_review import FIELDS, analyze
+    from tickets import attach
     rows = read_trace(path, plan["frames"])
     result = evaluate(plan, rows)
+    result["body"] = bool(FIELDS.intersection(rows[0]))
+    if result["body"] or not allow_legacy:
+        result["issues"].extend(analyze(rows))
+    attach(result, rows)
     result["plan"] = plan
     result["tracks"] = {key: [round(r[key], 3) for r in rows]
                         for key in ("error", "side", "depth", "chestDeg", "headDeg", "gap", "overlap")}
+    if result["body"]:
+        for k in ("hipDeg", "torsoDeg", "skinRatio", "HLWebStep", "HRWebStep",
+                  "FLAngle", "FRAngle", "HLAngle", "HRAngle", "HLReach", "HRReach"):
+            result["tracks"][k] = [round(r[k], 4) for r in rows]
     result["events"] = [[int(r["frame"]), r["event"]] for r in rows if r["event"]]
     return result
 
@@ -156,6 +166,7 @@ def main():
     parser.add_argument("--seed", type=int, default=83)
     parser.add_argument("--extra", type=int, default=0, help="Add N generated chains to the fixed checks")
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--compare", type=Path, help="Check representative ticket windows against a second capture directory")
     parser.add_argument("--film", action="store_true", help="Capture 30 fps PNGs for a single replay")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--replay", type=Path, help="Replay a saved input JSON")
@@ -192,10 +203,13 @@ def main():
             if args.read:
                 path = out / (name + ".csv")
                 path.write_bytes((args.read / path.name).read_bytes())
+                log = (args.read / path.name).with_suffix(".log")
+                if log.is_file():
+                    path.with_suffix(".log").write_bytes(log.read_bytes())
                 path.with_suffix(".json").write_text(json.dumps(plan, indent=2), encoding="utf8")
             else:
                 path = play(plan, exe, out, args.film)
-            result = inspect(plan, path)
+            result = inspect(plan, path, allow_legacy=bool(args.read))
             flags = ", ".join(f"{i['rule']}@{i['frame']}" for i in result["issues"])
             print(name, flags or "PASS", flush=True)
             return result
@@ -206,6 +220,9 @@ def main():
 
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, plans))
+    from tickets import export
+    tickets = export(results, out, args.compare)
+    print(f"{len(tickets)} candidate groups. Full body traces: {sum(bool(r.get('body')) for r in results)}/{len(results)}.")
     compact = [{k: v for k, v in r.items() if k not in ("tracks", "plan")} for r in results]
     (out / "results.json").write_text(json.dumps(compact, indent=2, ensure_ascii=False), encoding="utf8")
     template = Path(__file__).with_name("report.html").read_text(encoding="utf8")

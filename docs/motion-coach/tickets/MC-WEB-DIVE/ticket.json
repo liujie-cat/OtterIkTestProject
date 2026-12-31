@@ -1,0 +1,33 @@
+{
+  "id": "MC-WEB-DIVE",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "web",
+    "part": "HL",
+    "frame": 515,
+    "start": 512,
+    "end": 515,
+    "score": 128.6563,
+    "detail": "左后肢蹼面相对小腿转过 128.7°，趾向单帧峰值 78.7°，发力权重 0.00 → 1.00",
+    "ticket": "MC-WEB-DIVE",
+    "state": {
+      "pose": "Prone",
+      "gait": "ProneTogether",
+      "water": "left",
+      "keys": "",
+      "yaw": 115.9061,
+      "roll": 0.0,
+      "dive": 0.1598716,
+      "gap": 0.3414763
+    },
+    "nearby": [
+      [
+        451,
+        "Dive:|"
+      ]
+    ]
+  },
+  "count": 4,
+  "cases": 2,
+  "repeat": "重复出现（第 515 帧）"
+}

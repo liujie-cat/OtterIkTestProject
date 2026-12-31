@@ -26,14 +26,14 @@ footer{font-size:13px;color:#a7bdc3}summary{cursor:pointer}details{margin-top:8p
 <div class="layout">
 <aside><select id="filter" aria-label="筛选"><option value="all">全部组合</option><option value="flag">只看需复查</option></select><div id="list"></div></aside>
 <article><div class="bar"><h2 id="title"></h2><div id="links"></div></div>
-<div id="meta"></div><div id="issues"></div>
+<div id="meta"></div><div id="issues"></div><div id="tickets"></div>
 <div id="charts"></div>
 <div class="bar"><span id="stamp"></span><span id="state"></span></div>
 <input id="scrub" type="range" min="0" step="1" aria-label="选择帧">
 <div id="events"></div><div id="actual"></div><details><summary>怎么看这些曲线</summary>
 <p class="dim">在曲线上移动指针或用方向键逐帧查看。浅色区间为航向稳定的翻身，灰色区间伴随主动转向、入水或起跳。点翻身标签跳到动作中段，点异常跳到对应帧。</p>
 <p class="dim">偏航取胸骨纵轴与目标朝向的夹角，横移是头相对胸在航向横轴上的位移。标签显示整段极差。角度较大的转向不参与直线回摆判定。D 代表空格，L 代表鼠标左键。</p></details>
-</article></div><footer>选中案例的 JSON 保存了完整输入。用 --replay 传入该文件重跑，附加 --film 可保存实机画面。自动检查用于筛选值得回看的片段，不能替代对动作的审美判断。</footer></main>
+</article></div><footer>选中案例的 JSON 保存了完整输入。用 --replay 传入该文件重跑，附加 --film 可保存实机画面。候选现象需要人工复核。请在对应的 GitHub Issue 里讨论是否符合设计，并附反例或录帧编号。</footer></main>
 <script>
 const trials=/*DATA*/;
 const $=id=>document.getElementById(id), issue=t=>t.error||t.issues.length, svgNS="http://www.w3.org/2000/svg";
@@ -46,7 +46,7 @@ function button(parent,text,act,cls=""){let b=document.createElement("button");b
 function shape(parent,type,props){let s=document.createElementNS(svgNS,type);for(let [k,v] of Object.entries(props))s.setAttribute(k,v);parent.append(s);return s}
 function show(t){
  for(let b of $("list").children)b.setAttribute("aria-current",b.dataset.name===t.name);
- for(let key of ["issues","events","meta","links","charts","state","stamp","actual"])$(key).replaceChildren();
+ for(let key of ["issues","events","meta","links","charts","state","stamp","actual","tickets"])$(key).replaceChildren();
  $("title").textContent=modes[t.plan.mode]+"　"+t.name;
  for(let ext of ["json","csv"]){let a=document.createElement("a");a.href="./"+t.name+"."+ext;a.textContent=ext.toUpperCase();$("links").append("　",a)}
  $("scrub").hidden=!!t.error;
@@ -61,8 +61,21 @@ function show(t){
  }
  $("scrub").max=n;$("scrub").oninput=e=>seek(+e.target.value);
  for(let r of t.rolls)button($("meta"),(r.pose==="Supine"?"仰泳":"俯泳")+(r.steady?"　"+r.yaw+"° / "+r.mm+" mm":"　转向或复合动作"),()=>seek(Math.floor((r.start+r.end)/2)),"tag "+(r.steady?"mint":"dim"));
- for(let i of t.issues)button($("issues"),i.rule+"　"+i.frame+" 帧　"+i.detail,()=>seek(i.frame),"warn");
+ for(let i of t.issues)button($("issues"),i.frame+" 帧　"+i.detail,()=>seek(i.frame),"warn");
+ if(!t.body)$("tickets").textContent="旧版记录，缺少四肢、胸髋与蒙皮采样。";
+ else if(t.issues.length)$("tickets").append("待复核记录　");
+ for(const id of new Set(t.issues.map(i=>i.ticket))){
+  const link=document.createElement("a");link.textContent=id;link.href="./tickets/"+id+"/README.md";$("tickets").append(link,"　");
+ }
  const visible=tracks.slice();
+ const flagged=(...names)=>t.issues.some(i=>names.includes(i.rule));
+ if(t.body){
+  visible.push(["torsoDeg","胸相对髋的单帧转角","°",1,"#a5e3fa"]);
+  if(flagged("skin"))visible.push(["skinRatio","最小局部面积占参考面积","%",100,"#f3b798"]);
+  if(flagged("web"))for(const side of ["HL","HR"])visible.push([side+"WebStep",(side==="HL"?"左":"右")+"蹼相对小腿的单帧转角","°",1,"#c8caf9"]);
+  if(flagged("opposite","bendPlane"))for(const side of new Set(t.issues.filter(i=>["opposite","bendPlane"].includes(i.rule)).map(i=>i.part)))visible.push([side+"Angle",side+" 关节内角","°",1,"#8de7be"]);
+  if(flagged("reach","phase"))for(const side of ["HL","HR"])visible.push([side+"Reach",side+" 伸展率","%",100,"#8de7be"]);
+ }
  if(t.issues.some(i=>i.rule==="headDeg"))visible.push(["headDeg","头部单帧转角","°",1,"#f1c1ef"]);
  if(t.plan.wall>0||t.issues.some(i=>i.rule==="overlap"))visible.push(["gap","身体中心距最近障碍"," cm",100,"#b8cff9"],["overlap","碰撞体重叠"," mm",1000,"#ffa381"]);
  for(let [key,label,unit,mult,color] of visible){

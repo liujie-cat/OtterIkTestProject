@@ -1,0 +1,28 @@
+{
+  "id": "MC-BENDPLANE-FORE-SUPINE",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "bendPlane",
+    "part": "FR",
+    "frame": 526,
+    "start": 522,
+    "end": 526,
+    "score": 110.9529,
+    "detail": "右前肢弯向转过 111.0°，近端至末端方向仅变 6.3°，内角 126.4° → 106.2°",
+    "ticket": "MC-BENDPLANE-FORE-SUPINE",
+    "state": {
+      "pose": "Supine",
+      "gait": "SupineAlternate",
+      "water": "up",
+      "keys": "",
+      "yaw": 24.0,
+      "roll": 0.0,
+      "dive": 0.0,
+      "gap": 1.029562
+    },
+    "nearby": []
+  },
+  "count": 18,
+  "cases": 17,
+  "repeat": "重复出现（第 526 帧）"
+}

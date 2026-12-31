@@ -1,0 +1,101 @@
+{
+  "name": "mix-173-007-throw",
+  "mode": "throw",
+  "seed": 71579,
+  "frames": 808,
+  "wall": 0,
+  "pickup": true,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 24,
+      "keys": "Q",
+      "yaw": 0,
+      "water": "still",
+      "stone": true
+    },
+    {
+      "at": 40,
+      "keys": "QL",
+      "yaw": 0,
+      "water": "still",
+      "stone": true
+    },
+    {
+      "at": 41,
+      "keys": "Q",
+      "yaw": 0,
+      "water": "still",
+      "stone": true
+    },
+    {
+      "at": 45,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 210,
+      "keys": "",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 218,
+      "keys": "W",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 222,
+      "keys": "",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 295,
+      "keys": "W",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 299,
+      "keys": "",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 478,
+      "keys": "Q",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 713,
+      "keys": "QL",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 714,
+      "keys": "",
+      "yaw": -47,
+      "water": "down",
+      "stone": false
+    }
+  ]
+}

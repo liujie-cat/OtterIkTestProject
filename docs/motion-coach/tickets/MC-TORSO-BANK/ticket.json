@@ -1,0 +1,28 @@
+{
+  "id": "MC-TORSO-BANK",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "torso",
+    "part": "spine",
+    "frame": 664,
+    "start": 663,
+    "end": 664,
+    "score": 25.4411,
+    "detail": "髋部转动 26.3°，胸部 1.5°，胸相对髋转动 25.4°",
+    "ticket": "MC-TORSO-BANK",
+    "state": {
+      "pose": "Prone",
+      "gait": "ProneTogether",
+      "water": "down",
+      "keys": "",
+      "yaw": 165.0,
+      "roll": 0.0,
+      "dive": 0.0,
+      "gap": 0.3437834
+    },
+    "nearby": []
+  },
+  "count": 4,
+  "cases": 4,
+  "repeat": "重复出现（第 664 帧）"
+}
