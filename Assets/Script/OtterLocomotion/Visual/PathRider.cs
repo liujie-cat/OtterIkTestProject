@@ -992,6 +992,10 @@ namespace OtterLocomotion
                     surfaceJoinRoll = Mathf.DeltaAngle(roll - bank, incoming.roll);
                     surfaceJoinRollRate = Mathf.Clamp(incoming.Twist * speed * Mathf.Rad2Deg, -90f, 90f);
                 }
+                // Entry time can expire against a bank without adding a single
+                // station. The pelvis reads a chord spanning both sides of this
+                // seam. Spread ownership over at least that chord's length.
+                surfacePose = Mathf.Min(surfacePose, incoming.surfacePose + step / (2f * HipHalfSpan));
                 float u = swim.RibbonEntryProgress;
                 w = Mathf.Lerp(surfaceJoinWeight, w, surfacePose);
                 height += SwimTrajectoryHandoff.Carry(surfaceJoinHeight, surfaceJoinHeightRate, u);
@@ -1162,7 +1166,14 @@ namespace OtterLocomotion
             {
                 PathPoint anchor = path.Present;
                 anchor.position = chest;
-                if (!chest.Equals(path.Present.position)) path.AnchorWithPose(anchor, path.PastLength);
+                // At a bank a heading correction over a millimetre of
+                // travel is not the curvature to carry into a whole roll.
+                // Preserve the pose and history, bound the incoming tangent
+                // derivative by the same turn radius as the new maneuver.
+                float limit = 1f / Mathf.Max(.001f, maneuver.minRadiusBL * BodyLength);
+                bool overBent = cruiseFlip && anchor.turn.sqrMagnitude > limit * limit;
+                if (overBent) anchor.turn = Vector3.ClampMagnitude(anchor.turn, limit);
+                if (overBent || !chest.Equals(path.Present.position)) path.AnchorWithPose(anchor, path.PastLength);
             }
             else if (!fromDolphin) path.Shift(chest - path.Present.position);
             maneuverEntryWeight = path.Present.weight;
@@ -1571,9 +1582,11 @@ namespace OtterLocomotion
 
         // Short render chords can contain a whole heave tick. Read the hip's local
         // direction over a small stretch of travelled ribbon, not one recorded frame.
+        private float HipHalfSpan => Mathf.Max(.001f, .08f * (SwimControls?.RibbonLength ?? BodyLength));
+
         private Vector3 SurfaceHipAxis(float shownAt)
         {
-            float span = 0.055f * (SwimControls?.RibbonLength ?? BodyLength);
+            float span = HipHalfSpan;
             return path.SamplePose(Mathf.Min(shownAt, laidAt[0] + span)).position - path.SamplePose(laidAt[0] - span).position;
         }
 

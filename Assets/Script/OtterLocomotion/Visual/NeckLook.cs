@@ -335,6 +335,7 @@ namespace OtterLocomotion
             // supplies the downward glance, so don't double the neck curl.
             float nod = meal.nod + (selection ? 14f * selection.ChestGlance * (1f - meal.lift) : 0f);
             Quaternion before = Quaternion.identity;
+            float chinTuck = 0f;
             Vector3 at = restPosition[0];
             for (int i = 0; i < joints.Length; i++)
             {
@@ -358,6 +359,8 @@ namespace OtterLocomotion
                     + Vector3.forward * (.135f * portion);
                 joints[i].SetPositionAndRotation(chest.TransformPoint(at + cushion * neckSlide),
                     chest.rotation * turn * restRotation[i]);
+                if (i == joints.Length - 1)
+                    chinTuck = (Quaternion.Inverse(before) * (turn * Vector3.up)).z;
                 before = turn;
             }
             haveWorld = true;
@@ -368,7 +371,12 @@ namespace OtterLocomotion
                 Vector3 axis = before * Vector3.up;
                 float bend = Vector3.Angle(Vector3.up, axis);
                 float ventral = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .55f, axis.z));
-                ThroatCompression = ventral * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(32f, 134f, bend));
+                // Looking out can concentrate almost all the bend at the
+                // skull. Support the bib as the chin approaches the neck,
+                // even when the whole neck is only moderately curved.
+                float curl = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(32f, 134f, bend));
+                float localFold = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.70f, .90f, chinTuck));
+                ThroatCompression = ventral * Mathf.Lerp(curl, 1f, .4f * localFold);
                 skin.SetBlendShapeWeight(throatFold, 100f * ThroatCompression);
             }
             if (ribbonPose > 0f)

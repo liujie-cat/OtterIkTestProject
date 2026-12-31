@@ -55,6 +55,7 @@ namespace OtterLocomotion
         /// <summary>Lays each joint's roll at once as it is asked, neither eased onto nor taken from the joint ahead: as
         /// the swim path rolls the body over along it.</summary>
         public bool ExactRoll { get; set; }
+        private bool hasRoll;
 
         /// <summary>Lays a joint turned to a rotation in the shadows' root space, the providers' turns on top, until
         /// ClearBase.</summary>
@@ -110,12 +111,16 @@ namespace OtterLocomotion
                     if (!ExactRoll) rollTo = Mathf.LerpAngle(rollTo, roll[i + 1], rollFlexibility);
                 }
                 turn[i] = Quaternion.Slerp(turn[i], turnTo, turnAlpha);
-                roll[i] = ExactRoll ? rollTo : Mathf.LerpAngle(roll[i], rollTo, rollAlpha);
+                // At spawn there is no preceding swim pose. Starting a supine
+                // chain at zero would unwind it over several frames and then
+                // snap the unfinished turn when a stroke takes ownership.
+                roll[i] = !hasRoll || ExactRoll ? rollTo : Mathf.LerpAngle(roll[i], rollTo, rollAlpha);
 
                 Quaternion asked = turn[i] * Quaternion.Euler(0f, 0f, roll[i]);
                 shadows[i].localRotation = based[i] ? basePose[i] * asked : asked;
                 if (i < n - 1) shadows[i].position = shadows[i + 1].position + shadows[i + 1].rotation * segment[i];
             }
+            hasRoll = true;
         }
 
         // what the providers ask of a joint: its turn and its roll (deg)
