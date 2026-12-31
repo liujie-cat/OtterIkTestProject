@@ -1,0 +1,33 @@
+{
+  "id": "MC-SKIN-V122",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "skin",
+    "part": "v122",
+    "frame": 123,
+    "start": 118,
+    "end": 123,
+    "score": 0.8966,
+    "detail": "FREnd 附近顶点 122 的 6 个相邻三角面，参考面积 641.8 mm²，最低剩 10.3%，连续 6 帧低于 12%",
+    "ticket": "MC-SKIN-V122",
+    "state": {
+      "pose": "Supine",
+      "gait": "Rest",
+      "water": "still",
+      "keys": "",
+      "yaw": 0.0,
+      "roll": 0.0,
+      "dive": 0.0,
+      "gap": 1.959189
+    },
+    "nearby": [
+      [
+        40,
+        "Select:|"
+      ]
+    ]
+  },
+  "count": 1,
+  "cases": 1,
+  "repeat": "重复出现（第 123 帧）"
+}

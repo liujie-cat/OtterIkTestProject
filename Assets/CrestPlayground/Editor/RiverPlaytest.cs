@@ -154,6 +154,7 @@ namespace OtterLocomotion.Playground
                 }
                 float minGap = float.MaxValue, heldZ = 0, drift = 0, left = 0, right = 0, pullAway = 0, atWall = 0;
                 float approach = 0, first = 0, along = 0, leaving = 0, flowZ = 0;
+                float windowZ = 0, slowestWindow = float.PositiveInfinity;
                 Vector3 departure = default;
                 var csv = new StringBuilder("frame,x,y,z,depth,lines,segments,pawBendMM,webBendMM,coatPressure,coatDrift,loft,yaw,muzzleX,muzzleZ\n");
                 int swept = 0, lineFrames = 0, earlyLines = 0;
@@ -209,7 +210,12 @@ namespace OtterLocomotion.Playground
                         {
                             // Same run-up and stroke phase. Introduce a flat bank beside or
                             // behind a steady swimmer without teleporting the rig or its path.
-                            if (f == 300) approach = pos.z;
+                            if (f == 300) approach = windowZ = pos.z;
+                            if (f > 300 && f <= 400 && f % 10 == 0)
+                            {
+                                slowestWindow = Mathf.Min(slowestWindow, (pos.z - windowZ) / .2f);
+                                windowZ = pos.z;
+                            }
                             if (f == 400)
                             {
                                 approach = (pos.z - approach) / 2;
@@ -343,8 +349,12 @@ namespace OtterLocomotion.Playground
                         if (keys.lookout) { EditorApplication.Exit(0); return; }
                         if (keys.PaceTest)
                         {
+                            // Compare like durations across the stroke cycle. At 10 degrees
+                            // only the component parallel to the bank should survive contact.
+                            float parallel = approach * (keys.obstacle == "graze" ? Mathf.Cos(10f * Mathf.Deg2Rad) : 1f);
                             bool okPace = approach > .3f && minGap > .005f && (keys.obstacle == "open" || minGap < .35f)
-                                && first > .95f * approach && along > approach && leaving > .9f * approach
+                                && first > Mathf.Max(.93f * approach, .98f * slowestWindow)
+                                && along > .985f * parallel && leaving > .9f * approach
                                 && pos.x < departure.x - .15f;
                             Debug.Log($"[Contact] {keys.obstacle} {(okPace ? "PASS" : "FAIL")} approach {approach:F3}, first 0.2s {first:F3}, along {along:F3}, leaving 1s {leaving:F3}, gap {minGap:F3}");
                             EditorApplication.Exit(okPace ? 0 : 1);

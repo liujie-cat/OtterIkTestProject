@@ -833,6 +833,10 @@ namespace OtterLocomotion
             lastChannelLevel = ChannelLevel;
             lastWaterline = Waterline;
             if (JumpActive || blendingJumpHeave) return;
+            // The last maneuver tick already wrote this stroke. During its
+            // interpolation Lay still reads the exit from Past. A free wave
+            // here would insert a backwards chord before SteerRibbon runs.
+            if (trailing && ribbonReturnPace > 0f && Time.fixedTime == ribbonReturnAt) return;
             bool curve = swim != null && swim.RibbonSteering;
             bool backstroke = swim != null && swim.BackstrokeSteering;
             bool picking = swim && swim.SwimmingToBall;
@@ -853,11 +857,7 @@ namespace OtterLocomotion
             Vector3 currentVelocity = Current;
             if (!fresh && following)
             {
-                Vector3 forward = Heading * strokeStep;
-                Vector3 carry = went - forward;
-                path.Shift(carry);
-                centre += carry;
-                went = moved = forward;
+                went = moved = CarryStroke(went, strokeStep);
             }
             float travel = fresh ? 0f : moved.magnitude / Stride, t = Time.time, dt = Mathf.Max(1e-4f, Time.deltaTime);
             float beat = Mathf.Repeat(animator.FlukePhaseAt(t + 0.01f) - animator.FlukePhaseAt(t), 1f) / 0.01f;
@@ -915,9 +915,27 @@ namespace OtterLocomotion
             // slides across the ball. Feeding that final lateral reach into the
             // spine would swing the muzzle into the ball just before contact.
             bool contact = following && (swim.Blocked || picking);
+            if (!fresh && contact && !picking)
+            {
+                // At a wall, any lift unsupported by forward strokes moves the
+                // whole ribbon. Do this even on zero-step frames, otherwise the
+                // next millimetre of travel inherits the entire ascent.
+                if (curve && step <= 1e-6f) CarryLift(chest.y, 0f);
+                // A previous roll can drain through the hips in place. Never
+                // fake horizontal travel or spend distance twice while sliding.
+                if (trailing)
+                {
+                    float slack = Mathf.Max(0f, Cruise * dt - step);
+                    if (slack > 0f)
+                    {
+                        path.Settle(180f * slack / BodyLength);
+                        maneuverEnded -= slack;
+                    }
+                }
+            }
             if (!fresh && (!following || contact || backstroke) && !leavingTurnover)
             {
-                Vector3 current = Flat(centreFrame * Vector3.forward);
+                Vector3 current = Flat(contact ? path.Present.Ahead : centreFrame * Vector3.forward);
                 // A stationary or wall-supported pivot carries the recorded spine with it.
                 Quaternion carry = CarryHeadingTurn(current, Heading, step, turnRadiusBL * BodyLength);
                 if (Quaternion.Angle(Quaternion.identity, carry) > 1e-4f)
@@ -987,10 +1005,14 @@ namespace OtterLocomotion
                     path.Settle((1f - travelShare) * 140f * dt);
                     // Only heave supported by forward travel should pitch
                     // the spine during a nearly stationary reach.
-                    float rise = height - centre.y;
-                    float lift = rise - Mathf.Clamp(rise, -.4f * step, .4f * step);
-                    path.Shift(Vector3.up * lift);
-                    centre.y += lift;
+                    CarryLift(height, .4f * step);
+                }
+                else if (contact)
+                {
+                    // Apply the limit after the entry seam has contributed its
+                    // height. The seam can outlive the last forward stroke.
+                    float angle = height < centre.y ? swim.dive.descendDeg : swim.dive.riseDeg;
+                    CarryLift(height, step * Mathf.Tan(Mathf.Clamp(angle, 1f, 80f) * Mathf.Deg2Rad));
                 }
             }
             if (fresh)
@@ -1031,8 +1053,7 @@ namespace OtterLocomotion
             // At a bank the hull can heave without forward travel. The
             // measured tangent retains its heading at zero horizontal step.
             // Normalising the vertical residual would aim the chest at the bed.
-            if (measured > 0.99f)
-                going = SurfaceTravelTangent(next, chord);
+            if (measured > 0.99f) going = SurfaceTravelTangent(next, chord);
             else if (chord.sqrMagnitude > 1e-10f) going = chord.normalized;
             roll -= bank;
             Quaternion frame = (curve ? SurfaceFrame(going, Heading) : PathPoint.Facing(going, false, present.Level))
@@ -1641,6 +1662,27 @@ namespace OtterLocomotion
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        private void CarryLift(float height, float allowed)
+        {
+            float rise = height - centre.y;
+            float lift = rise - Mathf.Clamp(rise, -allowed, allowed);
+            if (lift == 0f) return;
+            path.Shift(Vector3.up * lift);
+            centre.y += lift;
+        }
+
+        // Current, sideways slip and contacts translate the trail. Only a
+        // through-water stroke can add a new forward tangent, including when
+        // handing a landing back to ordinary ribbon steering.
+        private Vector3 CarryStroke(Vector3 displacement, float stroke)
+        {
+            Vector3 forward = Heading * stroke;
+            Vector3 carry = Flat(displacement) - forward;
+            path.Shift(carry);
+            centre += carry;
+            return forward;
+        }
 
         private Vector3 SurfaceTravelTangent(Vector3 next, Vector3 step)
         {

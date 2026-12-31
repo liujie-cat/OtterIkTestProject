@@ -1,0 +1,129 @@
+{
+  "name": "mix-83-010-combo",
+  "mode": "combo",
+  "seed": 6702,
+  "frames": 858,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 40,
+      "keys": "W",
+      "yaw": 0,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 44,
+      "keys": "",
+      "yaw": 0,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 204,
+      "keys": "",
+      "yaw": 47,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 358,
+      "keys": "F",
+      "yaw": 47,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 362,
+      "keys": "",
+      "yaw": 47,
+      "water": "right",
+      "stone": false
+    },
+    {
+      "at": 379,
+      "keys": "",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 451,
+      "keys": "D",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 455,
+      "keys": "",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 496,
+      "keys": "S",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 500,
+      "keys": "",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 596,
+      "keys": "S",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 600,
+      "keys": "",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 611,
+      "keys": "D",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    },
+    {
+      "at": 615,
+      "keys": "",
+      "yaw": 115.90608405943776,
+      "water": "left",
+      "stone": false
+    }
+  ]
+}

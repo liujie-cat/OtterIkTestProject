@@ -1,0 +1,66 @@
+{
+  "name": "mix-173-011-downshift",
+  "mode": "downshift",
+  "seed": 17738,
+  "frames": 873,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 40,
+      "keys": "W",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 44,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 204,
+      "keys": "",
+      "yaw": 83.2,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 373,
+      "keys": "S",
+      "yaw": 83.2,
+      "water": "still",
+      "stone": false
+    },
+    {
+      "at": 377,
+      "keys": "",
+      "yaw": 83.2,
+      "water": "still",
+      "stone": false
+    }
+  ]
+}

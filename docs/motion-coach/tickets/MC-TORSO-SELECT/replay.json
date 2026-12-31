@@ -1,0 +1,73 @@
+{
+  "name": "landing-bank",
+  "mode": "jump",
+  "seed": 17517,
+  "frames": 800,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 40,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 44,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 210,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 266,
+      "keys": "WE",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 267,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 490,
+      "keys": "",
+      "yaw": -124.919,
+      "water": "down",
+      "stone": false
+    }
+  ]
+}

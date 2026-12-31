@@ -1,0 +1,80 @@
+{
+  "name": "mix-83-022-flip",
+  "mode": "flip",
+  "seed": 69746,
+  "frames": 862,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 40,
+      "keys": "W",
+      "yaw": 0,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 44,
+      "keys": "",
+      "yaw": 0,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 204,
+      "keys": "",
+      "yaw": 24,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 362,
+      "keys": "F",
+      "yaw": 24,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 366,
+      "keys": "",
+      "yaw": 24,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 589,
+      "keys": "F",
+      "yaw": 24,
+      "water": "up",
+      "stone": false
+    },
+    {
+      "at": 593,
+      "keys": "",
+      "yaw": 24,
+      "water": "up",
+      "stone": false
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "id": "MC-TORSO-SELECT",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "torso",
+    "part": "spine",
+    "frame": 41,
+    "start": 40,
+    "end": 41,
+    "score": 24.1042,
+    "detail": "髋部转动 27.6°，胸部 3.5°，胸相对髋转动 24.1°",
+    "ticket": "MC-TORSO-SELECT",
+    "state": {
+      "pose": "Supine",
+      "gait": "SupineAlternate",
+      "water": "down",
+      "keys": "W",
+      "yaw": 0.0,
+      "roll": 0.0,
+      "dive": 0.0,
+      "gap": 1.958647
+    },
+    "nearby": [
+      [
+        40,
+        "Select:|Shift:go|"
+      ]
+    ]
+  },
+  "count": 61,
+  "cases": 61,
+  "repeat": "重复出现（第 41 帧）"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "MC-SKIN-V70",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "skin",
+    "part": "v70",
+    "frame": 674,
+    "start": 672,
+    "end": 677,
+    "score": 0.9116,
+    "detail": "FRRoot 附近顶点 70 的 6 个相邻三角面，参考面积 713.4 mm²，最低剩 8.8%，连续 6 帧低于 12%",
+    "ticket": "MC-SKIN-V70",
+    "state": {
+      "pose": "Prone",
+      "gait": "ProneTogether",
+      "water": "up",
+      "keys": "",
+      "yaw": 24.0,
+      "roll": 1.0,
+      "dive": 0.0,
+      "gap": 0.5194521
+    },
+    "nearby": []
+  },
+  "count": 2,
+  "cases": 2,
+  "repeat": "重复出现（第 674 帧）"
+}

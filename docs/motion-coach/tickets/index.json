@@ -1,0 +1,122 @@
+[
+  {
+    "id": "MC-BENDPLANE-FORE-PRONE",
+    "title": "关节弯向快速变化",
+    "category": "joints",
+    "example": "mix-83-017-combo",
+    "frame": 490,
+    "cases": 4,
+    "count": 4,
+    "repeat": "重复出现（第 489 帧）"
+  },
+  {
+    "id": "MC-BENDPLANE-FORE-SUPINE",
+    "title": "关节弯向快速变化",
+    "category": "joints",
+    "example": "mix-83-022-flip",
+    "frame": 526,
+    "cases": 17,
+    "count": 18,
+    "repeat": "重复出现（第 526 帧）"
+  },
+  {
+    "id": "MC-SKIN-V1169",
+    "title": "局部蒙皮面积收缩",
+    "category": "skin",
+    "example": "flip",
+    "frame": 524,
+    "cases": 10,
+    "count": 14,
+    "repeat": "重复出现（第 526 帧）"
+  },
+  {
+    "id": "MC-SKIN-V122",
+    "title": "局部蒙皮面积收缩",
+    "category": "skin",
+    "example": "mix-173-007-throw",
+    "frame": 123,
+    "cases": 1,
+    "count": 1,
+    "repeat": "重复出现（第 123 帧）"
+  },
+  {
+    "id": "MC-SKIN-V184",
+    "title": "局部蒙皮面积收缩",
+    "category": "skin",
+    "example": "mix-173-008-flip",
+    "frame": 496,
+    "cases": 52,
+    "count": 88,
+    "repeat": "重复出现（第 497 帧）"
+  },
+  {
+    "id": "MC-SKIN-V1923",
+    "title": "局部蒙皮面积收缩",
+    "category": "skin",
+    "example": "mix-83-026-lookout",
+    "frame": 461,
+    "cases": 8,
+    "count": 8,
+    "repeat": "重复出现（第 461 帧）"
+  },
+  {
+    "id": "MC-SKIN-V311",
+    "title": "局部蒙皮面积收缩",
+    "category": "skin",
+    "example": "mix-173-011-downshift",
+    "frame": 241,
+    "cases": 37,
+    "count": 38,
+    "repeat": "重复出现（第 241 帧）"
+  },
+  {
+    "id": "MC-SKIN-V70",
+    "title": "局部蒙皮面积收缩",
+    "category": "skin",
+    "example": "mix-83-022-flip",
+    "frame": 674,
+    "cases": 2,
+    "count": 2,
+    "repeat": "重复出现（第 674 帧）"
+  },
+  {
+    "id": "MC-TORSO-BANK",
+    "title": "胸髋转动不同步",
+    "category": "coordination",
+    "example": "wall-rise",
+    "frame": 664,
+    "cases": 4,
+    "count": 4,
+    "repeat": "重复出现（第 664 帧）"
+  },
+  {
+    "id": "MC-TORSO-SELECT",
+    "title": "胸髋转动不同步",
+    "category": "coordination",
+    "example": "landing-bank",
+    "frame": 41,
+    "cases": 61,
+    "count": 61,
+    "repeat": "重复出现（第 41 帧）"
+  },
+  {
+    "id": "MC-WEB-DIVE",
+    "title": "脚蹼快速翻面",
+    "category": "flippers",
+    "example": "mix-83-010-combo",
+    "frame": 515,
+    "cases": 2,
+    "count": 4,
+    "repeat": "重复出现（第 515 帧）"
+  },
+  {
+    "id": "MC-WEB-PRONETOGETHER",
+    "title": "脚蹼快速翻面",
+    "category": "flippers",
+    "example": "mix-173-008-flip",
+    "frame": 311,
+    "cases": 6,
+    "count": 12,
+    "repeat": "重复出现（第 311 帧）"
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "id": "MC-SKIN-V1169",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "skin",
+    "part": "v1169",
+    "frame": 524,
+    "start": 448,
+    "end": 529,
+    "score": 0.903,
+    "detail": "FLEnd 附近顶点 1169 的 5 个相邻三角面，参考面积 317.0 mm²，最低剩 9.7%，连续 82 帧低于 12%",
+    "ticket": "MC-SKIN-V1169",
+    "state": {
+      "pose": "Supine",
+      "gait": "SupineAlternate",
+      "water": "still",
+      "keys": "",
+      "yaw": 0.0,
+      "roll": 1.0,
+      "dive": 0.0,
+      "gap": 1.969977
+    },
+    "nearby": []
+  },
+  "count": 14,
+  "cases": 10,
+  "repeat": "重复出现（第 526 帧）"
+}

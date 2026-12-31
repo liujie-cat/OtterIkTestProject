@@ -1,0 +1,33 @@
+{
+  "id": "MC-BENDPLANE-FORE-PRONE",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "bendPlane",
+    "part": "FL",
+    "frame": 490,
+    "start": 486,
+    "end": 490,
+    "score": 114.0332,
+    "detail": "左前肢弯向转过 114.0°，近端至末端方向仅变 12.3°，内角 126.4° → 150.7°",
+    "ticket": "MC-BENDPLANE-FORE-PRONE",
+    "state": {
+      "pose": "Prone",
+      "gait": "ProneTogether",
+      "water": "right",
+      "keys": "",
+      "yaw": -142.7719,
+      "roll": 1.0,
+      "dive": 0.0,
+      "gap": 1.398609
+    },
+    "nearby": [
+      [
+        486,
+        "Dive:|"
+      ]
+    ]
+  },
+  "count": 4,
+  "cases": 4,
+  "repeat": "重复出现（第 489 帧）"
+}

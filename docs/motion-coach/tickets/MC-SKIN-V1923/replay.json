@@ -1,0 +1,94 @@
+{
+  "name": "mix-83-026-lookout",
+  "mode": "lookout",
+  "seed": 44468,
+  "frames": 889,
+  "wall": 0,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 40,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 44,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 204,
+      "keys": "",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 389,
+      "keys": "S",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 393,
+      "keys": "",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 400,
+      "keys": "S",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 404,
+      "keys": "",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 601,
+      "keys": "W",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 605,
+      "keys": "",
+      "yaw": 83.2,
+      "water": "down",
+      "stone": false
+    }
+  ]
+}

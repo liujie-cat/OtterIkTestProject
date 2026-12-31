@@ -1,0 +1,28 @@
+{
+  "id": "MC-SKIN-V184",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "skin",
+    "part": "v184",
+    "frame": 496,
+    "start": 496,
+    "end": 501,
+    "score": 0.9042,
+    "detail": "FREnd 附近顶点 184 的 5 个相邻三角面，参考面积 317.0 mm²，最低剩 9.6%，连续 6 帧低于 12%",
+    "ticket": "MC-SKIN-V184",
+    "state": {
+      "pose": "Supine",
+      "gait": "SupineAlternate",
+      "water": "right",
+      "keys": "",
+      "yaw": 24.0,
+      "roll": 1.0,
+      "dive": 0.0,
+      "gap": 0.3365014
+    },
+    "nearby": []
+  },
+  "count": 88,
+  "cases": 52,
+  "repeat": "重复出现（第 497 帧）"
+}

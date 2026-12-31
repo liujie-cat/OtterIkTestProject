@@ -1,0 +1,37 @@
+{
+  "id": "MC-SKIN-V1923",
+  "source": "Unity 2022.3.62f3 · Crest 5 FFT",
+  "example": {
+    "rule": "skin",
+    "part": "v1923",
+    "frame": 461,
+    "start": 449,
+    "end": 604,
+    "score": 0.8853,
+    "detail": "head 附近顶点 1923 的 6 个相邻三角面，参考面积 330.1 mm²，最低剩 11.5%，连续 156 帧低于 12%",
+    "ticket": "MC-SKIN-V1923",
+    "state": {
+      "pose": "Prone",
+      "gait": "Rest",
+      "water": "down",
+      "keys": "",
+      "yaw": 83.2,
+      "roll": 0.0,
+      "dive": 0.0,
+      "gap": 0.7427007
+    },
+    "nearby": [
+      [
+        400,
+        "Shift:lookout|"
+      ],
+      [
+        601,
+        "Shift:go|"
+      ]
+    ]
+  },
+  "count": 8,
+  "cases": 8,
+  "repeat": "重复出现（第 461 帧）"
+}

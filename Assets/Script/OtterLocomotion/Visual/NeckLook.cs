@@ -319,7 +319,10 @@ namespace OtterLocomotion
             // stroke owns a preview. No intervening pose belongs to free float.
             bool awaitingStroke = available && track.CanJoinProneRibbon && !controls.RibbonSteering &&
                 (controls.CanSteerProneSwim || controls.CanSteerDolphinSwim);
-            bool joining = available && controls.RibbonSteering && controls.RibbonEntryShown < 1f && ribbonPose < 1f;
+            // The basic entry may already be complete while landing still
+            // owns most of the neck. Release the held gaze on the same blend
+            // as the forecast, so an early turn cannot snap back to the aim.
+            bool joining = available && controls.RibbonSteering && track.RibbonNeckWeight < 1f && ribbonPose < 1f;
             if (joining && incomingId != controls.RibbonEntryId)
             {
                 incomingId = controls.RibbonEntryId;

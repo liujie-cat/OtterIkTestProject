@@ -1,0 +1,87 @@
+{
+  "name": "wall-rise",
+  "mode": "wall",
+  "seed": 78579,
+  "frames": 877,
+  "wall": 2.38627,
+  "pickup": false,
+  "steps": [
+    {
+      "at": 0,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 40,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 44,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 155,
+      "keys": "W",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 159,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 256,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 367,
+      "keys": "D",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 371,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 497,
+      "keys": "D",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 501,
+      "keys": "",
+      "yaw": 0,
+      "water": "down",
+      "stone": false
+    },
+    {
+      "at": 619,
+      "keys": "",
+      "yaw": 165,
+      "water": "down",
+      "stone": false
+    }
+  ]
+}
