@@ -598,6 +598,7 @@ namespace OtterLocomotion
             public bool hasCarryPose;
             public Quaternion graspRotation, lastCarryTurn, lastCarryPalm;
             public Vector3 lastCarrySlide, lastCarryPole;
+            public Vector3 armAxisLocal, elbowLocal;
             public Vector3 reachFrom, sendFrom;
             public bool gripping;
             public float scoop, grasp;
@@ -914,6 +915,7 @@ namespace OtterLocomotion
                 l.gripping = l.hasCarryPose = false;
                 l.grasp = 0f;
                 l.hasFreeWrist = false;
+                l.armAxisLocal = l.elbowLocal = Vector3.zero;
                 l.waterSlip = Vector3.zero;
                 l.brace = 0f;
                 if (l.pole != null) l.pole.localPosition = l.poleRestLocal;
@@ -946,8 +948,8 @@ namespace OtterLocomotion
         private sealed class ForearmSkin
         {
             readonly Transform elbow, wrist, upperRoll, lowerRoll;
-            readonly Vector3 upper, lower, rollOrigin;
-            readonly Quaternion elbowBind, wristBind, upperBind, lowerBind;
+            readonly Vector3 upper, lower, rollOrigin, upperScale, lowerScale;
+            readonly Quaternion elbowBind, wristBind, upperBind, lowerBind, shoulderBind;
             float extension;
 
             readonly SkinnedMeshRenderer skin;
@@ -995,6 +997,9 @@ namespace OtterLocomotion
                 elbowBind = mid.localRotation;
                 wristBind = end.localRotation;
                 upperBind = a.localRotation;
+                upperScale = a.localScale;
+                lowerScale = b.localScale;
+                shoulderBind = mid.parent.localRotation;
                 lowerBind = b.localRotation;
                 rollOrigin = b.localPosition;
             }
@@ -1025,11 +1030,26 @@ namespace OtterLocomotion
                 cuffWeight = Mathf.MoveTowards(cuffWeight, grasp, 6f * Time.deltaTime);
                 float grip = Mathf.SmoothStep(0f, 1f, cuffWeight);
                 if (skin && cuffIndex >= 0) skin.SetBlendShapeWeight(cuffIndex, 100f * grip);
-                upperRoll.localRotation = Roll(elbow.localRotation * Quaternion.Inverse(elbowBind), upper, 29f) * upperBind;
+                // Large reaches can wind the upper arm against the scapula.
+                // Counter-rotate the twist helper around the humerus only.
+                // The stretch bones and the solved paw stay untouched.
+                Quaternion back = Quaternion.Inverse(elbow.parent.localRotation) * shoulderBind;
+                AdvancedTwoBoneIK.SwingTwist(back, upper, out _, out var unwind);
+                float brace = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(90f, 127f, Quaternion.Angle(back, Quaternion.identity)));
+                brace *= Mathf.SmoothStep(0f, 1f, Mathf.Abs(unwind.w) / .16f);
+                Quaternion roll = Roll(elbow.localRotation * Quaternion.Inverse(elbowBind), upper, 29f);
+                upperRoll.localRotation = Quaternion.Slerp(roll, unwind, .8f * brace) * upperBind;
+                // Only about a quarter of the shoulder ring follows the helper.
+                // Recover the volume lost to linear blending of opposed rotations.
+                upperRoll.localScale = upperScale * (1f + .78f * brace);
                 // Carry some wrist flex as well as roll. Rotate the virtual
                 // pivot near the wrist itself, keeping the mitt full in a tuck.
                 Quaternion wristDelta = wrist.localRotation * Quaternion.Inverse(wristBind);
-                float follow = .54f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .47f, Mathf.Abs(wristDelta.w)));
+                // A strongly pronated free paw needs more support at the cuff.
+                // Fade the ambiguous shortest arc near a half-turn.
+                float cosine = Mathf.Abs(wristDelta.w);
+                float wrapAmount = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.65f, .35f, cosine));
+                float follow = Mathf.Lerp(.54f, .68f, wrapAmount) * Mathf.SmoothStep(0f, 1f, cosine / .13f);
                 Quaternion cuff = Quaternion.Slerp(Quaternion.identity, wristDelta, follow);
                 if (grip > 0f)
                 {
@@ -1042,8 +1062,16 @@ namespace OtterLocomotion
                         * Quaternion.Slerp(Quaternion.identity, twist, .88f);
                     cuff = Quaternion.Slerp(cuff, wrap, grip * stable);
                 }
-                Vector3 pivot = wrist.localPosition * .85f;
-                lowerRoll.localPosition = pivot + cuff * (rollOrigin - pivot);
+                float tension = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(45f, 76f,
+                    Quaternion.Angle(elbow.localRotation, elbowBind)));
+                // A folded elbow compresses the cuff even before a grasp.
+                // Keep this support through the handoff into a free stroke.
+                float flex = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.9f, .68f, cosine));
+                float volume = 1f + Mathf.Max(.62f * wrapAmount * (1f - grip),
+                    .4f * tension * Mathf.Max(flex, grip));
+                Vector3 pivot = wrist.localPosition * Mathf.Lerp(.85f, 1f, wrapAmount * (1f - grip));
+                lowerRoll.localScale = lowerScale * volume;
+                lowerRoll.localPosition = pivot + cuff * ((rollOrigin - pivot) * volume);
                 lowerRoll.localRotation = cuff * lowerBind;
             }
 
@@ -1055,8 +1083,8 @@ namespace OtterLocomotion
                 cuffWeight = 0f;
                 if (elbow) elbow.localPosition = upper;
                 if (wrist) wrist.localPosition = lower;
-                if (upperRoll) upperRoll.localRotation = upperBind;
-                if (lowerRoll) { lowerRoll.localRotation = lowerBind; lowerRoll.localPosition = rollOrigin; }
+                if (upperRoll) { upperRoll.localScale = upperScale; upperRoll.localRotation = upperBind; }
+                if (lowerRoll) { lowerRoll.localScale = lowerScale; lowerRoll.localRotation = lowerBind; lowerRoll.localPosition = rollOrigin; }
             }
         }
 
@@ -1889,6 +1917,7 @@ namespace OtterLocomotion
                         l.square = l.lag = 0f;
                         l.hasCarried = false;
                     }
+                    GuideElbow(ref l, busy);
                     if (l.forearmSkin != null && l.ik.isActiveAndEnabled && l.ik.globalWeight > 0f && l.length > 1e-5f)
                         l.forearmSkin.Reach(busy ? 0f : Vector3.Distance(l.ik.root.bone.position, l.target.position) / l.length, Time.deltaTime);
                 }
@@ -1915,6 +1944,36 @@ namespace OtterLocomotion
                     l.push = PushBefore(i, l, 0f);
                 }
             }
+        }
+
+        // Interpolating pole positions can swing a bent elbow very quickly
+        // as the pole passes close to the shoulder-wrist line. Transport the
+        // previous bend with the arm first, then turn about the new axis.
+        // The grip retains its authored contacts and the wrist is untouched.
+        private static void GuideElbow(ref Limb l, bool gripping)
+        {
+            if (!l.pole || !l.ik || !l.ik.root.bone) return;
+            Vector3 shoulder = l.ik.root.bone.position;
+            Vector3 axis = (l.target.position - shoulder).normalized;
+            if (axis == Vector3.zero) return;
+            Vector3 cue = l.pole.position - shoulder;
+            Vector3 radial = Vector3.ProjectOnPlane(cue, axis);
+            Vector3 bend = radial.normalized;
+            if (!gripping && l.elbowLocal != Vector3.zero)
+            {
+                Vector3 previous = Quaternion.FromToRotation(l.girdle.TransformDirection(l.armAxisLocal), axis)
+                    * l.girdle.TransformDirection(l.elbowLocal);
+                float angle = Vector3.SignedAngle(previous, bend, axis);
+                // A quarter turn in 0.1 s, comparable to the chest fold.
+                float step = 900f * Time.deltaTime;
+                if (Mathf.Abs(angle) > step || radial.magnitude < .05f * l.length)
+                {
+                    bend = Quaternion.AngleAxis(Mathf.Clamp(angle, -step, step), axis) * previous;
+                    l.pole.position = shoulder + Vector3.Project(cue, axis) + Mathf.Max(.05f * l.length, radial.magnitude) * bend;
+                }
+            }
+            l.armAxisLocal = l.girdle.InverseTransformDirection(axis);
+            l.elbowLocal = l.girdle.InverseTransformDirection(bend);
         }
 
         // A value easing toward its goal with a time constant over a step (dt), carried off it (to carried) and the goal
@@ -2612,7 +2671,11 @@ namespace OtterLocomotion
                 }
                 // the web held where it was in the hip's space, as the shin now carries the ankle, comes round toward its
                 // goal: it keeps its line while the shin swings under it, and nearing the end of a joint's range is carried along
-                l.ankle = Ease(l.ankle, Cushion(Angles(rest, held, l.side), l.ankle), goal, l.ankleGoal, jointTime, Time.deltaTime);
+                Vector3 eased = Ease(l.ankle, Cushion(Angles(rest, held, l.side), l.ankle), goal, l.ankleGoal, jointTime, Time.deltaTime);
+                // The first paired catch can arrive before the hinge has set.
+                // Keep the final, sweep-adjusted pose within the same angular
+                // travel budget as the hinge. Preserve the power stroke timing.
+                l.ankle = surface > 0f ? Vector3.MoveTowards(l.ankle, eased, f.maxHingeSpeed * Time.deltaTime) : eased;
                 l.ankleGoal = goal;
                 Quaternion pose = Pose(rest, l.ankle, l.side);
                 l.poseLocal = Quaternion.Inverse(l.girdle.rotation) * pose;
