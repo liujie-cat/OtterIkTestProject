@@ -80,11 +80,11 @@ namespace OtterLocomotion
     /// </summary>
     public struct Coil
     {
-        /// <summary>How far off the base way it swings out to the side (m), half as far as it goes down; a bulge, half
-        /// as far as it goes out.</summary>
+        /// <summary>Half the lap depth (m), or half the width of a bulge.</summary>
         public float radius;
-        /// <summary>The way it swings out first: +1 to the base way's right, -1 to its left.</summary>
+        /// <summary>Signed lateral scale, positive right. A circular lap uses ±1.</summary>
         public float side;
+        internal bool surfaceLap;
         /// <summary>Swung out some way about the base way rather than round under it.</summary>
         public bool bulge;
         /// <summary>A bulge: the way about the base way it is furthest out (rad from straight down toward the base way's
@@ -238,6 +238,16 @@ namespace OtterLocomotion
             if (bulge) return BulgeOff(a / round.total, da / round.total, up, right, dUp, dRight, out moving);
             if (turnoverDepth <= 0f)
             {
+                if (surfaceLap)
+                {
+                    // Removing lateral speed at the bottom of a round lap
+                    // would leave a sharp bend there. Spread the same dip over
+                    // the shoulders of the roll. Differentiate the same phase
+                    // warp for the path tangent and keep all seams periodic.
+                    float depthPhase = a + .5f * Mathf.Sin(a);
+                    dcos = -Mathf.Sin(depthPhase) * (1f + .5f * cos) * da;
+                    cos = Mathf.Cos(depthPhase);
+                }
                 moving = radius * (dcos * up + dsin * right + (cos - 1f) * dUp + sin * dRight);
                 return radius * ((cos - 1f) * up + sin * right);
             }

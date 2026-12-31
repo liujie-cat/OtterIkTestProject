@@ -27,6 +27,8 @@ namespace OtterLocomotion
         public Vector2 coilDiameterBL = new Vector2(0.3f, 0.6f);
         [Tooltip("How far along its way a lap of the coil runs (body lengths), by the roll's size.")]
         public float coilLapBL = 2.5f;
+        [Tooltip("Maximum heading added by a surface lap on a straight course (degrees). The base turn, roll and depth stay independent.")]
+        [Range(0, 20)] public float surfaceRollYaw = 4f;
         [Tooltip("The coil's shape: a circle hung under the way, or a bulge swung out the way the water leaves room for and the target turns toward.")]
         public CoilShape coilShape = CoilShape.Circle;
         [Tooltip("A bulge: how far round the way it swings as it goes out and back (deg), and how far through it it is furthest out (share), each drawn between these as each roll begins.")]
@@ -318,6 +320,19 @@ namespace OtterLocomotion
             return ArcAt(length);
         }
 
+        private Coil SurfaceLap(float radius, int side, float length, float roll)
+        {
+            var lap = Coil.Lap(radius, side, length, roll);
+            // Lateral offset = side * radius * sin(phase). The phase speed
+            // peaks at mid-lap, where |cos(phase)| = 1. Limit the derivative,
+            // not the bone yaw: position and tangent must describe one curve.
+            lap.surfaceLap = true;
+            float peak = radius * lap.round.At(.5f * lap.end, lap.end, 1);
+            float slope = Mathf.Tan(Mathf.Clamp(settings.surfaceRollYaw, 0f, 20f) * Mathf.Deg2Rad);
+            if (peak > slope) lap.side *= slope / peak;
+            return lap;
+        }
+
         // rolling over onto the back (up) or the belly: round a coil of a width and side drawn at random (a bulge's
         // sweep, way round and where it is furthest out drawn after those), rolling half a turn the way drawn; or, a
         // coil already under way, half a turn more the way it rolls, round a lap more if less than half of one is left
@@ -338,7 +353,7 @@ namespace OtterLocomotion
                 float radius = Mathf.Clamp(0.5f * (from.position.y - floor), 0.001f * bodyLength, 0.21f * bodyLength);
                 tieBreak = -side;
                 Size = 1f;
-                coil = Coil.Lap(radius, side, 2.8f * bodyLength, -side * Mathf.PI);
+                coil = SurfaceLap(radius, side, 2.8f * bodyLength, -side * Mathf.PI);
                 return;
             }
             tieBreak = chance.NextDouble() < 0.5 ? -1 : 1;
@@ -360,7 +375,7 @@ namespace OtterLocomotion
             {
                 // out toward where the body's top turns first, so it falls over into its swing: rolling the positive way
                 // about the way (tieBreak +1) turns it to the left
-                coil = Coil.Lap(0.5f * wide * bodyLength, -tieBreak, length, tieBreak * Mathf.PI);
+                coil = SurfaceLap(0.5f * wide * bodyLength, -tieBreak, length, tieBreak * Mathf.PI);
                 return;
             }
             float sweep = Mathf.Lerp(settings.coilSweepDeg.x, settings.coilSweepDeg.y, (float)chance.NextDouble()) * Mathf.Deg2Rad;

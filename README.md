@@ -121,6 +121,8 @@
 
 ## 回归测试
 
+[海獭运动训练场](Tools/MotionCoach/README.md) 在 Crest Playground 播放器里组合输入、水流和障碍物，自动标记突跳、回摆、卡岸及未完成的动作。支持按种子生成、单例回放、录帧和离线复查。用 `python -B Tools/MotionCoach/coach.py --out "$env:LOCALAPPDATA\OtterIk\CoachTrial"` 跑固定回归，每次选一个空目录。
+
 用 **Otter → Build Crest Playground** 构建 Windows 播放器。启动 `Builds/CurrentLab/CurrentLab.exe` 时附加 `-batchmode -transition jump -screen-width 1280 -screen-height 720 -logFile <日志绝对路径>`。将 jump 依次换成 prone、dolphin、dive，覆盖普通俯泳转直立、海豚泳转直立和潜水上浮。附加 `-stills` 可在日志旁保存 PNG。
 
 [TransitionCheck](Assets/Script/OtterLocomotion/Testing/TransitionCheck.cs) 使用 60 Hz 的模拟时间，保留物理、输入状态机与 IK。两个工程共用按键时序与转向响应，起跳前按出生点的横向偏移朝开阔水道瞄准。CSV 每行记录胸骨和头部转角、深度、路径切线和累计游程。起跳必须实际离水、落水并回到俯泳。测试中的峰值门槛只用于判定回归。

@@ -483,7 +483,12 @@ namespace OtterLocomotion
                 Vector3 measured = body.position + shadows[shadows.Length - 1].position - transform.position;
                 next.position = Vector3.Lerp(next.position, measured, join);
                 Vector3 chord = next.position - previous.position;
-                Quaternion frame = SurfaceFrame(SurfaceTravelTangent(next.position, chord), heading);
+                // Fade out ground drift on the same clock as the landing
+                // pose. A current can reverse the ground chord at a bank.
+                Vector3 forward = CarryStroke(chord * join, SwimControls.ReachedStroke * join);
+                Vector3 travel = Flat(chord) * (1f - join) + forward;
+                Vector3 tangent = SurfaceTravelTangent(next.position, travel);
+                Quaternion frame = SurfaceFrame(tangent, heading);
                 next.frame = Quaternion.Slerp(next.frame, frame, join);
                 next.weight = Mathf.Lerp(next.weight, 1f, join);
                 next.surfacePose = join * SwimControls.RibbonEntryShown;

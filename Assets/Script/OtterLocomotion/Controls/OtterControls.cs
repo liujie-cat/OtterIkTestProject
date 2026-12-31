@@ -276,9 +276,8 @@ namespace OtterLocomotion
             return Mathf.Clamp(length + Vector3.Dot(correction, swimStepChord) / length, 0f, length);
         }
 
-        internal double ShownStroke => strokeDistance + (FollowingCurve
-            ? StrokeReached(body.position) * DisplayPhase
-            : 0f);
+        internal float ReachedStroke => FollowingCurve ? StrokeReached(body.position) : 0f;
+        internal double ShownStroke => strokeDistance + ReachedStroke * DisplayPhase;
         private HullFlow flow;
         internal float ShearRate => flow.TurnRate;
         internal Vector3 WaterVelocity => water && body && !(rider && rider.JumpActive)
@@ -1061,6 +1060,11 @@ namespace OtterLocomotion
             // The roll already spent its last physics step reaching DivePath.Join.
             // The first free tick measures that same step, not fresh dive travel.
             float moved = held || depthOwnedByManeuver ? 0f : DiveTravelDistance(step, transform.forward, machine.Diving || divePath.Under);
+            // A bank clips the horizontal chord, but the swimmer can still
+            // descend or surface. Let only the depth guide use the missing
+            // part of a cruise stroke while supported by a contact.
+            if (Blocked && !held && !depthOwnedByManeuver && (machine.Diving || divePath.ChangingDepth))
+                moved = Mathf.Max(moved, Mathf.Min(gears.cruiseSpeedBL, gears.diveSpeedBL) * BodyLength * dt);
             depthOwnedByManeuver = held;
             // With horizontal pace v the guide needs v² / bend of vertical acceleration.
             // Leave room for the dolphin wave, changes of pace and tracking error.
