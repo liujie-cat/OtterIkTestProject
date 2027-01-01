@@ -29,3 +29,9 @@ sysinfo.txt
 /Packages/com.waveharmonic.crest*/
 /ProjectSettings/Packages/com.waveharmonic.crest*/
 /Builds/
+
+# Local Beaver Animated import and generated character assets
+/Assets/Beaver/
+/Assets/Beaver.meta
+/Assets/BeaverLook/Generated/
+/Assets/BeaverLook/Generated.meta
