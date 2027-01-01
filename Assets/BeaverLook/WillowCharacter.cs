@@ -14,6 +14,7 @@ namespace BeaverLook
         public MeshRenderer portrait;
         public Transform head;
         public Transform[] forelegs;
+        [HideInInspector] public Quaternion[] relaxedPaws;
         public bool original;
         MaterialPropertyBlock expression;
         readonly Quaternion[] animated = new Quaternion[8];
@@ -28,8 +29,29 @@ namespace BeaverLook
             teeth.enabled = tongue.enabled = value;
         }
 
-        void LateUpdate() => Pose(Time.time);
-        public void Pose(float clock)
+        Animator motion;
+        static readonly int Swim = Animator.StringToHash("swim");
+        static readonly int SwimLeft = Animator.StringToHash("swimleft");
+        static readonly int SwimRight = Animator.StringToHash("swimright");
+
+        static float LandWeight(AnimatorStateInfo state)
+        {
+            int id = state.shortNameHash;
+            return id == Swim || id == SwimLeft || id == SwimRight ? 0f : 1f;
+        }
+
+        void LateUpdate()
+        {
+            if (!motion)
+                motion = GetComponent<Animator>();
+            float land = LandWeight(motion.GetCurrentAnimatorStateInfo(0));
+            if (motion.IsInTransition(0))
+                land = Mathf.Lerp(land, LandWeight(motion.GetNextAnimatorStateInfo(0)),
+                    motion.GetAnimatorTransitionInfo(0).normalizedTime);
+            Pose(Time.time, land);
+        }
+
+        public void Pose(float clock, float land = 1f)
         {
             // Restore unkeyed transforms when the Animator is culled or paused.
             if (posed)
@@ -63,8 +85,12 @@ namespace BeaverLook
             var pos = head.position + skull * new Vector3(0, -.006f, .046f) * transform.lossyScale.y;
             pos += transform.TransformVector(new Vector3(0, .006f, -.065f) * sit);
             portrait.transform.SetPositionAndRotation(pos, facing);
+            // The seated sculpt already includes the folded feet. Crossfade it
+            // with the walking paws, releasing both for the unmodified swim web.
             if (trunk.blendShapeCount > 0)
-                body.SetBlendShapeWeight(0, sit * 100);
+                body.SetBlendShapeWeight(0, sit * land * 100);
+            if (trunk.blendShapeCount > 1)
+                body.SetBlendShapeWeight(1, (1 - sit) * land * 100);
             expression ??= new MaterialPropertyBlock();
             float t = Mathf.Repeat(clock + 1.216f, 4.7f);
             expression.SetFloat("_Blink", Mathf.Max(Blink(t - 3.19f), Blink(t - .58f)));
@@ -73,18 +99,23 @@ namespace BeaverLook
                 return;
             for (int i = 0; i < 8; i++)
                 animated[i] = forelegs[i].localRotation;
+            // The neck skin follows the head as it nods and turns. Swing the
+            // elbows forward with that motion to keep both palms clear.
+            float pitch = transform.InverseTransformDirection(head.right).y;
+            float nod = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.16f, -.16f, pitch));
             for (int side = 0; side < 2; side++)
             {
                 int k = 4 * side;
                 float s = side == 0 ? -1 : 1;
                 float breath = .045f * Mathf.Sin(3.1f * clock + .37f * s);
-                Aim(k, k + 1, new Vector3(s * .22f, -.91f, -.31f), sit);
-                Aim(k + 1, k + 2, new Vector3(-s * .48f, -.04f + breath, .92f), sit);
-                Aim(k + 2, k + 3, new Vector3(-s * .68f, -.46f + breath, .52f), sit);
+                Aim(k, k + 1, new Vector3(s * .22f, -.91f, -.31f + .245f * nod), sit);
+                Aim(k + 1, k + 2, new Vector3(-s * .535f, .072f + .075f * s + breath, .91f), sit);
+                Aim(k + 2, k + 3, new Vector3(-s * .76f, -.29f + breath, .48f), sit);
                 var paw = forelegs[k + 3];
-                var dir = paw.TransformDirection(Vector3.right * s);
-                var toward = transform.TransformDirection(new Vector3(-s * .39f, -.77f, -.6f));
-                paw.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(dir, toward), sit) * paw.rotation;
+                // Match the palm to the wrist before curling the fingers. Keeping
+                // their bind rotation removes the twist at the base of the thumb.
+                if (relaxedPaws != null && relaxedPaws.Length == 2)
+                    paw.localRotation = Quaternion.Slerp(paw.localRotation, relaxedPaws[side], sit);
             }
 
             for (int i = 0; i < 8; i++)

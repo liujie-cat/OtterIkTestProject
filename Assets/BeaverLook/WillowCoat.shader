@@ -152,19 +152,28 @@ Shader "Beaver Animated/Willow Coat"
                 base*=1-.27*head*(1-smoothstep(.255,.32,z));
                 base+=max(0,textureValue)*float3(.115,.055,.022);
                 float cuff=leg*(1-smoothstep(.056,.15,y+.018*textureValue));
-                cuff=lerp(cuff,leg*(1-smoothstep(.032,.069,y+.016*textureValue)),_Portrait);
-                base=lerp(base,float3(.104,.053,.036)*(.18+pigment*2.7),foot+cuff);
+                cuff=lerp(cuff,leg*(1-smoothstep(.049,.095,y+.020*textureValue)),_Portrait);
+                // Carry the wrist fur onto the palm and taper it over the instep.
+                float front=step(0,z);
+                float root=lerp(-.287,.180,front);
+                float tip=lerp(-.169,.242,front);
+                float sock=(1-smoothstep(root,tip,z+.018*textureValue))*
+                    smoothstep(.004,.041,y+.003*textureValue)*saturate(foot+cuff);
+                float3 paw=float3(.114,.055,.034)*(.58+1.39*pigment);
+                float3 down=_Honey.rgb*(.40+.69*textureValue)*lerp(.77,1.07,front);
+                base=lerp(base,lerp(paw,down,sock),foot+cuff);
+                fur=saturate(fur+sock);
                 base=lerp(base,float3(.111,.066,.049)*(.15+pigment*3.3),tail);
                 float2 scales=float2(z+x,z-x)*32;
                 float2 cell=abs(frac(scales)-.5);
                 float groove=1-smoothstep(.018,.073+fwidth(scales.x)*.5,min(cell.x,cell.y));
-                base*=1+_Portrait*(.28*foot+tail*(.39-.64*groove));
+                base*=1+_Portrait*(.14*foot+tail*(.39-.64*groove));
                 base=lerp(base,paint*1.48+float3(.032,.010,.006),ears*.84);
                 base=lerp(base,float3(.032,.018,.013)*(.09+4*pigment),max(nose,lip));
                 base=lerp(base,float3(.006,.003,.002)+paint*.18,eye);
                 if(part==8) base=paint*.63;
                 float wet=saturate(nose+eye);
-                n=SafeNormalize(n+(t*nm.x+b*nm.y)*(.35+.25*tail+.21*foot-.25*wet));
+                n=SafeNormalize(n+(t*nm.x+b*nm.y)*(.35+.25*tail-.24*foot-.25*wet));
                 Light key=GetMainLight(i.shadow);
                 float nl=dot(n,key.direction);
                 float diffuse=saturate(.36+.64*nl);
